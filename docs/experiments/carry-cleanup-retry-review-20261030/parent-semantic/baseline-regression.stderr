@@ -1,0 +1,24 @@
+test_eperm_then_esrch_preserves_exact_original_calls (__main__.RetryRegression.test_eperm_then_esrch_preserves_exact_original_calls) ... ERROR
+
+======================================================================
+ERROR: test_eperm_then_esrch_preserves_exact_original_calls (__main__.RetryRegression.test_eperm_then_esrch_preserves_exact_original_calls)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py", line 52, in test_eperm_then_esrch_preserves_exact_original_calls
+    self.assertIsNone(model.run())
+                      ~~~~~~~~~^^
+  File "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py", line 46, in run
+    try: return GUARD.stop_group(self)
+                ~~~~~~~~~~~~~~~~^^^^^^
+  File "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/baseline/monitor.py", line 246, in stop_group
+    os.killpg(proc.pid, 0)
+    ~~~~~~~~~^^^^^^^^^^^^^
+  File "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py", line 31, in killpg
+    if exc is not None: raise exc
+                        ^^^^^^^^^
+PermissionError: [Errno 1] synthetic EPERM
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (errors=1)

@@ -1,0 +1,11 @@
+test_simulated_atomic_success (parent_frozen_publication_controls.PublicationControls.test_simulated_atomic_success) ... ok
+test_simulated_cancellation_during_write (parent_frozen_publication_controls.PublicationControls.test_simulated_cancellation_during_write) ... ok
+test_simulated_delayed_serialization (parent_frozen_publication_controls.PublicationControls.test_simulated_delayed_serialization) ... ok
+test_simulated_delayed_write (parent_frozen_publication_controls.PublicationControls.test_simulated_delayed_write) ... ok
+test_simulated_postwrite_failure (parent_frozen_publication_controls.PublicationControls.test_simulated_postwrite_failure) ... ok
+test_simulated_rename_failure (parent_frozen_publication_controls.PublicationControls.test_simulated_rename_failure) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.069s
+
+OK

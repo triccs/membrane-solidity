@@ -1,0 +1,5 @@
+{
+  "status": "PASS",
+  "scope": "exact two-line null-probe handler addition; all other guard AST and bytes unchanged; driver hash literal only; other fixture files identical",
+  "native_cases_run": 0
+}

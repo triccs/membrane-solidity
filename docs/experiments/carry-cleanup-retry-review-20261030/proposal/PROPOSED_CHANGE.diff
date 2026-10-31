@@ -1,0 +1,22 @@
+--- baseline/monitor.py
++++ candidate/monitor.py
+@@ -246,6 +246,8 @@
+             os.killpg(proc.pid, 0)
+         except ProcessLookupError:
+             return
++        except PermissionError:
++            pass
+         time.sleep(0.1)
+     try:
+         os.killpg(proc.pid, signal.SIGKILL)
+--- baseline/run_pair.py
++++ candidate/run_pair.py
+@@ -28,7 +28,7 @@
+     module=types.ModuleType(name);module.__file__=str(path)
+     exec(compile(data,str(path),'exec'),module.__dict__)
+     return module
+-monitor=authenticated_module('frozen_monitor','monitor.py','07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89')
++monitor=authenticated_module('frozen_monitor','monitor.py','b5d55f0e99f2c84668f8c5de4cac61e47924da14c432576f0c6374f2b42f2a4b')
+ helper=authenticated_module('frozen_historical_helper','historical-helper.py','68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de')
+ keccak256=authenticated_module('frozen_keccak','keccak.py','0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771').keccak256
+ FLOOR = 2*1024**3

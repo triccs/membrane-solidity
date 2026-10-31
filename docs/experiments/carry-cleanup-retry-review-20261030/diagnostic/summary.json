@@ -1,0 +1,53 @@
+{
+  "original_exit": 1,
+  "original_classification": "ERROR",
+  "fixture_identities": {
+    "88852": {
+      "pid": 88852,
+      "pgid": 88852,
+      "uid": 501,
+      "starttime": "Fri Oct 30 19:48:32 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    }
+  },
+  "final_inventory_complete": true,
+  "final_rows": [],
+  "telemetry_complete": true,
+  "observation_faults": [],
+  "observer_processes": [
+    {
+      "pid": 88853,
+      "expected_parent_group": 88848,
+      "observed_pgid": 88848,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 88857,
+      "expected_parent_group": 88848,
+      "observed_pgid": 88848,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 88858,
+      "expected_parent_group": 88848,
+      "observed_pgid": 88848,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 88859,
+      "expected_parent_group": 88848,
+      "observed_pgid": 88848,
+      "exit": 0,
+      "reaped": true
+    }
+  ],
+  "observer_complete": true,
+  "outer_pgid": 88848,
+  "root_outer_group_final_acceptance_required": true,
+  "scope": "single existing unit control only; native cases remain 0; cause unresolved",
+  "observer_scheduling_confounded": true
+}

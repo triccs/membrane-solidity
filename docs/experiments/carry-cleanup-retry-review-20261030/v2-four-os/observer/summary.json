@@ -1,0 +1,227 @@
+{
+  "original_exit": 0,
+  "original_classification": "PASS",
+  "fixture_identities": {
+    "91926": {
+      "pid": 91926,
+      "pgid": 91926,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:19 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91939": {
+      "pid": 91939,
+      "pgid": 91939,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91951": {
+      "pid": 91951,
+      "pgid": 91951,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91960": {
+      "pid": 91960,
+      "pgid": 91960,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    }
+  },
+  "final_inventory_complete": true,
+  "final_rows": [],
+  "fixture_members": {
+    "91926": {
+      "pid": 91926,
+      "pgid": 91926,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:19 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91939": {
+      "pid": 91939,
+      "pgid": 91939,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91951": {
+      "pid": 91951,
+      "pgid": 91951,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91960": {
+      "pid": 91960,
+      "pgid": 91960,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "91962": {
+      "pid": 91962,
+      "pgid": 91960,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:06:20 2026",
+      "state": "S",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    }
+  },
+  "test_fixtures": {
+    "test_total_deadline_stops_and_cleans": [
+      91926
+    ],
+    "test_signal_cancellation_cleans": [
+      91939
+    ],
+    "test_sigint_cleans": [
+      91951
+    ],
+    "test_dead_leader_descendant_visible_to_real_group_inventory": [
+      91960
+    ]
+  },
+  "test_outcomes": {
+    "test_total_deadline_stops_and_cleans": "PASS",
+    "test_signal_cancellation_cleans": "PASS",
+    "test_sigint_cleans": "PASS",
+    "test_dead_leader_descendant_visible_to_real_group_inventory": "PASS"
+  },
+  "testsRun": 4,
+  "failures": 0,
+  "errors": 0,
+  "descendant_identity_complete": true,
+  "telemetry_complete": true,
+  "observation_faults": [],
+  "observer_processes": [
+    {
+      "pid": 91927,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91931,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91932,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91937,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91940,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91941,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91944,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91947,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91952,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91953,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91955,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91959,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91961,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91964,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91971,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 91972,
+      "expected_parent_group": 91922,
+      "observed_pgid": 91922,
+      "exit": 0,
+      "reaped": true
+    }
+  ],
+  "observer_complete": true,
+  "outer_pgid": 91922,
+  "root_outer_group_final_acceptance_required": true,
+  "scope": "four instrumented existing OS controls only; native cases remain 0; choreography altered by observers",
+  "observer_scheduling_confounded": true
+}

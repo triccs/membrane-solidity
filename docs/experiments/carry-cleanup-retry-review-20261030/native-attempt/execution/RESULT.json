@@ -1,0 +1,115 @@
+{
+  "cancellation_signal_count": 0,
+  "cancellation_signals": [],
+  "cases": [],
+  "classification": "inconclusive",
+  "deadline_seconds_total": 600,
+  "driver_sha256": "6fc72211445350fcf854075a4bd971de22b0db46aa2a1800776889f578bd169c",
+  "elapsed_seconds": 42.14370087499992,
+  "error": "ValueError: incomplete selected outcomes",
+  "exit_code": 2,
+  "last_resource_sample": {
+    "free_bytes": 3703685120,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 48,
+    "monotonic": 50216.750797291
+  },
+  "maximum_sample_gap_seconds": 1.9964582079992397,
+  "minimum_free_bytes": 3703685120,
+  "minimum_memory_free_percent": 47,
+  "owned_groups_confirmed_gone": true,
+  "peak_process_group_rss_bytes": 237764608,
+  "phases": [
+    {
+      "command": [
+        "/Users/EBmic/.foundry/bin/forge",
+        "config",
+        "--json"
+      ],
+      "cwd": "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/project",
+      "exit_code": 0,
+      "label": "config-default",
+      "process_group": 93043,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f"
+    },
+    {
+      "command": [
+        "/Users/EBmic/.foundry/bin/forge",
+        "config",
+        "--json"
+      ],
+      "cwd": "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/project",
+      "exit_code": 0,
+      "label": "config-native",
+      "process_group": 93050,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862"
+    },
+    {
+      "command": [
+        "/Users/EBmic/.foundry/bin/forge",
+        "config",
+        "--json",
+        "--extra-output",
+        "storageLayout"
+      ],
+      "cwd": "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/project",
+      "exit_code": 0,
+      "label": "config-diagnostic",
+      "process_group": 93057,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "5fc629b1622bc666b0214eef243e158d197c23fb58a6734fef23d023573bc409"
+    },
+    {
+      "command": [
+        "/Users/EBmic/.foundry/bin/forge",
+        "test",
+        "--root",
+        "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/project",
+        "--use",
+        "/Users/EBmic/Library/Application Support/svm/0.8.28/solc-0.8.28",
+        "--offline",
+        "-j",
+        "1",
+        "--fuzz-seed",
+        "0x5c3",
+        "--fuzz-runs",
+        "256",
+        "--match-contract",
+        "^KeeperScheduledWorkBindingTest$",
+        "--match-path",
+        "test/KeeperScheduledWorkBinding.t.sol",
+        "-vvvv",
+        "--out",
+        "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/native-out",
+        "--cache-path",
+        "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/native-cache",
+        "--build-info-path",
+        "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/native-out/build-info",
+        "--build-info",
+        "--ast",
+        "--extra-output",
+        "storageLayout",
+        "--match-test",
+        "^test_PartialNativeClaimRollsBackReceiptsAndProgress$"
+      ],
+      "cwd": "/private/tmp/carry-proposal-native-review-retryguard-20261030/preparation/execution/baseline/project",
+      "exit_code": 0,
+      "label": "forge-test",
+      "process_group": 93064,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "9dda3b9fed1bfee5ead9d957bd0b399c0e3a6ee8a3185c77f2776cc2b8ad2070"
+    }
+  ],
+  "receipt_publication_failure": "ValueError: three-case terminal checks incomplete",
+  "resource_samples": 107,
+  "source_head": "cd819a791590801745df235bc2bb024d2e85f5df",
+  "terminal_cancellation_cutoff_sealed": false,
+  "test_execution_started": true,
+  "unresolved_groups": []
+}

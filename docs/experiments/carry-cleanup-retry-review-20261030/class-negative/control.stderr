@@ -1,0 +1,15 @@
+test_eperm_alone_cannot_return_as_absence (__main__.ProbeClassControls.test_eperm_alone_cannot_return_as_absence) ... FAIL
+
+======================================================================
+FAIL: test_eperm_alone_cannot_return_as_absence (__main__.ProbeClassControls.test_eperm_alone_cannot_return_as_absence)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py", line 67, in test_eperm_alone_cannot_return_as_absence
+    with self.assertRaises(KeyboardInterrupt) as raised: model.run()
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+AssertionError: KeyboardInterrupt not raised
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (failures=1)

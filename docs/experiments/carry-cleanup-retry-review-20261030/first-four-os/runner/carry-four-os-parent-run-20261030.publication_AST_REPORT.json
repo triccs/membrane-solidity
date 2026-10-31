@@ -1,0 +1,14 @@
+{
+  "status": "STATIC_PUBLISHER_AST_EQUIVALENT_EXCEPT_THREE_LITERAL_SUBSTITUTIONS",
+  "source": "/private/tmp/carry-proposal-native-review-20261030/preparation/driver.py:117",
+  "function": "publish_result",
+  "allowed_literal_substitutions": {
+    "three-case terminal checks incomplete": "four-control terminal checks incomplete",
+    "three-selected-cases-parent-review-required": "four-instrumented-candidate-os-controls-pass",
+    "Serialization/write/postwrite validation share the same600second deadline.": "Serialization/write/postwrite validation share the same60second sampled deadline."
+  },
+  "preparation_only": true,
+  "runtime_controls": "NOT RUN",
+  "before_sha256": "092b2882e899f9003ae6114bcbdf8722c1f2cb007b5fd118fa359bd9b7da5109",
+  "after_sha256": "8b37c84d066c3d331c5d70302937dd3aca90df057f12d4807abe0ef416dd3c44"
+}

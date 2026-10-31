@@ -1,0 +1,15 @@
+{
+  "status": "STATIC_SCOPE_MATCH",
+  "method": "ast.parse comparison during preparation; no semantic/runtime tests executed",
+  "guard_before_sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+  "guard_after_sha256": "b5d55f0e99f2c84668f8c5de4cac61e47924da14c432576f0c6374f2b42f2a4b",
+  "sole_guard_ast_delta": "stop_group existing while-loop null-signal try gains except PermissionError: pass",
+  "unchanged_guard_ast": "all other nodes, constants and functions",
+  "guard_text_delta": "two added lines only",
+  "driver_delta": "single expected monitor hash literal replacement only",
+  "fixture_files": "baseline/candidate test_controls.py historical-helper.py keccak.py exact byte copies",
+  "parent_gate_check_scope_py": "NOT RUN; parent must execute independently",
+  "semantic_controls": "NOT RUN",
+  "actual_os_controls": "NOT RUN",
+  "native_cases_run": 0
+}

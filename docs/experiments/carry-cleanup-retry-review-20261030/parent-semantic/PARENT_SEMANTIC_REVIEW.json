@@ -1,0 +1,51 @@
+{
+  "classification": "static-scope-pass-baseline-specific-error-candidate-nine-synthetic-pass",
+  "native_cases_run": 0,
+  "phases": [
+    {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/check_scope.py"
+      ],
+      "exit_code": 0,
+      "name": "scope",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "7d718f68aad57250d7e9cc971dd4e584dd8ba0a481664182989186a1cc5da35b"
+    },
+    {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py",
+        "--guard-path",
+        "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/baseline/monitor.py",
+        "RetryRegression.test_eperm_then_esrch_preserves_exact_original_calls"
+      ],
+      "exit_code": 1,
+      "name": "baseline-regression",
+      "stderr_sha256": "390c115cd22947e3226da0719d5d86a0e28152981004b6061e136b50f3f3599a",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py",
+        "--guard-path",
+        "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/candidate/monitor.py"
+      ],
+      "exit_code": 0,
+      "name": "candidate-controls",
+      "stderr_sha256": "3613e659d3612050551b09b4810a71428ca599354a5f13ba8707182fdf34d4e2",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "scope": "Synthetic semantic red/green and static source checks only; no actual OS or native qualification"
+}

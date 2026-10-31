@@ -1,0 +1,14 @@
+test_eperm_alone_cannot_return_as_absence (__main__.ProbeClassControls.test_eperm_alone_cannot_return_as_absence) ... ok
+test_initial_esrch_keeps_early_return (__main__.ProbeClassControls.test_initial_esrch_keeps_early_return) ... ok
+test_initial_sigterm_permission_denial_propagates (__main__.ProbeClassControls.test_initial_sigterm_permission_denial_propagates) ... ok
+test_persistent_eperm_uses_existing_deadline_kill_and_wait_failure (__main__.ProbeClassControls.test_persistent_eperm_uses_existing_deadline_kill_and_wait_failure) ... ok
+test_probe_esrch_keeps_early_return (__main__.ProbeClassControls.test_probe_esrch_keeps_early_return) ... ok
+test_sigkill_permission_denial_still_propagates (__main__.ProbeClassControls.test_sigkill_permission_denial_still_propagates) ... ok
+test_unrelated_poll_permission_denial_still_propagates (__main__.ProbeClassControls.test_unrelated_poll_permission_denial_still_propagates) ... ok
+test_unrelated_wait_permission_denial_still_propagates (__main__.ProbeClassControls.test_unrelated_wait_permission_denial_still_propagates) ... ok
+test_eperm_then_esrch_preserves_exact_original_calls (__main__.RetryRegression.test_eperm_then_esrch_preserves_exact_original_calls) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.001s
+
+OK

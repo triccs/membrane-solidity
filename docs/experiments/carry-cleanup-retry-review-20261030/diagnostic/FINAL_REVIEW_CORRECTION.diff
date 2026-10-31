@@ -1,0 +1,39 @@
+--- observe.before-final-review.py
++++ observe.py
+@@ -76,7 +76,11 @@
+         if len(faults)<32: faults.append('inventory:'+where)
+     finally:
+         if p is not None:
+-            if p.stdout: p.stdout.close()
++            try:
++                if p.stdout: p.stdout.close()
++            except BaseException as exc:
++                complete=False; problem=error(exc)
++                if len(faults)<32: faults.append('inventory-close:'+where)
+             # Never terminate an observer process. An incomplete observer is failure.
+             try:
+                 rc=p.wait(timeout=0.1)
+@@ -188,9 +192,9 @@
+                 try: metadata.update(exit=process.wait(timeout=0.1),reaped=True)
+                 except BaseException as exc: metadata['wait_error']=error(exc)
+         observer_complete=all(m['reaped'] and m['observed_pgid']==outer_pgid for _,m in observers)
+-        telemetry=(len(owned)==1 and set(owned)==set(identities) and final_complete and observer_complete and not faults)
++        telemetry=(result is not None and len(owned)==1 and set(owned)==set(identities) and final_complete and observer_complete and not faults)
+         summary=dict(original_exit=original_exit,
+-                     original_classification=('PASS' if original_exit==0 else 'ERROR' if result and result.errors else 'FAIL'),
++                     original_classification=('UNAVAILABLE' if result is None else 'PASS' if original_exit==0 else 'ERROR' if result.errors else 'FAIL'),
+                      fixture_identities=identities,final_inventory_complete=final_complete,final_rows=final_rows,
+                      telemetry_complete=telemetry,observation_faults=faults,
+                      observer_processes=[m for _,m in observers],observer_complete=observer_complete,outer_pgid=outer_pgid,
+--- dependencies.before-final-review.json
++++ dependencies.json
+@@ -28,7 +28,7 @@
+     "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+   },
+   "/private/tmp/carry-cleanup-probe-trace-20261030-review1/observe.py": {
+-    "bytes": 11213,
+-    "sha256": "ffd67530688d19f275f624e0598f535a38014ca5aa6039d407780ab55290df70"
++    "bytes": 11450,
++    "sha256": "e7849d226f29576db40b639e07875c316743ae9202d9e18dc96a7f808b71010e"
+   }
+ }

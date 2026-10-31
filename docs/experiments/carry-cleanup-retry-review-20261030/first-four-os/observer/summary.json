@@ -1,0 +1,212 @@
+{
+  "original_exit": 0,
+  "original_classification": "PASS",
+  "fixture_identities": {
+    "90814": {
+      "pid": 90814,
+      "pgid": 90814,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:58 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90827": {
+      "pid": 90827,
+      "pgid": 90827,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90841": {
+      "pid": 90841,
+      "pgid": 90841,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90850": {
+      "pid": 90850,
+      "pgid": 90850,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    }
+  },
+  "final_inventory_complete": true,
+  "final_rows": [],
+  "fixture_members": {
+    "90814": {
+      "pid": 90814,
+      "pgid": 90814,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:58 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90827": {
+      "pid": 90827,
+      "pgid": 90827,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90841": {
+      "pid": 90841,
+      "pgid": 90841,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    },
+    "90850": {
+      "pid": 90850,
+      "pgid": 90850,
+      "uid": 501,
+      "starttime": "Fri Oct 30 20:02:59 2026",
+      "state": "Rs",
+      "comm": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python"
+    }
+  },
+  "test_fixtures": {
+    "test_total_deadline_stops_and_cleans": [
+      90814
+    ],
+    "test_signal_cancellation_cleans": [
+      90827
+    ],
+    "test_sigint_cleans": [
+      90841
+    ],
+    "test_dead_leader_descendant_visible_to_real_group_inventory": [
+      90850
+    ]
+  },
+  "test_outcomes": {
+    "test_total_deadline_stops_and_cleans": "PASS",
+    "test_signal_cancellation_cleans": "PASS",
+    "test_sigint_cleans": "PASS",
+    "test_dead_leader_descendant_visible_to_real_group_inventory": "PASS"
+  },
+  "testsRun": 4,
+  "failures": 0,
+  "errors": 0,
+  "descendant_identity_complete": false,
+  "telemetry_complete": false,
+  "observation_faults": [],
+  "observer_processes": [
+    {
+      "pid": 90815,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90819,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90820,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90825,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90828,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90829,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90834,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90837,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90842,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90843,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90845,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90849,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90851,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90860,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    },
+    {
+      "pid": 90861,
+      "expected_parent_group": 90810,
+      "observed_pgid": 90810,
+      "exit": 0,
+      "reaped": true
+    }
+  ],
+  "observer_complete": true,
+  "outer_pgid": 90810,
+  "root_outer_group_final_acceptance_required": true,
+  "scope": "four instrumented existing OS controls only; native cases remain 0; choreography altered by observers",
+  "observer_scheduling_confounded": true
+}

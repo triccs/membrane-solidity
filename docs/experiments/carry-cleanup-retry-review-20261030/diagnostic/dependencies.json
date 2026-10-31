@@ -1,0 +1,34 @@
+{
+  "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py": {
+    "bytes": 27901,
+    "sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44"
+  },
+  "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py": {
+    "bytes": 27239,
+    "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+  },
+  "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py": {
+    "bytes": 28947,
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  "/private/tmp/carry-fresh-solc-context-proposal-20261030/historical-helper.py": {
+    "bytes": 7526,
+    "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+  },
+  "/private/tmp/carry-fresh-solc-context-proposal-20261030/keccak.py": {
+    "bytes": 1454,
+    "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+  },
+  "/bin/ps": {
+    "bytes": 170816,
+    "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+  },
+  "/opt/homebrew/opt/python@3.14/bin/python3.14": {
+    "bytes": 34640,
+    "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+  },
+  "/private/tmp/carry-cleanup-probe-trace-20261030-review1/observe.py": {
+    "bytes": 11450,
+    "sha256": "e7849d226f29576db40b639e07875c316743ae9202d9e18dc96a7f808b71010e"
+  }
+}

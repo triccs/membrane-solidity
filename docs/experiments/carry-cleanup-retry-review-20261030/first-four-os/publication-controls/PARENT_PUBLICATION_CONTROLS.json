@@ -1,0 +1,9 @@
+{
+  "classification": "copied-publisher-three-label-AST-equivalence-and-six-controls-pass",
+  "errors": 0,
+  "failures": 0,
+  "native_cases_run": 0,
+  "parent_wrapper_sha256": "8b37c84d066c3d331c5d70302937dd3aca90df057f12d4807abe0ef416dd3c44",
+  "root_directory": "/private/tmp/carry-four-os-parent-publication-controls-zv6_ks1t",
+  "testsRun": 6
+}

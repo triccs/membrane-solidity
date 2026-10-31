@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Review-only observation of one existing control. Parent supervision required."""
+import hashlib, importlib.util, json, os, selectors, subprocess, sys, time, unittest
+from pathlib import Path
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+SOURCE = Path('/private/tmp/carry-fresh-solc-context-proposal-20261030')
+SELECTED = 'Controls.test_total_deadline_stops_and_cleans'
+TRACE_CAP, RAW_CAP = 640*1024, 128*1024
+original_popen, original_killpg = subprocess.Popen, os.killpg
+owned, identities, faults = {}, {}, []
+observers=[]
+outer_pgid=os.getpgrp()
+trace_bytes = 0
+started = time.monotonic()
+
+def emit(kind, **data):
+    # Observation errors never replace an original call's result or exception.
+    global trace_bytes
+    try:
+        line = (json.dumps(dict(event=kind, monotonic=time.monotonic(), **data), sort_keys=True)+'\n').encode()
+        if trace_bytes + len(line) > TRACE_CAP:
+            if 'trace-cap' not in faults: faults.append('trace-cap')
+            return
+        with (HERE/'trace.jsonl').open('ab', buffering=0) as out:
+            written=out.write(line)
+            trace_bytes += written
+            os.fsync(out.fileno())
+        if written!=len(line) and len(faults)<32: faults.append('trace-partial-write')
+    except BaseException as exc:
+        if len(faults)<32: faults.append('telemetry:'+type(exc).__name__)
+
+def error(exc):
+    return dict(type=type(exc).__name__, errno=getattr(exc,'errno',None), text=str(exc)[:512])
+
+def inventory(where):
+    # No signals, no environment/argument dump, no Popen monkeypatch recursion.
+    # System rows are transient; retain only exact known fixture group rows.
+    command=['/bin/ps','-axo','pid=,pgid=,uid=,lstart=,stat=,comm=']
+    p=None; observer=None; data=bytearray(); complete=False; rows=[]; problem=None
+    try:
+        if len(observers)>=96: raise RuntimeError('observer metadata count cap')
+        p=original_popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        observer=dict(pid=p.pid,expected_parent_group=outer_pgid,observed_pgid=None,exit=None,reaped=False)
+        observers.append((p,observer))
+        observer['observed_pgid']=os.getpgid(p.pid)
+        if observer['observed_pgid']!=outer_pgid: raise RuntimeError('ps observer group mismatch')
+        os.set_blocking(p.stdout.fileno(),False)
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout, selectors.EVENT_READ)
+            cutoff=time.monotonic()+0.75
+            while time.monotonic()<cutoff:
+                if not sel.select(max(0,cutoff-time.monotonic())): break
+                chunk=os.read(p.stdout.fileno(), min(65536,256*1024+1-len(data)))
+                if not chunk: complete=True; break
+                data.extend(chunk)
+                if len(data)>256*1024: raise RuntimeError('inventory transient-byte cap')
+        if not complete: raise RuntimeError('inventory observation deadline')
+        rc=p.wait(timeout=0.1)
+        observer.update(exit=rc,reaped=True)
+        if rc: raise RuntimeError('ps exit '+str(rc))
+        for line in data.decode('utf-8','strict').splitlines():
+            parts=line.split(None,9)
+            if len(parts)<10: raise RuntimeError('unparseable ps inventory')
+            pid,pgid,uid=map(int,parts[:3])
+            if pgid in owned:
+                rows.append(dict(pid=pid,pgid=pgid,uid=uid,starttime=' '.join(parts[3:8]),state=parts[8],comm=parts[9][:256]))
+        if len(rows)>32:
+            rows=rows[:32]
+            raise RuntimeError('owned inventory row cap')
+        for row in rows:
+            if row['pid'] in owned and row['pgid']==row['pid'] and row['uid']==os.getuid():
+                identities.setdefault(row['pid'],row)
+    except BaseException as exc:
+        complete=False; problem=error(exc)
+        if len(faults)<32: faults.append('inventory:'+where)
+    finally:
+        if p is not None:
+            if p.stdout: p.stdout.close()
+            # Never terminate an observer process. An incomplete observer is failure.
+            try:
+                rc=p.wait(timeout=0.1)
+                if observer is not None: observer.update(exit=rc,reaped=True)
+            except BaseException as exc:
+                if observer is not None: observer['wait_error']=error(exc)
+    emit('inventory', where=where, complete=complete, rows=rows, error=problem,observer=observer)
+    return complete,rows
+
+def popen(*args, **kwargs):
+    command=args[0] if args else kwargs.get('args')
+    fixture=(command==[sys.executable,'-c','import time;time.sleep(10)'])
+    try: p=original_popen(*args,**kwargs)
+    except BaseException as exc:
+        if fixture: emit('Popen.original', argv=command, outcome='error', error=error(exc))
+        raise
+    if fixture:
+        # Original outcome is durably recorded before any extra OS observation.
+        emit('Popen.original', argv=command, pid=p.pid, outcome='returned',
+             kwargs={k:('fd:'+str(v.fileno()) if hasattr(v,'fileno') else str(v) if isinstance(v,Path) else v) for k,v in kwargs.items() if k!='env'},
+             env_keys=sorted(kwargs.get('env',{})))
+        owned[p.pid]=p
+        original_poll=p.poll
+        def poll(*poll_args,**poll_kwargs):
+            try: value=original_poll(*poll_args,**poll_kwargs)
+            except BaseException as exc:
+                emit('poll.original',pid=p.pid,args=poll_args,kwargs=poll_kwargs,outcome='error',error=error(exc))
+                raise
+            emit('poll.original',pid=p.pid,args=poll_args,kwargs=poll_kwargs,outcome='returned',value=value)
+            return value
+        p.poll=poll
+        inventory('after-fixture-Popen')
+    return p
+
+def killpg(*args,**kwargs):
+    try: value=original_killpg(*args,**kwargs)
+    except BaseException as exc:
+        emit('killpg.original',args=list(args),kwargs=kwargs,outcome='error',error=error(exc))
+        raise
+    emit('killpg.original',args=list(args),kwargs=kwargs,outcome='returned',value=value)
+    return value
+
+class BoundedRaw:
+    def __init__(self): self.size=0
+    def write(self,text):
+        raw=text.encode('utf-8','replace'); remain=RAW_CAP-self.size
+        if len(raw)>remain and 'raw-cap' not in faults: faults.append('raw-cap')
+        try:
+            with (HERE/'unittest.raw').open('ab',buffering=0) as out:
+                written=out.write(raw[:remain])
+                self.size+=written
+                os.fsync(out.fileno())
+            if written!=min(len(raw),remain) and len(faults)<32: faults.append('raw-partial-write')
+        except BaseException as exc:
+            if len(faults)<32: faults.append('raw-write:'+type(exc).__name__)
+    def flush(self): pass
+
+def main():
+    if any((HERE/name).exists() for name in ('trace.jsonl','unittest.raw','summary.json')):
+        print('single-use diagnostic output already exists; preserving previous evidence',file=sys.stderr)
+        return 2
+    pins=json.loads((HERE/'dependencies.json').read_text())
+    for name,record in pins.items():
+        path=Path(name)
+        if path.stat().st_size!=record['bytes'] or hashlib.sha256(path.read_bytes()).hexdigest()!=record['sha256']:
+            raise RuntimeError('dependency changed: '+name)
+    if sys.argv[1:]!=['--real-group-liveness',SELECTED]: raise RuntimeError('exact selected argv required')
+    emit('invocation',argv=sys.argv,python=sys.executable,dependencies=pins,
+         limits=dict(trace=TRACE_CAP,raw=RAW_CAP,data=16*1024**2,parent_runtime_seconds=60),
+         caveat='observer timing can change scheduling; no original incident cause or native launch qualification')
+    sys.path.insert(0,str(SOURCE))
+    spec=importlib.util.spec_from_file_location('original_controls',SOURCE/'test_controls.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    monitor=module.r.monitor
+    old_stop,old_probe=monitor.stop_group,monitor.probe
+    def stop(proc):
+        inventory('before-stop_group')
+        try: value=old_stop(proc)
+        except BaseException as exc:
+            emit('stop_group.original',pid=proc.pid,outcome='error',error=error(exc))
+            inventory('after-stop_group-error');raise
+        emit('stop_group.original',pid=proc.pid,outcome='returned')
+        inventory('after-stop_group-return');return value
+    def probe(*a,**k):
+        try: value=old_probe(*a,**k)
+        except BaseException as exc:
+            emit('probe.original',args=a,kwargs=k,outcome='error',error=error(exc));raise
+        emit('probe.original',args=a,kwargs=k,outcome='returned',bytes=len(value.encode()))
+        return value
+    subprocess.Popen=popen;os.killpg=killpg;monitor.stop_group=stop;monitor.probe=probe
+    result=None; original_exit=2;final_complete=False;final_rows=[]
+    try:
+        suite=unittest.TestSuite([module.Controls('test_total_deadline_stops_and_cleans')])
+        result=unittest.TextTestRunner(stream=BoundedRaw(),verbosity=2).run(suite)
+        original_exit=0 if result.wasSuccessful() else 1
+        emit('original-unittest-outcome',exit=original_exit,run=result.testsRun,failures=len(result.failures),errors=len(result.errors))
+    finally:
+        subprocess.Popen=original_popen;os.killpg=original_killpg;monitor.stop_group=old_stop;monitor.probe=old_probe
+        # Passive final observation: the original fixture already has a 10s sleep.
+        # Do not add signals or report absence unless its full identity was captured.
+        cutoff=min(started+45,time.monotonic()+12)
+        while True:
+            final_complete,final_rows=inventory('final')
+            if not final_complete or not final_rows or time.monotonic()>=cutoff: break
+            time.sleep(0.25)
+        # Reap only already-created observers with bounded waits, never signals.
+        for process,metadata in observers:
+            if not metadata['reaped']:
+                try: metadata.update(exit=process.wait(timeout=0.1),reaped=True)
+                except BaseException as exc: metadata['wait_error']=error(exc)
+        observer_complete=all(m['reaped'] and m['observed_pgid']==outer_pgid for _,m in observers)
+        telemetry=(len(owned)==1 and set(owned)==set(identities) and final_complete and observer_complete and not faults)
+        summary=dict(original_exit=original_exit,
+                     original_classification=('PASS' if original_exit==0 else 'ERROR' if result and result.errors else 'FAIL'),
+                     fixture_identities=identities,final_inventory_complete=final_complete,final_rows=final_rows,
+                     telemetry_complete=telemetry,observation_faults=faults,
+                     observer_processes=[m for _,m in observers],observer_complete=observer_complete,outer_pgid=outer_pgid,
+                     root_outer_group_final_acceptance_required=True,
+                     scope='single existing unit control only; native cases remain 0; cause unresolved',
+                     observer_scheduling_confounded=True)
+        (HERE/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+    return original_exit if telemetry and not final_rows else 2
+
+if __name__=='__main__':
+    try: sys.exit(main())
+    except Exception as exc:
+        emit('wrapper-error',error=error(exc));raise

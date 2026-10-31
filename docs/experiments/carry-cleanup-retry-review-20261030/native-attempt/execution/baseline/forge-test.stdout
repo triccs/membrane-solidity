@@ -1,0 +1,10 @@
+Compiling 30 files with Solc 0.8.28
+Solc 0.8.28 finished in 4.56s
+Compiler run successful with warnings:
+Warning (5740): Unreachable code.
+  --> lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol:72:9:
+   |
+72 |         _nonReentrantAfter();
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+No tests found in project! Forge looks for functions that start with `test`

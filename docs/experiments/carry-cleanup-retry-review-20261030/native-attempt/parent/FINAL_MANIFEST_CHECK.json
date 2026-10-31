@@ -1,0 +1,25 @@
+{
+  "active_provenance_consistent_with_root_review": true,
+  "final_source_plan_preserved": true,
+  "listed_files": 59,
+  "manifest_sha256": "6a017b3b09f15985fcc3a86ab4fffe0c5ef9552dda67798e8bc41629a2f83453",
+  "native_cases_run": 0,
+  "preflight": {
+    "copy_headroom_available": true,
+    "last_resource_sample": {
+      "free_bytes": 3721588736,
+      "group_rss_bytes": 0,
+      "memory_free_percent": 52,
+      "monotonic": 50041.911523833
+    },
+    "maximum_sample_gap_seconds": 0,
+    "minimum_free_bytes": 3721588736,
+    "minimum_memory_free_percent": 52,
+    "native_cases_run": 0,
+    "peak_process_group_rss_bytes": 0,
+    "required_initial_copy_headroom_bytes": 2693062722,
+    "resource_samples": 1,
+    "scope": "Fresh prelaunch snapshot; not native execution",
+    "source_epoch_and_plan_preserved": true
+  }
+}

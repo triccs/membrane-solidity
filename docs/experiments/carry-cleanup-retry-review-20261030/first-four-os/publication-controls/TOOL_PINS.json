@@ -1,0 +1,106 @@
+{
+  "machinery": {
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-refinement-review-20261030/PROPOSED_TEST.patch": {
+      "bytes": 2923,
+      "sha256": "a0be2f14b9726ecf7154fd9e26966501041781a3dc1d3755d1816ba371c8b8bd"
+    },
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-refinement-review-20261030/historical/M03_ACTIVE_ID.patch": {
+      "bytes": 483,
+      "sha256": "ffab4da5f9a9c84a8ff71ab80b790b717e346368d9cb76bbc759f53942ffe50a"
+    },
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py": {
+      "bytes": 27239,
+      "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+    },
+    "/private/tmp/carry-kswb-coverage-prep-20261030-f20dcaab/coverage_profile.py": {
+      "bytes": 38485,
+      "sha256": "e08811b574ec38e26ee067eb85e801ffa55a548a22a88e22ef9dce19a8dd1116"
+    },
+    "/private/tmp/carry-kswb-semantic-adapter-prep-20261030-f20dcaab/native_pilot.py": {
+      "bytes": 21998,
+      "sha256": "5a44416d01433fd94b0786e31fda0396e258c586feefd2ff854a55de38633d88"
+    }
+  },
+  "tools": {
+    "config-default": {
+      "bytes": 6013,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/config-default",
+      "sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f"
+    },
+    "config-native": {
+      "bytes": 6014,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/config-native",
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862"
+    },
+    "conversion_record": {
+      "bytes": 1575,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/conversion_record",
+      "sha256": "bc81c5d8ee70654d043624dabe81a2b21e8cb8cb3c7990b56258665e19563e58"
+    },
+    "extra_adapter": {
+      "bytes": 15406,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/extra_adapter.py",
+      "sha256": "eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5"
+    },
+    "forge": {
+      "bytes": 56500352,
+      "path": "/Users/EBmic/.foundry/bin/forge",
+      "sha256": "f5457831a5740157932b8324cb8fd05390941ad23ef0db092acd074f1753bd07"
+    },
+    "git": {
+      "bytes": 119008,
+      "path": "/usr/bin/git",
+      "sha256": "ff99dc588a41939618815b1c65ea0f3a95a22f1867e7c5d648c5e70ffa6036d1"
+    },
+    "guard": {
+      "bytes": 28947,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "helper": {
+      "bytes": 7526,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "memory_pressure": {
+      "bytes": 135248,
+      "path": "/usr/bin/memory_pressure",
+      "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+    },
+    "native40_manifest": {
+      "bytes": 22505,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/native40_manifest",
+      "sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a"
+    },
+    "parent_conversion": {
+      "bytes": 1000,
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/parent_conversion",
+      "sha256": "c8a504e6d07938ab85b9c813e606c89e062febfe76ffae81e3dc7835bf3ea217"
+    },
+    "patch": {
+      "bytes": 220560,
+      "path": "/usr/bin/patch",
+      "sha256": "9e690e5c64f444f9be92ebb905d9a9a09c5a21e69f147fa7b8b9853325af63ec"
+    },
+    "ps": {
+      "bytes": 170816,
+      "path": "/bin/ps",
+      "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+    },
+    "python": {
+      "bytes": 34640,
+      "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+    },
+    "solc": {
+      "bytes": 80560800,
+      "path": "/Users/EBmic/Library/Application Support/svm/0.8.28/solc-0.8.28",
+      "sha256": "81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea"
+    },
+    "sysctl": {
+      "bytes": 119280,
+      "path": "/usr/sbin/sysctl",
+      "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+    }
+  }
+}

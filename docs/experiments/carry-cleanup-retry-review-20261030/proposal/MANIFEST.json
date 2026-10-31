@@ -1,0 +1,165 @@
+{
+  "status": "PREPARED_NOT_RUN_NOT_ADOPTED",
+  "native_cases_run": 0,
+  "source_scope_report": "SOURCE_SCOPE_REPORT.json",
+  "files": {
+    "PROPOSED_CHANGE.diff": {
+      "bytes": 1059,
+      "sha256": "e1748b38836c4b9428c609a77627898c503114b4ef68ba0dd3fea7824690a0a2"
+    },
+    "README.md": {
+      "bytes": 7494,
+      "sha256": "58bd5732b4dacec9d09f4695178679670d6a0e2c4c32af3a3ce49274da5adeea"
+    },
+    "SOURCE_SCOPE_REPORT.json": {
+      "bytes": 893,
+      "sha256": "d0ce053ff40f390af81e3108a95db690587e914ce4ae13ff5cbccd4dae809a9c"
+    },
+    "baseline/historical-helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "baseline/keccak.py": {
+      "bytes": 1454,
+      "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+    },
+    "baseline/monitor.py": {
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "baseline/run_pair.py": {
+      "bytes": 27239,
+      "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+    },
+    "baseline/test_controls.py": {
+      "bytes": 27901,
+      "sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44"
+    },
+    "candidate/historical-helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "candidate/keccak.py": {
+      "bytes": 1454,
+      "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+    },
+    "candidate/monitor.py": {
+      "bytes": 28996,
+      "sha256": "b5d55f0e99f2c84668f8c5de4cac61e47924da14c432576f0c6374f2b42f2a4b"
+    },
+    "candidate/run_pair.py": {
+      "bytes": 27239,
+      "sha256": "958ae4054c780a1f06d7a013cdeb152eb1acf82d6deef39a0881e767de53f7be"
+    },
+    "candidate/test_controls.py": {
+      "bytes": 27901,
+      "sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44"
+    },
+    "check_scope.py": {
+      "bytes": 2597,
+      "sha256": "25d52757309ecb01f3e7be850b243d568418e58db1a04da7c8a974e0b360754e"
+    },
+    "test_probe_retry.py": {
+      "bytes": 6366,
+      "sha256": "765e3e207906dacab5241cfad78115ac62313aafd44b764c479e93b52824644d"
+    }
+  },
+  "source_mapping": {
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py": {
+      "baseline": "baseline/monitor.py",
+      "candidate": "candidate/monitor.py",
+      "original_sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+      "candidate_sha256": "b5d55f0e99f2c84668f8c5de4cac61e47924da14c432576f0c6374f2b42f2a4b",
+      "delta": "two added null-probe handler lines"
+    },
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py": {
+      "baseline": "baseline/run_pair.py",
+      "candidate": "candidate/run_pair.py",
+      "original_sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea",
+      "candidate_sha256": "958ae4054c780a1f06d7a013cdeb152eb1acf82d6deef39a0881e767de53f7be",
+      "delta": "single monitor SHA literal"
+    },
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py": {
+      "baseline": "baseline/test_controls.py",
+      "candidate": "candidate/test_controls.py",
+      "original_sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44",
+      "candidate_sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44",
+      "delta": "none"
+    },
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/historical-helper.py": {
+      "baseline": "baseline/historical-helper.py",
+      "candidate": "candidate/historical-helper.py",
+      "original_sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+      "candidate_sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+      "delta": "none"
+    },
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/keccak.py": {
+      "baseline": "baseline/keccak.py",
+      "candidate": "candidate/keccak.py",
+      "original_sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771",
+      "candidate_sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771",
+      "delta": "none"
+    }
+  },
+  "tools": {
+    "/opt/homebrew/opt/python@3.14/bin/python3.14": {
+      "bytes": 34640,
+      "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+    },
+    "/bin/ps": {
+      "bytes": 170816,
+      "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+    },
+    "/usr/bin/memory_pressure": {
+      "bytes": 135248,
+      "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+    }
+  },
+  "actual_os_controls": [
+    "Controls.test_total_deadline_stops_and_cleans",
+    "Controls.test_signal_cancellation_cleans",
+    "Controls.test_sigint_cleans",
+    "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+  ],
+  "commands": {
+    "scope": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/check_scope.py"
+    ],
+    "baseline_red": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py",
+      "--guard-path",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/baseline/monitor.py",
+      "RetryRegression.test_eperm_then_esrch_preserves_exact_original_calls"
+    ],
+    "candidate_green": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py",
+      "--guard-path",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/candidate/monitor.py"
+    ],
+    "candidate_os": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/candidate/test_controls.py",
+      "--real-group-liveness",
+      "-v",
+      "Controls.test_total_deadline_stops_and_cleans",
+      "Controls.test_signal_cancellation_cleans",
+      "Controls.test_sigint_cleans",
+      "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+    ]
+  }
+}

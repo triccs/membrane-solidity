@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/carry-cleanup-probe-retry-proposal-20261030/test_probe_retry.py",
+    "--guard-path",
+    "/private/tmp/carry-probe-retry-class-negative-x87tos6z/incorrect_absence_variant.py",
+    "ProbeClassControls.test_eperm_alone_cannot_return_as_absence"
+  ],
+  "broken_variant_sha256": "422b15dea346849a9a95b96b6d2c5f954d72ebf0727802319ace67fecf384569",
+  "canonical_candidate_unchanged": true,
+  "classification": "class-detector-rejects-incorrect-absence-return",
+  "exit_code": 1,
+  "native_cases_run": 0
+}

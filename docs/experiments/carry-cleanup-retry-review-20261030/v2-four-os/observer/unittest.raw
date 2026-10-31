@@ -1,0 +1,9 @@
+test_total_deadline_stops_and_cleans (original_controls.Controls.test_total_deadline_stops_and_cleans) ... ok
+test_signal_cancellation_cleans (original_controls.Controls.test_signal_cancellation_cleans) ... ok
+test_sigint_cleans (original_controls.Controls.test_sigint_cleans) ... ok
+test_dead_leader_descendant_visible_to_real_group_inventory (original_controls.Controls.test_dead_leader_descendant_visible_to_real_group_inventory) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 1.267s
+
+OK

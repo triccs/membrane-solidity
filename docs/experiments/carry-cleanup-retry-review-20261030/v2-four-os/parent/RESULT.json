@@ -1,0 +1,82 @@
+{
+  "artifact_sha256": {
+    "/private/tmp/carry-four-os-observer-preparation-20261030-v2/summary.json": "4803de78b081dcafeacead6790b6ff3e51e0e785218d1492bad8703b73b93bd6",
+    "/private/tmp/carry-four-os-observer-preparation-20261030-v2/trace.jsonl": "97dec7bb76c1ec86220c4168cf19989cb9a1e62483263addca433f0c947949ee",
+    "/private/tmp/carry-four-os-observer-preparation-20261030-v2/unittest.raw": "202e177d05f3efcd1dee05927b8f8947e55d2cb9d8d9133a4b951a9176ba5ef9",
+    "/private/tmp/carry-four-os-parent-k9p_uh9h/four-observed-os-controls.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/private/tmp/carry-four-os-parent-k9p_uh9h/four-observed-os-controls.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "cancellation_signal_count": 0,
+  "cancellation_signals": [],
+  "classification": "four-instrumented-candidate-os-controls-pass",
+  "deadline_seconds": 60,
+  "elapsed_seconds": 2.5570111659981194,
+  "exit_code": 0,
+  "fixture_groups_observed": [
+    91926,
+    91939,
+    91951,
+    91960
+  ],
+  "known_owned_groups_confirmed_absent": true,
+  "last_resource_sample": {
+    "free_bytes": 3726282752,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 49,
+    "monotonic": 49808.826271041
+  },
+  "maximum_sample_gap_seconds": 0.21819979199790396,
+  "minimum_free_bytes": 3726282752,
+  "minimum_memory_free_percent": 49,
+  "native_cases_run": 0,
+  "observer_scheduling_confounded": true,
+  "owned_groups_confirmed_gone": true,
+  "parent_runner_sha256": "7b88217445ae67124f557071d3466731052b0959e788689b1db44b6b152c5bd5",
+  "peak_combined_known_owned_rss_bytes": 47300608,
+  "peak_process_group_rss_bytes": 36782080,
+  "phases": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-four-os-observer-preparation-20261030-v2/observe.py",
+        "--real-group-liveness",
+        "Controls.test_total_deadline_stops_and_cleans",
+        "Controls.test_signal_cancellation_cleans",
+        "Controls.test_sigint_cleans",
+        "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+      ],
+      "cwd": "/private/tmp/carry-four-os-observer-preparation-20261030-v2",
+      "exit_code": 0,
+      "label": "four-observed-os-controls",
+      "process_group": 91922,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "receipt_acceptance_boundary": "Only atomic rename of RESULT.pending.json to RESULT.json accepts this record. No fallible checks follow acceptance.",
+  "receipt_timing_scope": "elapsed_seconds describes terminal preparation. Serialization/write/postwrite validation share the same60second sampled deadline.",
+  "resource_samples": 11,
+  "resource_scope": "sampled actual outer plus all observed fixture groups; no continuous hard-limit claim",
+  "scope": "Four instrumented candidate cleanup controls only",
+  "terminal_cancellation_cutoff_sealed": true,
+  "terminal_known_group_inventory": {
+    "identity_metadata_complete": true,
+    "pgids": [
+      91922,
+      91926,
+      91939,
+      91951,
+      91960
+    ],
+    "rows": [],
+    "sampled_monotonic": 49809.59652725,
+    "status": "observed"
+  },
+  "tests_passed": 4,
+  "trace_events": 89,
+  "whole_native_driver_proof": false
+}

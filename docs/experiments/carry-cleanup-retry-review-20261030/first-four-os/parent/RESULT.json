@@ -1,0 +1,71 @@
+{
+  "cancellation_signal_count": 0,
+  "cancellation_signals": [],
+  "classification": "inconclusive",
+  "deadline_seconds": 60,
+  "elapsed_seconds": 1.558915417001117,
+  "error": "AssertionError: ",
+  "exit_code": 2,
+  "fixture_groups_observed": [
+    90814,
+    90827,
+    90841,
+    90850
+  ],
+  "known_owned_groups_confirmed_absent": true,
+  "last_resource_sample": {
+    "free_bytes": 3735977984,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 52,
+    "monotonic": 49607.762314083
+  },
+  "maximum_sample_gap_seconds": 0.21287779200065415,
+  "minimum_free_bytes": 3735846912,
+  "minimum_memory_free_percent": 52,
+  "native_cases_run": 0,
+  "observer_scheduling_confounded": true,
+  "parent_runner_sha256": "8b37c84d066c3d331c5d70302937dd3aca90df057f12d4807abe0ef416dd3c44",
+  "peak_combined_known_owned_rss_bytes": 45842432,
+  "peak_process_group_rss_bytes": 36536320,
+  "phases": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-four-os-observer-preparation-20261030/observe.py",
+        "--real-group-liveness",
+        "Controls.test_total_deadline_stops_and_cleans",
+        "Controls.test_signal_cancellation_cleans",
+        "Controls.test_sigint_cleans",
+        "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+      ],
+      "cwd": "/private/tmp/carry-four-os-observer-preparation-20261030",
+      "exit_code": 2,
+      "label": "four-observed-os-controls",
+      "process_group": 90810,
+      "started": true,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "receipt_publication_failure": "ValueError: four-control terminal checks incomplete",
+  "resource_samples": 9,
+  "scope": "Four instrumented candidate cleanup controls only",
+  "terminal_cancellation_cutoff_sealed": false,
+  "terminal_known_group_inventory": {
+    "identity_metadata_complete": true,
+    "pgids": [
+      90810,
+      90814,
+      90827,
+      90841,
+      90850
+    ],
+    "rows": [],
+    "sampled_monotonic": 49607.7951315,
+    "status": "observed"
+  },
+  "whole_native_driver_proof": false
+}

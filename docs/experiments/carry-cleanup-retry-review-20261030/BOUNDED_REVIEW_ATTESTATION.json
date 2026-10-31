@@ -1,0 +1,21 @@
+{
+  "kind": "manual bounded review attestation supplied by parent",
+  "review_scopes": {
+    "OS_v2": "Independent Sol source review bounded clear; root verified primary atomic receipt. Separate actual-result review status remains as recorded by parent.",
+    "tool_candidate": "Independent Sol source review plus root synthetic 9, pure publication 6 and preparation 17 controls passed.",
+    "selector_cause": "Parent independently fetched exact pinned Foundry traits/test module sources and checked signature matching and source-pruning calls.",
+    "strategy": "One bounded Astra architecture review recommends full 54-source/38-test compilation proof and immutable artifact/cache snapshot before exact-signature singleton runtime."
+  },
+  "cause": "Pinned Forge 1.5.1 b0a9dd9 matcher receives func.signature(), including parentheses. Existing driver anchors bare function name with $, so tests do not match and get_sources_to_compile prunes nonproduction ABIs.",
+  "official_exact_commit_references": [
+    "https://github.com/foundry-rs/foundry/blob/b0a9dd9/crates/common/src/traits.rs",
+    "https://github.com/foundry-rs/foundry/blob/b0a9dd9/crates/forge/src/cmd/test/mod.rs",
+    "https://github.com/foundry-rs/foundry/blob/b0a9dd9/crates/forge/src/multi_runner.rs"
+  ],
+  "limits": [
+    "Manual parent attestation, not a new independent web fetch by packet author.",
+    "No universal ABI or original EPERM cause claim.",
+    "No --no-compile option exists in the reviewed CLI. Test retains ABI/filtered compilation machinery. Warm-cache behavior remains unknown.",
+    "New staged version is separate and NOT RUN. Fail closed if authenticated context changes."
+  ]
+}
