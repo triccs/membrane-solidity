@@ -275,12 +275,54 @@ contract KeeperScheduledWorkBindingTest is Test {
         controller.reconcile(D);
         vm.warp(venue.unlock(address(child)));
         child.finalizeExit();
-        controller.unboundRequest(1e18, 1e18);
+        (uint256 secondTicket,) = controller.unboundRequest(1e18, 1e18);
         vm.expectRevert(Binding.InvalidTransition.selector);
         controller.reconcile(D);
+        vm.warp(venue.unlock(address(child)));
+        child.finalizeExit();
+
+        assertEq(e.ticketId, 1);
+        assertEq(secondTicket, 2);
+        assertEq(ledger.ticketCount(), 2);
+        assertEq(uint256(ledger.ticket(e.ticketId).state), uint256(IAsyncExitLedger.State.SETTLED));
+        assertEq(uint256(ledger.ticket(secondTicket).state), uint256(IAsyncExitLedger.State.SETTLED));
+        assertEq(child.activeTicketId(), 0);
+        assertEq(child.activeExternalKey(), bytes32(0));
+        assertEq(child.requestEpoch(), 2);
+        assertEq(controller.demand(D).requestEpoch, 1);
         assertEq(controller.demand(D).rootId, e.rootId);
         assertEq(controller.demand(D).ticketId, e.ticketId);
         assertEq(uint256(controller.demand(D).phase), uint256(Binding.Phase.STARTED));
+        assertTrue(controller.hasActiveDemand());
+        assertFalse(controller.entered());
+
+        bytes32 demandBefore = keccak256(abi.encode(controller.demand(D)));
+        bytes32 ticketOneBefore = keccak256(abi.encode(ledger.ticket(e.ticketId)));
+        bytes32 ticketTwoBefore = keccak256(abi.encode(ledger.ticket(secondTicket)));
+        bytes32 childBefore = keccak256(
+            abi.encode(
+                child.activeTicketId(), child.activeExternalKey(), child.requestEpoch(),
+                child.balanceOf(address(controller)), asset.balanceOf(address(controller)),
+                venue.pending(address(child)), ledger.ticketCount()
+            )
+        );
+        vm.expectRevert(Binding.InvalidTransition.selector);
+        controller.reconcile(D);
+        assertEq(keccak256(abi.encode(controller.demand(D))), demandBefore);
+        assertTrue(controller.hasActiveDemand());
+        assertFalse(controller.entered());
+        assertEq(keccak256(abi.encode(ledger.ticket(e.ticketId))), ticketOneBefore);
+        assertEq(keccak256(abi.encode(ledger.ticket(secondTicket))), ticketTwoBefore);
+        assertEq(
+            keccak256(
+                abi.encode(
+                    child.activeTicketId(), child.activeExternalKey(), child.requestEpoch(),
+                    child.balanceOf(address(controller)), asset.balanceOf(address(controller)),
+                    venue.pending(address(child)), ledger.ticketCount()
+                )
+            ),
+            childBefore
+        );
     }
 
     function test_LaterDemandHasNewTicketWithoutResettingEarlierIdentity() public {
@@ -314,16 +356,52 @@ contract KeeperScheduledWorkBindingTest is Test {
     }
 
     function test_PartialNativeClaimRollsBackReceiptsAndProgress() public {
-        _start();
-        vm.warp(venue.unlock(address(child)));
+        Binding.Evidence memory started = _start();
+        uint256 unlockAt = venue.unlock(address(child));
+        vm.warp(unlockAt);
         venue.setClaimFault(3);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(
+            ScheduledOneShot4626.NativeRequestNotTerminal.selector, unlockAt, 350e18
+        ));
         controller.finalize(D);
         assertEq(venue.pending(address(child)), 700e18);
         assertEq(asset.balanceOf(address(controller)), 0);
         assertEq(ledger.ticket(1).cumulativeTerminalReceipts, 0);
         assertEq(uint256(ledger.ticket(1).state), uint256(IAsyncExitLedger.State.PENDING));
         assertEq(uint256(controller.demand(D).phase), uint256(Binding.Phase.STARTED));
+        assertFalse(controller.entered());
+        assertEq(venue.unlock(address(child)), unlockAt);
+        assertTrue(controller.hasActiveDemand());
+        assertEq(child.activeTicketId(), started.ticketId);
+        assertEq(child.activeExternalKey(), started.externalKey);
+
+        venue.setClaimFault(0);
+        vm.prank(KEEPER);
+        Binding.Evidence memory e = controller.finalize(D);
+        IAsyncExitLedger.Ticket memory t = ledger.ticket(started.ticketId);
+        assertEq(uint256(e.kind), uint256(Binding.Kind.FINALIZE_EXECUTED));
+        assertEq(e.rootId, started.rootId);
+        assertEq(e.ticketId, started.ticketId);
+        assertEq(e.externalKey, started.externalKey);
+        assertEq(e.requestEpoch, started.requestEpoch);
+        assertEq(e.executingCaller, KEEPER);
+        assertEq(e.terminalReceipt, 700e18);
+        assertEq(e.principalBasis, 600e18);
+        assertEq(e.realizedYield, 100e18);
+        assertEq(e.realizedLoss, 0);
+        assertEq(e.actionKey, controller.work().actionKey(e.rootId, IKeeperWorkRootLedger.Stage.FINALIZE, 0));
+        assertEq(uint256(t.state), uint256(IAsyncExitLedger.State.SETTLED));
+        assertEq(t.cumulativeTerminalReceipts, 700e18);
+        assertEq(venue.pending(address(child)), 0);
+        assertEq(venue.unlock(address(child)), 0);
+        assertEq(child.activeTicketId(), 0);
+        assertEq(child.activeExternalKey(), bytes32(0));
+        assertEq(child.requestEpoch(), started.requestEpoch);
+        assertEq(asset.balanceOf(address(controller)), 700e18);
+        assertEq(asset.balanceOf(KEEPER), 0);
+        assertEq(uint256(controller.demand(D).phase), uint256(Binding.Phase.SETTLED_EXECUTED));
+        assertEq(keccak256(abi.encode(controller.demand(D).terminalEvidence)), keccak256(abi.encode(e)));
+        assertFalse(controller.hasActiveDemand());
         assertFalse(controller.entered());
     }
 
