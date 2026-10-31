@@ -763,6 +763,20 @@ but the required explicit route parameter, `CLAIM_REPAYMENT` executable, and
 BO1 recovery funding and payout are not yet built. Its debit-side ownership
 facts are wired for new paired vaults, but that does not complete VC=1.
 
+**Unactivated component candidate (2026-10-30):** The task branch adds an
+explicit route overload to `CuratorBondEscrow`. `BRIDGE_REFILL` keeps the old
+live-share effects. `CLAIM_REPAYMENT` measures exact incoming paired assets,
+funds the ledger's bounded FIFO page up to the remaining deficit, reserves that
+amount in a separate escrow custody bucket, and refunds only the excess. It
+requires `bridgeDeficit == recoveryDueNative` and escrow historical custody
+equal to ledger recovery backing both before and after funding. Previously
+counter-funded ledger state cannot be adopted as cash. The one-argument refill
+entry remains for compatibility, so route migration and atomic Stage-5
+activation are incomplete. Historical payout, bridge-floor treatment, later
+advance ownership, source-linked proceeds, and residue spending remain open.
+The 32-lot page rejects oversized or underfunded atomic calls; final
+installment aggregation and fragmentation remain unsettled.
+
 ## E — Ordinary borrower Carry exit
 
 **Owner decision (2026-09-14): E=1, position-linked Carry recall.** Every

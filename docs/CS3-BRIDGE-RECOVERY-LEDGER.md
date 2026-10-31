@@ -1,8 +1,9 @@
 # CS-3 Carry — Bridge Recovery Facts
 
-Status: debit-side facts are wired for newly created paired vaults. The ledger has
-no custody or payout; production recovery funding and lender-yield debit activation
-remain separate work.
+Status: debit-side facts are wired for newly created paired vaults. An unactivated
+escrow candidate adds exact custody for voluntary FIFO claim repayment. The ledger
+itself has no custody or payout; production recovery-funding and lender-yield debit
+activation remain separate work.
 
 ## Purpose
 
@@ -56,14 +57,20 @@ The ledger's `recordBridgeRecoveryFunding` selector accounts for unattributed
 funding in FIFO lot order. `recordSourceBridgeRecoveryFunding` accounts for
 already-authenticated source proceeds only against the lot created by that source;
 neither selector authenticates custody or source provenance. Both selectors are
-blocked by the production dormancy gate.
+blocked by the production dormancy gate. The unactivated escrow candidate calls
+only the unattributed FIFO selector; that call remains a known gate failure
+until an atomic cutover is authorized.
 
-The owner has settled the following economic policies, but executable custody
-and payout remain unbuilt:
+The owner has settled the following economic policies. Executable payout remains
+unbuilt:
 
 - **Excess repayment (T39):** `CLAIM_REPAYMENT` may consume at most the remaining
-  `bridgeDeficit`; refund only the amount above that cap. The ledger has no token
-  custody or atomic payment-and-refund path to enforce this policy.
+  `bridgeDeficit`; refund only the amount above that cap. The unactivated escrow
+  candidate implements exact receipt, FIFO funding, separate physical custody,
+  and exact excess refund. Its gross `received` return includes the refunded
+  portion; `funded` and `refunded` report the split. A zero-due call receives and
+  refunds all units, permanently consumes its caller-scoped identity, and makes
+  no ledger funding record.
 - **Native-atom residue (T40):** after BO1 historical-owner allocations, keep
   indivisible residue reserved in its historical loss lot; later cumulative funding
   may absorb it. No owner receives that residue, and no sweep or payout path exists.
@@ -75,7 +82,7 @@ notice only: it neither pays early nor reserves liquidity. Execution requires
 actual recovered paired assets, a matured notice, a current owner claim,
 and the aggregate live bridge floor to remain satisfied. Execution has the
 existing half-open two-day window; if funding arrives after it expires, a new
-notice is required. No executable notice, custody, or payout path is built.
+notice is required. No activated production notice, custody, or payout path is built.
 
 
 **T41 timing coverage:** `test/T41RecoveryNoticeTiming.t.sol` composes the real
@@ -100,16 +107,22 @@ The remaining open policy choices are:
 
 - the lender-tranche history key or installment aggregation policy, including
   lifetime totals and reset semantics.
+- final historical repayment installment aggregation and fragmentation limits.
+  The 32-lot per-call page is an execution bound, not an owner ruling on how
+  many installments may fund one historical loss.
 
 Separately, the dormant ledger constrains source-linked funding to the remaining
 debit of that historical lot and unattributed funding to `recoveryDueNative`, with
-FIFO lot ordering. No equality between `bridgeDeficit` and `recoveryDueNative`, or
-coordinator reconciliation between them, is established here; that remains an
-activation gate.
+FIFO lot ordering. The unactivated escrow candidate checks
+`bridgeDeficit == recoveryDueNative` and
+`historicalCustody == recoveryBackingNative` before and after repayment.
+Existing counter-only funding fails that check; no migration of such state is
+established. These checks do not complete the atomic activation gate.
 
 It has no token interface, fallback receiver, payout, claim, withdrawal, owner, or
-upgrade path. `recoveryBackingNative` is a current segregated accounting fact; a future
-atomic cutover must add authenticated custody and its decrement on payment. The source
+upgrade path. `recoveryBackingNative` is a current segregated accounting fact; the
+candidate escrow mirrors it in unspendable custody, but a future atomic cutover
+must establish payout and its decrement on payment. The source
 gate permits only the factory's initialization and escrow's ownership/debit fact
 calls; it still rejects recovery-funding calls and unrelated construction or
 mutation.

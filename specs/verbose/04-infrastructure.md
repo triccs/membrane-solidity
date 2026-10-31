@@ -1400,7 +1400,7 @@ bridge requests have separate share epochs and withdrawal state. Execution
 rechecks the requester's live pro-rata claim and that ledger's excess above its
 current floor; bond loss debits apply `capTo` before reducing custody
 (`contracts/lib/CarryWithdrawalWindow.sol:7-136`;
-`contracts/vaults/CuratorBondEscrow.sol:168-287`;
+`contracts/vaults/CuratorBondEscrow.sol:345-468`;
 `test/CarryWithdrawalWindow.t.sol:35-278`;
 `test/CuratorBondEscrow.t.sol`).
 
@@ -1408,25 +1408,43 @@ current floor; bond loss debits apply `capTo` before reducing custody
 
 Every paired-asset CuratorVault created by the primary factory receives one
 immutable escrow bound to that predicted vault, its Registry, and its paired
-asset. CDT vaults receive no escrow. Bond and bridge contributions are exact
+asset. CDT vaults receive no escrow. Bond and live bridge refills are exact
 native-token pulls into separate `totalBonded` and `bridgeAvailable` ledgers.
 
 Each mints nontransferable pro-rata shares to the curator active at contribution
 time. Permissionless third-party contributions are therefore gifts to that
 curator; a later curator does not acquire either kind of earlier share claim
 (`contracts/CuratorVaultFactory.sol:145-164`;
-`contracts/vaults/CuratorBondEscrow.sol:45-66,86-165`).
+`contracts/vaults/CuratorBondEscrow.sol:50-81,130-208`).
 
-The existing `contributeBridge` executable is a live-backing refill: each exact
+The one-argument `contributeBridge` executable is a live-backing refill: each exact
 receipt mints active-curator bridge shares and increases `bridgeAvailable`, but
 never reduces `bridgeDeficit`. A lender-yield debit alone increases that
 aggregate deficit. This prevents one contribution from both creating a new
 physical share claim and repaying a historical recovery claim
-(`contracts/vaults/CuratorBondEscrow.sol:151-219`;
+(`contracts/vaults/CuratorBondEscrow.sol:160-208,299-342`;
 `test/CuratorBondEscrowLenderYieldDebit.t.sol:162-193,282-297`). The separate
-owner-approved `CLAIM_REPAYMENT` route and BO1 historical-owner recovery
-integration are not yet executable; the aggregate deficit is not itself an
-owner-level entitlement.
+owner-approved `CLAIM_REPAYMENT` route has an unactivated executable candidate.
+It accepts exact native paired units, funds a complete bounded FIFO page up to
+the remaining deficit, refunds only excess above that cap, and reserves funded
+value in `historicalCustody` without minting shares or raising `bridgeAvailable`.
+It requires exact escrow-deficit/ledger-due and escrow-custody/ledger-backing
+equality before and after funding; old counter-only journal funding is rejected.
+The one-argument refill remains for compatibility. Historical payout, R46
+ownership on later advances, bridge-floor treatment, source provenance, and
+atomic activation remain open (`contracts/vaults/CuratorBondEscrow.sol`;
+`test/CuratorBridgeRecoveryBO1.t.sol`).
+
+The overload returns gross `received`, live `sharesMinted`, historical `funded`,
+and exact `refunded` paired units. It emits `BridgeClaimRepaid` for the claim
+route. Its repayment key includes the escrow and contributor, so another caller
+cannot consume that contributor's identity. Exact replay reverts; inexact
+receipt, refund, FIFO page, or ledger callback rolls all custody and books back
+(`contracts/vaults/CuratorBondEscrow.sol:165-295`;
+`contracts/interfaces/ICuratorBondEscrow.sol:31-39,160-187`).
+
+The 32-lot page is only an execution bound; final installment aggregation and
+fragmentation remain unsettled.
 
 The owner-ratified reserve constant is `MAX_PHI_WAD = 5e14`. For canonical AUM
 `A` and paired scale `s`, the minimum native bond is
@@ -1435,9 +1453,10 @@ minimum native bridge is
 `ceil(ceil(A × r × 14 / (1e18 × 365)) / s)`. The implementation preserves the
 fractional-year remainder before the first ceiling; a zero AUM or zero rate
 requires zero bridge. `backedBond` and `backedBridge` return their ledgers only
-after proving physical custody covers their sum. `enforceCoverage` additionally
+after proving physical custody covers their sum plus `historicalCustody`.
+`enforceCoverage` additionally
 proves the Registry still names this exact escrow as canonical, then enforces
-both independent floors (`contracts/vaults/CuratorBondEscrow.sol:290-361`).
+both independent floors (`contracts/vaults/CuratorBondEscrow.sol:470-560,754-761`).
 Registry AUM admission and Transmuter draw both use that view, and a zero or
 code-less escrow fails closed. This is an always-on reserve gate. The escrow
 implements a Registry-only `debitPhi` primitive with
@@ -1445,7 +1464,7 @@ nonzero incident, amount, and recipient checks; a φ-specific latch separate fro
 loss incidents; exact sender/recipient deltas; an ordinary-bond-only pro-rata
 debit across unchanged owner shares; and a combined backing recheck. It leaves
 bridge custody unchanged and does not invoke the vault recapitalization callback
-(`contracts/vaults/CuratorBondEscrow.sol:496-531`;
+(`contracts/vaults/CuratorBondEscrow.sol:689-731`;
 `test/CuratorBondEscrow.t.sol:396-534,687-703`). Production Registry, Engine,
 facet, and RevenueDistributor integration is live: a qualifying assignment
 charges the ordinary bond, writes the declaration and redemption-only rank,
@@ -1456,14 +1475,14 @@ permissionless paired-asset repayment; the bridge remains untouched.
 Bridge withdrawals use their own share epoch and an independent fourteen-day
 cooldown plus half-open two-day execution window. Execution rechecks both the
 requester's bridge claim and live bridge excess, so later bridge funding cannot
-inherit an earlier request (`contracts/vaults/CuratorBondEscrow.sol:227-287`).
+inherit an earlier request (`contracts/vaults/CuratorBondEscrow.sol:405-468`).
 Bridge advances, receivables, automatic recovery, and downstream lender
 allocation remain unimplemented.
 
 Loss debits are Registry-only and incident-idempotent. They reduce the escrow
 share price pro rata, recapitalize the impaired vault by its exact received
 paired-asset delta, and cap every outstanding withdrawal request before the
-balance falls (`contracts/vaults/CuratorBondEscrow.sol:442-480`).
+balance falls (`contracts/vaults/CuratorBondEscrow.sol:647-687`).
 
 ### 4.9 Primary CuratorVault declared-rate notice
 
@@ -1503,9 +1522,10 @@ The bundle declares **22 interfaces** spanning the bad-debt cascade,
 RevDist routing, auction interplay, and read views.
 
 The paired-bond ABI is separate in `interfaces/ICuratorBondEscrow.sol`. It
-exposes both custody/share ledgers, independent delayed withdrawals, loss debit,
-bond and fourteen-day bridge reserve views, backing reads, and canonical
-`enforceCoverage`; Registry and Transmuter share this interface.
+exposes bond and live bridge share ledgers, the unactivated historical custody
+view and explicit contribution route, independent delayed live withdrawals,
+loss debit, reserve and backing reads, and canonical `enforceCoverage`.
+Registry and Transmuter share this interface.
 
 | Interface | Lines | Abstracts | Caller | Implementer |
 |---|---|---|---|---|
@@ -1970,11 +1990,15 @@ journal share changes; lender-yield debit journals the actual clipped amount
 before a full-depletion epoch reset; zero debits consume their source identity.
 Journal failure reverts the custody/share transaction. The production vault has
 no lender-yield debit caller yet, so this wiring does not activate the lender
-payment path. The future coordinator must select recovery-lot order and
-authenticate physical custody. Excess-payment handling, atom-residue ownership,
-and pre-funding cooldown remain owner decisions. The boundary source gate permits
-only the factory initialization and escrow fact-writing sites; recovery funding,
-payment, withdrawal, and unrelated construction remain dormant. The original
+payment path. T39's deficit cap and excess refund, T40's neutral atom residue,
+and T41's unfunded notice timing are settled. The unactivated voluntary
+`CLAIM_REPAYMENT` escrow candidate measures paired custody and funds FIFO lots.
+Source-linked provenance, physical historical payout, aggregate bridge-floor
+treatment, R46 later-advance ownership, and final installment fragmentation
+remain open. The unchanged boundary gate explicitly rejects the candidate's
+production recovery-funding call. It permits only factory initialization and
+escrow ownership/debit fact calls; no conformant production activation or
+native verification is claimed. The original
 ledger-focused evidence is 15/15 plus a 256-run installment-partition property;
 factory/escrow integration evidence is in `test/CuratorBridgeRecoveryBO1.t.sol`
 and `test/CuratorVaultFactory.t.sol` (`scripts/check-carry-dormant-boundaries.py`;
@@ -2950,8 +2974,8 @@ provides `temp_ltv` and oracle hint, subject to the hard cap.
 | `contracts/lib/Math.sol` | 7 Lean-proved arithmetic helpers |
 | `contracts/lib/Constants.sol` | Code-immutable hard caps |
 | `contracts/lib/CarryWithdrawalWindow.sol` | Reusable Carry 14d cooldown + exact 2d execution-window state machine; independently wired to paired-bond and bridge custody |
-| `contracts/vaults/CuratorBondEscrow.sol` | Per-vault native paired bond and `bridgeAvailable` custody, independent pro-rata share ledgers and withdrawals, φ and fourteen-day carry floors, and bond loss debit |
-| `contracts/interfaces/ICuratorBondEscrow.sol` | Shared Registry/Transmuter ABI for paired-bond and bridge custody, reserve views, and coverage enforcement |
+| `contracts/vaults/CuratorBondEscrow.sol` | Per-vault native paired bond, live `bridgeAvailable`, and unactivated separate `historicalCustody`; explicit refill/claim route, exact FIFO claim funding and excess refund, independent live-share withdrawals, φ and fourteen-day carry floors, and bond loss debit |
+| `contracts/interfaces/ICuratorBondEscrow.sol` | Shared Registry/Transmuter ABI for paired-bond and bridge custody, explicit contribution route and gross/funded/refunded returns, reserve views, and coverage enforcement |
 | `contracts/lib/Tokenfactory.sol` | MembraneToken + safe mint/burn/send/pull |
 | `contracts/lib/CdpInternal.sol` | CDP helpers, including `satSub` |
 | `contracts/interfaces/IPhaseD.sol` | Cross-organ interface bundle |

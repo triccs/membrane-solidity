@@ -33,7 +33,8 @@ interface ICuratorBondRecapitalization {
 /// @dev Nontransferable shares preserve historical curator ownership across
 ///      succession and allocate realized losses pro rata in O(1). Withdrawal
 ///      requests snapshot shares, so a loss lowers their asset value and later
-///      contributions cannot enter an already-open request.
+///      bond contributions or BRIDGE_REFILL cannot enter an already-open request.
+///      CLAIM_REPAYMENT funds separate historical custody without minting shares.
 contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
     using CarryWithdrawalWindow for CarryWithdrawalWindow.State;
     using SafeERC20 for IERC20;
@@ -47,6 +48,7 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
     uint256 private constant DAYS_PER_YEAR = 365;
     bytes32 private constant BRIDGE_MUTATION_DOMAIN = keccak256("membrane.bridge.ownership.v1");
     bytes32 private constant BRIDGE_DEBIT_DOMAIN = keccak256("membrane.bridge.lender.yield.v1");
+    bytes32 private constant BRIDGE_REPAYMENT_DOMAIN = keccak256("membrane.bridge.claim.repayment.v1");
 
     address public immutable override vault;
     address public immutable override registry;
@@ -64,6 +66,7 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
     uint256 public override bridgeTotalShares;
     uint256 public override bridgeShareEpoch = 1;
     uint256 public override bridgeDeficit;
+    uint256 public override historicalCustody;
 
     mapping(address => uint256) private _shares;
     mapping(address => uint256) private _ownerEpoch;
@@ -76,6 +79,7 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
     mapping(address => CarryWithdrawalWindow.State) private _bridgeWithdrawals;
     mapping(address => uint256) private _bridgeWithdrawalEpoch;
     mapping(uint256 => bool) public override bridgeFundingProcessed;
+    mapping(bytes32 => bool) public override bridgeRepaymentProcessed;
 
     modifier onlyRegistry() {
         if (msg.sender != registry) revert NotRegistry(msg.sender);
@@ -155,6 +159,27 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
 
     /// @inheritdoc ICuratorBondEscrow
     function contributeBridge(uint256 amount) external nonReentrant returns (uint256 received, uint256 sharesMinted) {
+        return _contributeBridgeRefill(amount);
+    }
+
+    /// @inheritdoc ICuratorBondEscrow
+    function contributeBridge(
+        uint256 amount,
+        BridgeRoute route,
+        bytes32 repaymentId,
+        IBridgeRecoveryLedger.FundingAllocation[] calldata allocations,
+        uint256 maxLots
+    ) external nonReentrant returns (uint256 received, uint256 sharesMinted, uint256 funded, uint256 refunded) {
+        if (route == BridgeRoute.BRIDGE_REFILL) {
+            if (repaymentId != bytes32(0) || allocations.length != 0 || maxLots != 0) revert InvalidBridgeRouteData();
+            (received, sharesMinted) = _contributeBridgeRefill(amount);
+        } else {
+            if (repaymentId == bytes32(0)) revert ZeroBridgeRepaymentId();
+            (received, funded, refunded) = _contributeBridgeClaimRepayment(amount, repaymentId, allocations, maxLots);
+        }
+    }
+
+    function _contributeBridgeRefill(uint256 amount) private returns (uint256 received, uint256 sharesMinted) {
         address creditedCurator = ICuratorBondVaultView(vault).curator();
         if (creditedCurator == address(0)) revert NoActiveCurator();
 
@@ -182,6 +207,93 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
         bridgeAvailable = available + received;
         _requireBacking(escrowAfter);
         emit BridgeContributed(msg.sender, creditedCurator, amount, received, sharesMinted);
+    }
+
+    /// @dev Unattributed voluntary funding only. Source-linked proceeds require
+    ///      an authenticated provenance path that is not part of this executable.
+    function _contributeBridgeClaimRepayment(
+        uint256 amount,
+        bytes32 repaymentId,
+        IBridgeRecoveryLedger.FundingAllocation[] calldata allocations,
+        uint256 maxLots
+    ) private returns (uint256 received, uint256 funded, uint256 refunded) {
+        if (amount == 0) revert NoAssetsReceived();
+        IBridgeRecoveryLedger ledger = bridgeRecoveryLedger;
+        if (address(ledger) == address(0)) revert MissingBridgeRecoveryLedger();
+
+        bytes32 key = keccak256(abi.encode(BRIDGE_REPAYMENT_DOMAIN, address(this), msg.sender, repaymentId));
+        if (bridgeRepaymentProcessed[key]) revert BridgeRepaymentAlreadyProcessed(key);
+        _requireRecoveryCoherence(ledger);
+
+        uint256 due = bridgeDeficit;
+        funded = amount < due ? amount : due;
+        refunded = amount - funded;
+        if (funded == 0) {
+            if (allocations.length != 0 || maxLots != 0) revert InvalidBridgeRouteData();
+        } else {
+            if (maxLots == 0 || maxLots > ledger.MAX_LOTS_PER_CALL()) {
+                revert IBridgeRecoveryLedger.InvalidMaxLots(maxLots);
+            }
+            if (allocations.length == 0 || allocations.length > maxLots) {
+                revert IBridgeRecoveryLedger.InvalidLotCount(allocations.length, maxLots);
+            }
+            uint256 allocated;
+            for (uint256 i; i < allocations.length; ++i) {
+                allocated += allocations[i].amountNative;
+            }
+            if (allocated != funded) revert BridgeFundingAllocationMismatch(allocated, funded);
+        }
+
+        IERC20 asset = pairedAsset;
+        uint256 escrowBefore = _requireBacking();
+        uint256 contributorBefore = asset.balanceOf(msg.sender);
+        bridgeRepaymentProcessed[key] = true;
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 contributorAfterPull = asset.balanceOf(msg.sender);
+        uint256 escrowAfterPull = asset.balanceOf(address(this));
+        uint256 contributorDebited = _decrease(contributorBefore, contributorAfterPull);
+        received = _increase(escrowBefore, escrowAfterPull);
+        if (contributorDebited != amount || received != amount) {
+            revert InexactBridgeContribution(amount, contributorDebited, received);
+        }
+
+        if (funded != 0) {
+            (bool applied, uint256 reported) = ledger.recordBridgeRecoveryFunding(key, allocations, maxLots);
+            if (!applied || reported != funded) revert BridgeFundingNotApplied(key, reported);
+            bridgeDeficit = due - funded;
+            historicalCustody += funded;
+        }
+
+        uint256 escrowAfter = escrowAfterPull;
+        if (refunded != 0) {
+            asset.safeTransfer(msg.sender, refunded);
+            escrowAfter = asset.balanceOf(address(this));
+            uint256 contributorAfterRefund = asset.balanceOf(msg.sender);
+            uint256 escrowDebited = _decrease(escrowAfterPull, escrowAfter);
+            uint256 contributorReceived = _increase(contributorAfterPull, contributorAfterRefund);
+            if (escrowDebited != refunded || contributorReceived != refunded) {
+                revert InexactBridgeRefund(refunded, escrowDebited, contributorReceived);
+            }
+        }
+
+        uint256 finalEscrow = asset.balanceOf(address(this));
+        uint256 finalContributor = asset.balanceOf(msg.sender);
+        uint256 expectedEscrow = escrowBefore + funded;
+        uint256 expectedContributor = contributorBefore - funded;
+        if (finalEscrow != expectedEscrow || finalContributor != expectedContributor) {
+            revert BridgeSettlementBalanceMismatch(expectedEscrow, finalEscrow, expectedContributor, finalContributor);
+        }
+        _requireBacking(finalEscrow);
+        _requireRecoveryCoherence(ledger);
+        emit BridgeClaimRepaid(msg.sender, key, received, funded, refunded, bridgeDeficit, historicalCustody);
+    }
+
+    function _requireRecoveryCoherence(IBridgeRecoveryLedger ledger) private view {
+        uint256 due = ledger.recoveryDueNative();
+        uint256 backing = ledger.recoveryBackingNative();
+        if (bridgeDeficit != due || historicalCustody != backing) {
+            revert BridgeRecoveryStateMismatch(bridgeDeficit, due, historicalCustody, backing);
+        }
     }
 
     /// @inheritdoc ICuratorBondEscrow
@@ -646,7 +758,7 @@ contract CuratorBondEscrow is ICuratorBondEscrow, ReentrancyGuardTransient {
     }
 
     function _requireBacking(uint256 physicalBalance) private view {
-        uint256 credited = totalBonded + bridgeAvailable;
+        uint256 credited = totalBonded + bridgeAvailable + historicalCustody;
         if (physicalBalance < credited) revert InsufficientBacking(physicalBalance, credited);
     }
 
