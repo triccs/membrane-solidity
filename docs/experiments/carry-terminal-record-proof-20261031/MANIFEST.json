@@ -1,0 +1,39 @@
+{
+  "status": "UNVERIFIED; unapplied export proposal; no compiler acceptance",
+  "source": {
+    "repository": "membrane-solidity",
+    "head": "7a569683d4c4c65cdabb03fc435ed1d9e35e031e",
+    "branch": "test/carry-funding-pagination-gas",
+    "path": "specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
+    "original_sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42"
+  },
+  "static_review": {
+    "scope": "source consistency and patch applicability only",
+    "parent_record_sha256": "7df5d61e1deb497884edd4e7093b716fe6a1c4fb41f2bb1e250fb3db8becb6c4",
+    "compiler": "NOT RUN",
+    "semantic_negative": "NOT RUN",
+    "full_project_with_patch": "NOT RUN"
+  },
+  "files": {
+    "PROPOSED_TERMINAL_RECORD.patch": {
+      "sha256": "a0aeba4906649587018eb94a9ec8a3bb4ef2ffa8607a0bd321901e26dab07791",
+      "bytes": 1873
+    },
+    "README.md": {
+      "sha256": "3f955774774ae320aa67f87c75aa916e1c1096cfda72352691bb79bf2ae5f04c",
+      "bytes": 5236
+    },
+    "ScheduledWorkBinding.patched.lean": {
+      "sha256": "95c28ae6e17fe7fe6022189b2efccede74148cfd87d09d205d82acf3cbcb2ec9",
+      "bytes": 13216
+    },
+    "TerminalRecordControls.lean": {
+      "sha256": "2aa8b2b2df2566c157277bf5814ec159014a568200925fac4e144ac49a50c324",
+      "bytes": 20005
+    },
+    "TerminalRecordExpectedFailure.lean": {
+      "sha256": "f495f364ba64ec5da020e7edec3f5064d78965e88f240cec144fdae391d5c015",
+      "bytes": 20302
+    }
+  }
+}
