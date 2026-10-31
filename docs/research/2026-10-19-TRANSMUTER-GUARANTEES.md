@@ -160,3 +160,25 @@ non-deployed capital. They cannot both stand as written.
 
 The drain also does not make CDT rise relative to USDC **while it runs**: arbitrage sells the
 drained CDT into the market, so CDT tracks USDC until LP CDT is gone. CDT rises only afterwards.
+
+---
+
+## Closure: owner rulings T43–T50 (2026-10-31)
+
+The owner closed the design. These rulings supersede 3.5 and 3.7 where they differ. Full text and
+rationale: board `triccs/membrane-board` chapter "RULINGS T43–T50" and
+`knowledge/transmuter-design-point.md`. No code implements them yet.
+
+| Tag | Ruling | Effect on this memo |
+|---|---|---|
+| T43 | T25 stands. LP USDC risk must never degrade CDT stability or the Transmuter product; a peg signal freezes swaps. G4 is rewritten: no 1:1 drain. | Resolves 3.7 in favour of T25. |
+| T44 | T25's USDC price: Chainlink USDC/USD **and** a V3 USDC/USDT TWAP. Closes if either is below $0.99 or stale. | Answers 3.5 change 2. Needs a D10 exception and heartbeat-based staleness. |
+| T45 | The credit price is fixed at 1.0 forever. No float. A peg change means a new Transmuter. Remove `setCreditPrice`; drop the 2026-09-11 deadband quote. | Supersedes 3.5 change 3 (stronger: par always, not only pre-float). G3 holds structurally. R54 closes for debt valuation. |
+| T46 | The CDT route aggregates every quote (median), each converted by its own USD price. | Supersedes 3.5 change 4 (R42 first quote). |
+| T47 | CDT-side breaker: while the route reads CDT < $0.99, every CDT→USDC conversion at par freezes (public exits, carry draws, peg borrows). | The route's only on-chain use. |
+| T48 | Disco's 20% USDC leg converts to CDT; that conversion never freezes. | Closes the T33 open question. |
+| T49 | G1 covers peg/carry debt and USDC-based collateral. No nonzero supply cap without a live oracle route and sell-wall path. | — |
+| T50 | A CuratorVault converts USDC→CDT at par only up to its outstanding draw (`drawnOf − retiredOf`). | PR #21's `convertForCarry` has no draw budget today (`contracts/Transmuter.sol:2452-2465` on `feat/t25-usdc-depeg-breaker`); direct deposits reach a vault through `CuratorAllocator.allocate` (`contracts/CuratorAllocator.sol:77-98`). |
+
+Tests in 3.6 change accordingly: T-G3b and T-G3c are moot under T45. Add a test that the credit price
+cannot leave 1.0, and that no setter exists.
