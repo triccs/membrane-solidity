@@ -17339,8 +17339,149 @@
     "Expected documentation warnings remain honest: all states and transitions are ASSUMED outside unchanged global pin 82d6ba69; six literal-trigger warnings are retained. No old machine or global metadata is promoted.",
     "New getters historicalOwnerCount, historicalOwnerAt and lotHistoricalOwnerCount are views, not transitions. Existing RecoveryLot ABI is unchanged."
    ]
-  }
- ],
+  },
+    {
+      "id": "bridge-funding-reconciliation",
+      "domain": "system-gov",
+      "name": "Inactive bridge funding reconciliation allocation facts",
+      "repo": "solidity",
+      "instance": "one fresh bound reconciler and one immutable loss lot; latest active job plus retained sealed jobs",
+      "key": "reconciler address, lotId and monotone jobId",
+      "states": [
+        {
+          "id": "Idle",
+          "encoding": "activeJob[lotId] == 0 and sealedFundedNative == 0; actual funding may be zero or positive",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion."
+        },
+        {
+          "id": "Staging",
+          "encoding": "activeJob[lotId] != 0; job not sealed; cursor < historicalOwnerPrefix; sealed lot state unchanged",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion."
+        },
+        {
+          "id": "Ready",
+          "encoding": "activeJob[lotId] != 0; cursor == historicalOwnerPrefix and weightSum == snapshot.totalSharesAtCheckpoint",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion."
+        },
+        {
+          "id": "Sealed",
+          "encoding": "activeJob[lotId] == 0 and sealedFundedNative > 0; prior approved per-job facts remain readable",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion."
+        }
+      ],
+      "transitions": [
+        {
+          "from": "[*]",
+          "to": "Idle",
+          "trigger": "standalone deployment",
+          "actor": "standalone deployer",
+          "guard": "fresh kernel; initialized ledger plus code-bearing reported ledger/factory/vault/recorder identities",
+          "effect": "pins reported identities; initializes zero job/sealed funding/reserve state; no canonical provenance or physical value route",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#constructor"
+        },
+        {
+          "from": "Idle",
+          "to": "Staging",
+          "trigger": "BridgeFundingReconciler.start",
+          "actor": "permissionless caller",
+          "guard": "binding recheck; authentic immutable lot premise; no active job; actual F1 > previous sealed F0 == 0; valid lot/prefix/debit and R0 <= F0",
+          "effect": "creates fresh lot-local job with fixed F0/F1/R0 and immutable lot/checkpoint/owner prefix; one active job, no transfer or owner claim",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#start"
+        },
+        {
+          "from": "Sealed",
+          "to": "Staging",
+          "trigger": "BridgeFundingReconciler.start",
+          "actor": "permissionless caller",
+          "guard": "binding recheck; no active job; new actual F1 > prior sealed F0; valid immutable lot/prefix and old reserve",
+          "effect": "creates next lot-local job from prior sealed endpoint/reserve, leaving past sealed job outputs immutable",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#start"
+        },
+        {
+          "from": "Staging",
+          "to": "Staging",
+          "trigger": "BridgeFundingReconciler.process",
+          "actor": "permissionless caller",
+          "guard": "accepted call rechecks binding/immutable dependencies; current funding >= fixed F1; exact cursor; count 1..min(32,remaining); page does not finish prefix; unique nonzero owner, weight and credit budget guards",
+          "effect": "stages next canonical page exactly once including zero weights; advances cursor/sums only, no sealed-state approval",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#process"
+        },
+        {
+          "from": "Staging",
+          "to": "Ready",
+          "trigger": "BridgeFundingReconciler.process",
+          "actor": "permissionless caller",
+          "guard": "same accepted page guards; reaches full prefix and exact weight sum S under complete immutable prefix premise",
+          "effect": "stages final canonical page; complete prefix is seal-ready, still not approved owner-allocation output",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#process"
+        },
+        {
+          "from": "Ready",
+          "to": "Sealed",
+          "trigger": "BridgeFundingReconciler.seal",
+          "actor": "permissionless caller",
+          "guard": "binding/immutable dependency recheck; exact old F0/R0/active job; full prefix and weight sum S; staged credits <= available source atoms",
+          "effect": "seals F1 and R1=R0+(F1-F0)-sum(owner deltas); clears active job; makes processed owner deltas readable, never physical cash/claims",
+          "status": "ASSUMED",
+          "basis": "O-carry-funding3 2026-10-31 inactive custody-free allocation facts. ASSUMED outside unchanged global source pin 82d6ba69. Actual adopted model specs/quint/solidity_lift/funding_reconciliation.qnt SHA256 1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365 separates implementation/reference Start guards. Parent final 23-check expected statuses PASS on exact adopted V2. Native attempt cf92fd12 failed prelaunch resource admission after 2.064879333 seconds with zero native phases/tests/invocations; immutable failed packet retained. Clean V2 29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc passed 175 selected native tests and selector/size checks; FullSystem not run. Tested base 2d4b5f0d plus tracked full-index diff 5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781 plus FROZEN 32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d complete untracked-leaf/211-input manifests; tracked diff alone omits new source. Parent proof /private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. No production integration/full R46 claim. Authentic immutable indexed ledger, fixed complete unique weights and fresh monotone sealed chain are premises. Model bounds four owners/two lots/funding 0..6/six jobs/page cap 2, not literal 32/full-width/EVM fault/L6/Solidity-equivalence or formal completion.",
+          "ref": "contracts/vaults/BridgeFundingReconciler.sol#seal"
+        }
+      ],
+      "forbidden": [
+        {
+          "text": "Accepted start/process/seal calls cannot proceed with changed reported binding identities. Read-only views do not perform this guard.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#_validateBinding"
+        },
+        {
+          "text": "A second active job for the same lot or caller-selected funding/owner list cannot replace the fixed reconciliation snapshot.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#start"
+        },
+        {
+          "text": "Progress cannot skip/replay cursor entries, process more than 32 owners, or stage the same owner twice in one job.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#process"
+        },
+        {
+          "text": "Owner-allocation views cannot approve unsealed or unprocessed owners; processed zero-weight owner is readable as zero only after seal.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#ownerAllocation"
+        },
+        {
+          "text": "Seal cannot approve an incomplete prefix, incomplete denominator or over-budget owner-credit sum.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#seal"
+        },
+        {
+          "text": "Later source funding cannot rewrite the job fixed endpoint/dependencies; accepted process/seal rejects retreat below that endpoint.",
+          "enforced_by": "contracts/vaults/BridgeFundingReconciler.sol#_validateSnapshot"
+        }
+      ],
+      "couplings": [],
+      "gaps": [
+        "Canonical ledger/factory/kernel-instance provenance is a FUTURE integration gate. Constructor checks code-bearing self-reported identities only, not canonical authentication.",
+        "Projection assumes authentic immutable complete unique owner prefix/checkpoint weights from ledger initialization. Bad/mutable/malicious ledger premises and stuck incomplete-weight jobs are outside this model; no migration/backfill or recovery policy is selected.",
+        "Fixed F1 permits later funding growth without global revision/freeze. One active job per lot serializes facts only; interleaved lot work does not share reserve.",
+        "Per-call owner cap 32 is not bounded total catch-up work or gas. Every job traverses the entire historical prefix including zero-weight past owners. Total cost/latency/coordinator scheduling and incentives are unverified; no live Keeper eligibility/payment hook.",
+        "Late-page dependency-failure rollback is experimentally untested. Source-reviewed reachable prewrite guards and structural EVM atomicity are not fault-injection/native evidence.",
+        "V2 model assumes four canonical owners/two fixed lots, funding 0..6, at most six jobs and page cap 2 as a representative abstraction of production 32. Complete prefix genesis/authentication/checkpoint lookup are assumed. No full-width primitive/overflow, ABI/getter/revert selector, malicious-ledger, L6 or Solidity-equivalence proof.",
+        "Historical V1 model 206af9c4 passed 19 parent checks but shared Start acceptance with its reference oracle. V2 separates these guards/reference updates and adds two isolated controls. Exact adopted V2 1e6538e4 has parent-verified 23 expected statuses, proof /private/tmp/r46-funding-reconciler-model-20261031/v2-start-guards-20261031/PARENT_CURRENT_SOURCE_VERIFICATION.json; no V1 result is promoted into V2 acceptance.",
+        "All states/transitions remain ASSUMED with existing global pins/89 prior records untouched. Five implemented literal start/process/seal triggers are the measured five additional landed-assumption warnings; conformance remains 78 old errors/73 warnings, unwaived.",
+        "Constructor creation is a projection edge, not production wiring. Read-only binding getters/lotState/jobProgress/ownerAllocation, external ledger funding, rejected inputs and exact replays are observations/frame conditions, not explicit transitions.",
+        "No physical claims, composite debit, payout, floors, residue spending, activation, economic policy, full CI/formal/R46/Carry completion or production deployment is selected."
+      ]
+    }
+  ],
  "scope": [
   "Cdp",
   "CdpInternal",

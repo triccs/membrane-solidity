@@ -86,6 +86,9 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
+    "IBridgeFundingReconciler": [
+      "BridgeFundingReconciler"
+    ],
     "IBridgeRecoveryLedger": [
       "BridgeRecoveryLedger"
     ],

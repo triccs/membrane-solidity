@@ -12,6 +12,7 @@ Quint (primary) + Lean 4 (arithmetic carve-out) specifications for the Membrane 
 | `quint/infrastructure/` | Osmosis/Neutron proxies, discount vault, tokenfactory |
 | `quint/compositions/` | Cross-organ invariants (bad-debt flow, revenue flow, liquidation flow, acquisition-to-disco flow) |
 | `quint/tests/` | Per-module simulation/property witnesses |
+| `quint/solidity_lift/funding_reconciliation.qnt` | PORT-ONLY bounded inactive funding-allocation facts; source/proof limits below |
 | `lean/` | Lean 4 arithmetic proofs (VT rate, isqrt monotonicity, fee split, interest accrual, tranche waterfall, liquidation fee cap, decimal mul_ratio) |
 | `scripts/` | Drift check, batch runners |
 | `SPEC_MAP.md` | Invariant -> Rust source (file:line) index |
@@ -20,6 +21,16 @@ Quint (primary) + Lean 4 (arithmetic carve-out) specifications for the Membrane 
 ## Grounding discipline
 
 Every invariant and action in these modules cites a specific Rust file and line range. Docs are supplementary; the source is authoritative. When the Rust implementation changes, the corresponding Quint/Lean artifact updates in the same PR (see `PR_CHECKLIST.md` and `scripts/check_drift.sh`).
+
+## Solidity-only bounded funding-allocation facts
+
+[`quint/solidity_lift/funding_reconciliation.qnt`](quint/solidity_lift/funding_reconciliation.qnt) is a PORT-ONLY exception to Rust-source grounding: it maps directly to [`BridgeFundingReconciler.sol`](../contracts/vaults/BridgeFundingReconciler.sol), its [interface](../contracts/interfaces/IBridgeFundingReconciler.sol) and [reviewed source tests](../test/R46BridgeFundingReconciler.t.sol). It is not a physical-claim/payout component, complete organ specification or full formal/Solidity-equivalence proof.
+
+Adopted V2 SHA-256: `1e6538e4ebd533e73ce502d670adff6b79a5ec1a2a0118b93850c484f31c5365`. Independent implementation/reference Start guards and oracle updates replace V1's shared-predicate coverage gap. Parent verified all 23 V2 expected statuses against this exact source: typecheck, six scenarios, ten well-typed negative controls with expected detector failures, and Rust 10,000 samples × 40 steps at seed 460132. Proof: `/private/tmp/r46-funding-reconciler-model-20261031/v2-start-guards-20261031/PARENT_CURRENT_SOURCE_VERIFICATION.json`. Native attempt 28291 failed prelaunch resource admission after 2.064879333 seconds (receipt `cf92fd12bea7a6a42671ac143fb2d2319747eba740fb6c9ea32364211981221d`), with zero native phases/tests/invocations and no outputs created. Original packet/guards remain immutable. The later V2 scoped native result passed, as documented below. Source/behavior/equations and future canonical-authentication gates are recorded in the [bridge-recovery memo](../docs/CS3-BRIDGE-RECOVERY-LEDGER.md) and [`SPEC_MAP.md`](SPEC_MAP.md), BFR rows.
+
+Parent verified native V2 session 57563 exit 0 in 408.250921292 seconds: 175 tests/nine roots/ten suites, four 10,000 and five 256 properties at seed 0x5c3; 211 current/snapshot compiler inputs (prior 208 unchanged), 429 outputs, 24 logs, ten ABI/raw inventories, twelve absent groups. All thirteen new selectors and both interface targets match. Ten runtimes/nine static initcodes pass; reconciler runtime 5,683 bytes, ledger 6,879, CuratorVault 24,192. FullSystem was NOT run and wiring is unchanged. RESULT SHA-256 `29ec67a267abe4a10c4139cb23f52fd89190b39deb5638e75f92501e963449cc`; proof `/private/tmp/r46-funding-reconciliation-native-v2-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json`. Tested identity is base `2d4b5f0de1b49bdd17c1b41d6497566aeb7816e2` plus tracked full-index diff `5298b47d73a442c3791df640a466a93879045f734c0e21cf29eb40f0d99e4781` plus FROZEN `32666e43b1e8bb19830bd0e53fbc3c5603edb88c8c79ed4c2b6244ab7a2d643d` complete untracked-leaf and 211-input manifests. The tracked diff alone omits the three new Solidity/test files and adopted Quint, which were untracked at freeze. Actual task commit/publication is tracked on the shared Board. No full CI, production integration, physical claim/debit/payout, full R46/Carry or formal-completion claim follows.
+
+Bounds/assumptions: four unique canonical owners, two fixed authentic immutable lots, complete fixed weights/checkpoints, monotone funding 0..6, at most six jobs. Model page cap 2 abstracts production 32; it does not prove that literal bound or full-width arithmetic, malicious-ledger safety, ABI/L6 equivalence or EVM late-page rollback. Total prefix catch-up cost/latency, coordinator scheduling and future incentives remain unverified. No live Keeper payment, physical value route, activation or CURRENT promotion follows.
 
 ## Scope
 
