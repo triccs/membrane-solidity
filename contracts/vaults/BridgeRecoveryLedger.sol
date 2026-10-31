@@ -53,6 +53,10 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
     mapping(uint256 lotId => mapping(address owner => CarryWithdrawalWindow.State)) private _noticeClocks;
     mapping(uint256 lotId => mapping(address owner => uint64)) private _noticeRequestedAt;
 
+    address[] private _historicalOwners;
+    mapping(address owner => bool) private _historicalOwnerSeen;
+    mapping(uint256 lotId => uint256 ownerCount) private _lotHistoricalOwnerCounts;
+
     modifier onlyAuthorized() {
         if (msg.sender != authorized) revert NotAuthorized(msg.sender);
         _;
@@ -107,6 +111,10 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
         _currentShares[epoch][owner] = nextOwnerShares;
         currentTotalShares = nextTotalShares;
         _ownerHistory[epoch][owner].push(OwnerCheckpoint(checkpointId, nextOwnerShares));
+        if (nextOwnerShares != 0 && !_historicalOwnerSeen[owner]) {
+            _historicalOwnerSeen[owner] = true;
+            _historicalOwners.push(owner);
+        }
 
         emit OwnershipChanged(
             mutationKey,
@@ -160,6 +168,7 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
             debitedNative: debitedNative,
             fundedNative: 0
         });
+        _lotHistoricalOwnerCounts[lotId] = _historicalOwners.length;
         _appendOutstandingLot(lotId);
         recoveryDueNative += debitedNative;
 
@@ -292,6 +301,21 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
 
     function debitSourceUsed(bytes32 sourceKey) external view override returns (bool) {
         return _debitSourceFacts[sourceKey] != bytes32(0);
+    }
+
+    function historicalOwnerCount() external view override returns (uint256) {
+        return _historicalOwners.length;
+    }
+
+    function historicalOwnerAt(uint256 index) external view override returns (address) {
+        uint256 count = _historicalOwners.length;
+        if (index >= count) revert InvalidHistoricalOwnerIndex(index, count);
+        return _historicalOwners[index];
+    }
+
+    function lotHistoricalOwnerCount(uint256 lotId) external view override returns (uint256) {
+        _lot(lotId);
+        return _lotHistoricalOwnerCounts[lotId];
     }
 
     function currentOwnerShares(address owner) external view override returns (uint256) {

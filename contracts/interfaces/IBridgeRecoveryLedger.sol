@@ -130,6 +130,21 @@ interface IBridgeRecoveryLedger {
     function outstandingLotHead() external view returns (uint256);
     function outstandingLotTail() external view returns (uint256);
 
+    error InvalidHistoricalOwnerIndex(uint256 index, uint256 count);
+
+    /// @notice Number of unique owners ever recorded with positive shares.
+    /// @dev Automatic historical index, not admission or payout eligibility.
+    function historicalOwnerCount() external view returns (uint256);
+
+    /// @notice Owner at a zero-based position in the append-only historical index.
+    function historicalOwnerAt(uint256 index) external view returns (address);
+
+    /// @notice Immutable historical-index prefix length captured by a positive loss lot.
+    /// @dev Entries may have zero weight in this lot. Consumers must bound their
+    ///      own pages and obtain weights through ownerSharesAtLot. Complete only
+    ///      for ledgers recording this index from initialization; no migration.
+    function lotHistoricalOwnerCount(uint256 lotId) external view returns (uint256);
+
     function initialize(address vault_, address authorized_) external;
 
     function recordBridgeOwnershipChange(

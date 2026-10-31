@@ -17209,7 +17209,137 @@
         "No Stage5/bridge ASSUMED state is promoted; no global source-pin refresh is authorized by this addition.",
         "Enforcement references identify reviewed current source bodies, not CURRENT status at the unchanged global model pin. Clock reads use contracts/vaults/BridgeRecoveryLedger.sol#recoveryNotice. Existing fact-write authorization uses contracts/vaults/BridgeRecoveryLedger.sol#onlyAuthorized."
       ]
+    },
+  {
+   "id": "bridge-historical-owner-index",
+   "domain": "system-gov",
+   "name": "Bridge historical owner index and immutable lot prefixes",
+   "repo": "solidity",
+   "instance": "one fresh ledger, its global historical owner list and all loss-lot prefixes",
+   "key": "ledger address; zero-based global owner index and immutable positive loss lotId",
+   "states": [
+    {
+     "id": "NoPositiveOwner",
+     "encoding": "historicalOwnerCount() == 0 && lotCount == 0",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "id": "OwnersRecorded",
+     "encoding": "historicalOwnerCount() > 0 && lotCount == 0",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "id": "PrefixesRecorded",
+     "encoding": "lotCount > 0 (therefore historicalOwnerCount() > 0)",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
     }
+   ],
+   "transitions": [
+    {
+     "from": "[*]",
+     "to": "NoPositiveOwner",
+     "trigger": "BridgeRecoveryLedger.initialize",
+     "actor": "ledger initializer",
+     "guard": "fresh uninitialized ledger; valid vault/factory binding and authorized recorder",
+     "effect": "initializes a fresh ledger with empty historical owner list and no loss lots",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "from": "NoPositiveOwner",
+     "to": "OwnersRecorded",
+     "trigger": "BridgeRecoveryLedger.recordBridgeOwnershipChange",
+     "actor": "authorized recorder",
+     "guard": "authorized; nonzero fresh mutationKey and owner; valid nonzero single-owner share delta; nextOwnerShares > 0",
+     "effect": "appends first accepted positive owner once; records ownership checkpoint",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "from": "OwnersRecorded",
+     "to": "OwnersRecorded",
+     "trigger": "BridgeRecoveryLedger.recordBridgeOwnershipChange",
+     "actor": "authorized recorder",
+     "guard": "authorized; fresh nonconflicting mutationKey; valid nonzero single-owner delta; existing historical list nonempty",
+     "effect": "records checkpoint; appends an unseen owner iff nextOwnerShares > 0; burns and zero-total epoch closure retain the list and every existing prefix",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "from": "PrefixesRecorded",
+     "to": "PrefixesRecorded",
+     "trigger": "BridgeRecoveryLedger.recordBridgeOwnershipChange",
+     "actor": "authorized recorder",
+     "guard": "authorized; fresh nonconflicting mutationKey; valid nonzero single-owner delta; existing historical list nonempty",
+     "effect": "records checkpoint; appends an unseen owner iff nextOwnerShares > 0; burns and zero-total epoch closure retain the list and every existing prefix",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "from": "OwnersRecorded",
+     "to": "PrefixesRecorded",
+     "trigger": "BridgeRecoveryLedger.recordBridgeDebit",
+     "actor": "authorized recorder",
+     "guard": "authorized; fresh nonconflicting sourceKey; debitedNative > 0; currentTotalShares > 0; first positive lot",
+     "effect": "creates first loss lot with immutable historical owner prefix length plus existing epoch/checkpoint weights and denominator; optional epoch closure preserves list",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    },
+    {
+     "from": "PrefixesRecorded",
+     "to": "PrefixesRecorded",
+     "trigger": "BridgeRecoveryLedger.recordBridgeDebit",
+     "actor": "authorized recorder",
+     "guard": "authorized; fresh nonconflicting sourceKey; debitedNative > 0; currentTotalShares > 0",
+     "effect": "creates next loss lot with its own immutable prefix and epoch/checkpoint denominator; every prior prefix remains unchanged; optional closure preserves list",
+     "status": "ASSUMED",
+     "basis": "AGENT_BOARD.md R46/BO1 owner decision 2026-10-15; artifact 2026-10-31. Documentation candidate remains ASSUMED outside unchanged global membrane-solidity pin 82d6ba69. Parent verified selected native result 69852db11c795d9cde52e5b9d4959686f51a9047d3ed10c2708d049497a6cfec: 160 tests, 9 suites, 8 roots, 208 compiler inputs, 424 outputs, 22 logs, 9 test ABIs, 11 finished process groups, 9 runtimes and 8 static initcodes; BO1 and R46 each 10000 fuzz runs, five other fuzz properties 256. Proof /private/tmp/r46-historical-owner-index-native-20261031/PARENT_FINAL_NATIVE_VERIFICATION.json. V2 bounded owner-index model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 uses 3 owners, 3 lots, 3 epochs, shares 0..3; author verified typecheck, six deterministic scenarios, explicit Rust 10000 samples x 40 steps (seed 460031, one thread), and six isolated well-typed QNT508 detector controls including reordered existing entries. Model includes independent append-only prefix ordering before first loss; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json. Evidence /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/RESULTS.json. No exhaustive, Solidity-equivalence, L6 or formal-completion claim. FullSystem not executed here."
+    }
+   ],
+   "forbidden": [
+    {
+     "text": "Never omit an owner from their first accepted positive ownership event or append an already-seen owner again.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeOwnershipChange"
+    },
+    {
+     "text": "Never rewrite an old positive loss lot prefix after later owners, ownership changes, funding or epoch closure.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeDebit"
+    },
+    {
+     "text": "Ownership replay, conflict, unauthorized input, invalid identity, zero-delta no-op and invalid share delta cannot mutate the historical index or prior prefixes.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeOwnershipChange"
+    },
+    {
+     "text": "Debit replay, conflict, unauthorized input and zero debit cannot mutate the index or prior prefixes; zero debit cannot close an ownership epoch.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeDebit"
+    },
+    {
+     "text": "Burns and epoch closure cannot clear or truncate the global historical owner list or prior prefixes.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#_closeOwnershipEpoch"
+    },
+    {
+     "text": "Recording ownership is a journal update and cannot custody or pay assets, grant admission or decide physical recovery ownership.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeOwnershipChange"
+    },
+    {
+     "text": "Recording debit is a journal update and cannot pay assets, grant admission or decide composite physical ownership, residue spending or live floors.",
+     "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeDebit"
+    }
+   ],
+   "couplings": [],
+   "gaps": [
+    "Completeness starts at fresh ledger initialization only; no migration or backfill claim.",
+    "No composite physical ownership, custody, payout, residue spending, live aggregate floor decisions, admission or economic policy is authorized by this machine.",
+    "Selected native 160-test evidence was parent verified, but FullSystem was not executed here. No full-CI, full-Carry, new-gas, formal-completion or production-deployment claim.",
+    "V2 model checks unique/exact ever-positive owners, append-only ordering before first loss, frozen prefixes and checkpoint-weight denominator conservation. It bounds 3 owners, 3 lots, 3 epochs, shares 0..3, and abstracts checkpoint lookup as full snapshots. No binary-search, ABI/getter-bound, uint256 or Solidity-equivalence proof; parent V2 re-verification completed: all 15 checks verified against adopted model SHA256 07bc0c0b829c03f78723182061cebd5a10de56daad784fb127adb30ab5a460f1 (six scenarios, six well-typed QNT508 controls and explicit Rust 10000 x 40 campaign seed 460031); proof /private/tmp/r46-historical-owner-index-model-20261031/v2-ordering-20261031/PARENT_VERIFICATION.json.",
+    "Zero debit, funding, exact replay and rejected input are frame conditions; omitted identity/return/revert states and stutter edges are intentional. This six-transition projection is not a full ledger call graph.",
+    "Expected documentation warnings remain honest: all states and transitions are ASSUMED outside unchanged global pin 82d6ba69; six literal-trigger warnings are retained. No old machine or global metadata is promoted.",
+    "New getters historicalOwnerCount, historicalOwnerAt and lotHistoricalOwnerCount are views, not transitions. Existing RecoveryLot ABI is unchanged."
+   ]
+  }
  ],
  "scope": [
   "Cdp",
