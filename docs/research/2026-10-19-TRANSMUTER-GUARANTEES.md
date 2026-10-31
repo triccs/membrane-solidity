@@ -182,3 +182,8 @@ rationale: board `triccs/membrane-board` chapter "RULINGS T43–T50" and
 
 Tests in 3.6 change accordingly: T-G3b and T-G3c are moot under T45. Add a test that the credit price
 cannot leave 1.0, and that no setter exists.
+
+| Tag | Ruling (owner, 2026-10-31, follow-up) | Effect |
+|---|---|---|
+| T51 | Carry yield returns to the RevenueDistributor as USDC; it pays system obligations or goes through the T28 split. | Removes the yield conversion in `settleProtocolPayment` (`contracts/vaults/CuratorVault.sol:955`), which T50 would otherwise push onto the public swap. |
+| T52 | An LP exit above its proportional share is a swap: that part pays 5 bp and passes the swap gates (extra CDT: LP floor + T25; extra USDC: pocket + T47). Exits never halt. | Restates T26 with the fee explicit. PR #21 gates only the extra-CDT side and charges no fee (`contracts/Transmuter.sol:1892-1901` on its branch). |
