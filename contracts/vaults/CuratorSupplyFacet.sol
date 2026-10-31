@@ -7,6 +7,8 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ICuratorRegistry} from "../interfaces/ICuratorRegistry.sol";
 import {ICuratorCarryLedger} from "../interfaces/ICuratorCarryLedger.sol";
+import {IKeeperExecutionReserveLedger} from "../interfaces/IKeeperExecutionReserveLedger.sol";
+import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {CuratorIncentiveStorage as S} from "./CuratorIncentiveStorage.sol";
 import {DecimalNormalizer} from "../lib/DecimalNormalizer.sol";
 
@@ -44,14 +46,37 @@ interface ICuratorSupplyTrackedAum {
     function trackedAum(address vault) external view returns (uint256);
 }
 
+interface IKeeperReserveFactory {
+    function keeperExecutionReserveLedgerOf(address vault) external view returns (address);
+    function keeperExecutionReserveEscrowOf(address vault) external view returns (address);
+    function ensureKeeperExecutionReserveEscrow() external returns (address);
+}
+
+interface IKeeperReserveEscrowView {
+    function vault() external view returns (address);
+    function pairedAsset() external view returns (address);
+    function reserveLedger() external view returns (address);
+    function release(address receiver, uint256 amount) external;
+}
+
+interface IKeeperReserveCarryTenures {
+    function currentCurator() external view returns (address);
+    function curatorTenureCount() external view returns (uint256);
+    function curatorTenureAt(uint256 tenureId) external view returns (address curator, uint64 startedAt, uint64 endedAt);
+    function vault() external view returns (address);
+    function factory() external view returns (address);
+}
+
 /// @notice Gas-contained automatic carry ingress and measured venue supply.
 ///         It always runs by delegatecall from one CuratorVault, so all ledger
 ///         writes land in that vault's namespaced incentive storage.
-contract CuratorSupplyFacet {
+contract CuratorSupplyFacet is ReentrancyGuardTransient {
     using Math for uint256;
     using SafeERC20 for IERC20;
 
     uint256 private constant WAD = 1e18;
+    bytes32 private constant KEEPER_CONTRIBUTION_DOMAIN = keccak256("membrane.keeper.reserve.contribution.v1");
+    bytes32 private constant KEEPER_WITHDRAWAL_DOMAIN = keccak256("membrane.keeper.reserve.withdrawal.v1");
     uint256 internal constant SUPPLY_CHILD_GAS = 450_000;
     uint256 internal constant SUPPLY_OUTER_TAIL_GAS = 180_000;
     uint256 internal constant SUPPLY_MAX_ATTEMPTS = 3;
@@ -71,10 +96,153 @@ contract CuratorSupplyFacet {
     error ERC4626ExceededMaxDeposit(address receiver, uint256 assets, uint256 max);
     error HeldLedgerMismatch(uint256 held, uint256 tracked);
     error MissingVenue(address venue);
+    error NotActiveCurator();
+    error KeeperReserveUnbound();
+    error KeeperReserveBindingMismatch();
+    error KeeperReserveNoActiveCurator();
+    error KeeperReserveNotTenureOwner(uint256 tenureId, address caller);
+    error KeeperReserveInexactFunding(uint256 expected, uint256 debited, uint256 received);
+    error KeeperReserveInsufficientBacking(uint256 held, uint256 booked);
+    error KeeperReserveReplay(bytes32 operationId);
 
     modifier delegated() {
         if (address(this) == SELF) revert OnlyDelegateCall();
         _;
+    }
+
+    /// @notice Voluntary paired-token funding. Sponsors supply tokens, while
+    ///         shares belong to the active immutable curator tenure.
+    function contributeKeeperReserve(uint256 amountNative) external delegated nonReentrant returns (bytes32 operationId) {
+        S.Layout storage s = S.layout();
+        (IKeeperExecutionReserveLedger ledger, IKeeperReserveCarryTenures carry, IKeeperReserveFactory factory) =
+            _keeperReserveBindings(s);
+        uint256 tenureId = _activeKeeperTenure(s, carry);
+        address escrow = factory.ensureKeeperExecutionReserveEscrow();
+        IERC20 token = _keeperReserveToken(s, factory, ledger, escrow);
+        uint256 heldBefore = token.balanceOf(escrow);
+        uint256 bookedBefore = ledger.availableNative();
+        if (heldBefore < bookedBefore) revert KeeperReserveInsufficientBacking(heldBefore, bookedBefore);
+        uint256 senderBefore = token.balanceOf(msg.sender);
+        token.safeTransferFrom(msg.sender, escrow, amountNative);
+        uint256 senderAfter = token.balanceOf(msg.sender);
+        uint256 heldAfter = token.balanceOf(escrow);
+        uint256 debited = senderBefore >= senderAfter ? senderBefore - senderAfter : 0;
+        uint256 received = heldAfter >= heldBefore ? heldAfter - heldBefore : 0;
+        if (amountNative == 0 || debited != amountNative || received != amountNative) {
+            revert KeeperReserveInexactFunding(amountNative, debited, received);
+        }
+        if (_activeKeeperTenure(s, carry) != tenureId) revert KeeperReserveBindingMismatch();
+        operationId = _nextKeeperReserveId(s, KEEPER_CONTRIBUTION_DOMAIN);
+        if (!ledger.recordContribution(operationId, msg.sender, tenureId, amountNative)) {
+            revert KeeperReserveReplay(operationId);
+        }
+        uint256 bookedAfter = ledger.availableNative();
+        if (heldAfter < bookedAfter) revert KeeperReserveInsufficientBacking(heldAfter, bookedAfter);
+    }
+
+    function configureKeeperReserve(bool enabled, uint256 floorNative) external delegated nonReentrant {
+        S.Layout storage s = S.layout();
+        (IKeeperExecutionReserveLedger ledger, IKeeperReserveCarryTenures carry,) = _keeperReserveBindings(s);
+        _activeKeeperTenure(s, carry);
+        if (msg.sender != s.curator) revert NotActiveCurator();
+        ledger.configureReserve(enabled, floorNative);
+    }
+
+    function requestKeeperReserveWithdrawal(uint256 tenureId, uint256 shares) external delegated nonReentrant {
+        S.Layout storage s = S.layout();
+        (IKeeperExecutionReserveLedger ledger, IKeeperReserveCarryTenures carry,) = _keeperReserveBindings(s);
+        _requireKeeperTenureOwner(carry, tenureId);
+        ledger.requestWithdrawal(tenureId, shares);
+    }
+
+    function executeKeeperReserveWithdrawal(uint256 tenureId, uint256 amountNative)
+        external
+        delegated
+        nonReentrant
+        returns (bytes32 operationId)
+    {
+        S.Layout storage s = S.layout();
+        (IKeeperExecutionReserveLedger ledger, IKeeperReserveCarryTenures carry, IKeeperReserveFactory factory) =
+            _keeperReserveBindings(s);
+        _requireKeeperTenureOwner(carry, tenureId);
+        address escrow = factory.keeperExecutionReserveEscrowOf(address(this));
+        IERC20 token = _keeperReserveToken(s, factory, ledger, escrow);
+        uint256 heldBefore = token.balanceOf(escrow);
+        uint256 bookedBefore = ledger.availableNative();
+        if (heldBefore < bookedBefore) revert KeeperReserveInsufficientBacking(heldBefore, bookedBefore);
+        operationId = _nextKeeperReserveId(s, KEEPER_WITHDRAWAL_DOMAIN);
+        if (!ledger.executeWithdrawal(operationId, tenureId, amountNative)) revert KeeperReserveReplay(operationId);
+        IKeeperReserveEscrowView(escrow).release(msg.sender, amountNative);
+        uint256 heldAfter = token.balanceOf(escrow);
+        uint256 bookedAfter = ledger.availableNative();
+        if (heldAfter < bookedAfter) revert KeeperReserveInsufficientBacking(heldAfter, bookedAfter);
+    }
+
+    function _keeperReserveBindings(S.Layout storage s)
+        private
+        view
+        returns (IKeeperExecutionReserveLedger ledger, IKeeperReserveCarryTenures carry, IKeeperReserveFactory factory)
+    {
+        address factoryAddress = s.keeperReserveFactory;
+        address ledgerAddress = s.keeperReserveLedger;
+        address carryAddress = s.carryLedger;
+        if (factoryAddress == address(0) || ledgerAddress == address(0) || carryAddress == address(0)) {
+            revert KeeperReserveUnbound();
+        }
+        factory = IKeeperReserveFactory(factoryAddress);
+        ledger = IKeeperExecutionReserveLedger(ledgerAddress);
+        carry = IKeeperReserveCarryTenures(carryAddress);
+        if (
+            factory.keeperExecutionReserveLedgerOf(address(this)) != ledgerAddress || !ledger.initialized()
+                || ledger.factory() != factoryAddress || ledger.vault() != address(this)
+                || ledger.carryLedger() != carryAddress || carry.vault() != address(this)
+                || carry.factory() != factoryAddress
+        ) revert KeeperReserveBindingMismatch();
+    }
+
+    function _activeKeeperTenure(S.Layout storage s, IKeeperReserveCarryTenures carry)
+        private
+        view
+        returns (uint256 tenureId)
+    {
+        uint256 count = carry.curatorTenureCount();
+        if (count == 0 || s.curator == address(0) || !s.curatorConsented || carry.currentCurator() != s.curator) {
+            revert KeeperReserveNoActiveCurator();
+        }
+        tenureId = count - 1;
+        (address tenureCurator,, uint64 endedAt) = carry.curatorTenureAt(tenureId);
+        if (tenureCurator != s.curator || endedAt != 0) revert KeeperReserveNoActiveCurator();
+    }
+
+    function _requireKeeperTenureOwner(IKeeperReserveCarryTenures carry, uint256 tenureId) private view {
+        if (tenureId >= carry.curatorTenureCount()) revert KeeperReserveNotTenureOwner(tenureId, msg.sender);
+        (address tenureCurator,,) = carry.curatorTenureAt(tenureId);
+        if (tenureCurator == address(0) || tenureCurator != msg.sender) {
+            revert KeeperReserveNotTenureOwner(tenureId, msg.sender);
+        }
+    }
+
+    function _keeperReserveToken(
+        S.Layout storage s,
+        IKeeperReserveFactory factory,
+        IKeeperExecutionReserveLedger ledger,
+        address escrow
+    ) private view returns (IERC20 token) {
+        if (
+            escrow == address(0) || escrow.code.length == 0
+                || factory.keeperExecutionReserveEscrowOf(address(this)) != escrow
+                || IKeeperReserveEscrowView(escrow).vault() != address(this)
+                || IKeeperReserveEscrowView(escrow).reserveLedger() != address(ledger)
+        ) revert KeeperReserveBindingMismatch();
+        address paired = IKeeperReserveEscrowView(escrow).pairedAsset();
+        if (paired == address(0) || paired.code.length == 0 || s.keeperReserveFactory == address(0)) {
+            revert KeeperReserveBindingMismatch();
+        }
+        token = IERC20(paired);
+    }
+
+    function _nextKeeperReserveId(S.Layout storage s, bytes32 domain) private returns (bytes32) {
+        return keccak256(abi.encode(domain, address(this), ++s.keeperReserveOperationNonce));
     }
 
     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)

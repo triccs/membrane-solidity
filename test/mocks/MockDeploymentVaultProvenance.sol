@@ -6,6 +6,7 @@ import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {CuratorIncentiveFacet} from "../../contracts/vaults/CuratorIncentiveFacet.sol";
 import {CuratorCarryLedger} from "../../contracts/vaults/CuratorCarryLedger.sol";
 import {BridgeRecoveryLedger} from "../../contracts/vaults/BridgeRecoveryLedger.sol";
+import {KeeperExecutionReserveLedger} from "../../contracts/vaults/KeeperExecutionReserveLedger.sol";
 
 function deployCuratorIncentiveFacet() returns (address) {
     return address(new CuratorIncentiveFacet());
@@ -35,7 +36,8 @@ function deployCuratorVaultFactory(address deploymentVaultFactory) returns (Cura
         headStore,
         tailStore,
         address(new CuratorCarryLedger()),
-        address(new BridgeRecoveryLedger())
+        address(new BridgeRecoveryLedger()),
+        address(new KeeperExecutionReserveLedger())
     );
 }
 

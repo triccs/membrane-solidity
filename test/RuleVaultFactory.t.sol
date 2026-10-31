@@ -10,6 +10,7 @@ import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
 import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
+import {KeeperExecutionReserveLedger} from "../contracts/vaults/KeeperExecutionReserveLedger.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MockToken} from "./CuratorVault.t.sol";
@@ -93,7 +94,8 @@ contract RuleVaultFactoryTest is Test {
             headStore,
             tailStore,
             address(new CuratorCarryLedger()),
-            address(new BridgeRecoveryLedger())
+            address(new BridgeRecoveryLedger()),
+            address(new KeeperExecutionReserveLedger())
         );
         cdpSource = address(new RuleFactoryCdpSource());
         RuleFactoryAllocatorSource allocatorSource = new RuleFactoryAllocatorSource(cdpSource);
@@ -392,6 +394,13 @@ contract RuleVaultFactoryTest is Test {
         assertFalse(factory.isFactoryVault(cv));
         assertEq(factory.allVaultsLength(), 1);
         assertEq(factory.allVaults(0), cv);
+        address keeper = factory.keeperExecutionReserveLedgerOf(cv);
+        assertEq(keeper, factory.predictKeeperExecutionReserveLedger(cv));
+        KeeperExecutionReserveLedger reserve = KeeperExecutionReserveLedger(keeper);
+        assertTrue(reserve.initialized());
+        assertEq(reserve.factory(), address(factory));
+        assertEq(reserve.vault(), cv);
+        assertEq(reserve.carryLedger(), factory.carryLedgerOf(cv));
         // Curator vaults are NOT in the LqBidder-specific enumeration.
         assertEq(factory.allLqBidderVaultsLength(), 0, "curator vault leaked into LQ list");
 
@@ -437,6 +446,12 @@ contract RuleVaultFactoryTest is Test {
 
         assertEq(factory.allLqBidderVaultsLength(), 1);
         assertEq(factory.allLqBidderVaults(0), lq);
+        assertEq(factory.keeperExecutionReserveLedgerOf(lq), address(0), "LQ vault gained a keeper satellite");
+        vm.prank(lq);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorVaultFactory.UnauthorizedKeeperExecutionReserveVault.selector, lq)
+        );
+        factory.ensureKeeperExecutionReserveEscrow();
 
         assertFalse(factory.isFactoryVault(cv));
         assertFalse(factory.isFactoryVault(cv2));

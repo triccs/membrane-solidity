@@ -15,7 +15,10 @@ import {CuratorIncentiveFacet} from "../contracts/vaults/CuratorIncentiveFacet.s
 import {CuratorRedemptionFacet} from "../contracts/vaults/CuratorRedemptionFacet.sol";
 import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
 import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
+import {KeeperExecutionReserveLedger} from "../contracts/vaults/KeeperExecutionReserveLedger.sol";
+import {KeeperExecutionReserveEscrow} from "../contracts/vaults/KeeperExecutionReserveEscrow.sol";
 import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
+import {CuratorEscrowDeployer} from "../contracts/vaults/CuratorEscrowDeployer.sol";
 import {ICuratorCarryLedger} from "../contracts/interfaces/ICuratorCarryLedger.sol";
 import {
     AllowAllDeploymentVaultProvenance,
@@ -58,6 +61,18 @@ contract FactoryDecimalIdentity {
         pairedAssetDecimals = decimals_;
         uint8 delta = decimals_ > 18 ? decimals_ - 18 : 18 - decimals_;
         pairedScale = 10 ** uint256(delta);
+    }
+}
+
+contract MutableFactoryPairedAsset {
+    address public pairedAsset;
+
+    constructor(address asset_) {
+        pairedAsset = asset_;
+    }
+
+    function setPairedAsset(address asset_) external {
+        pairedAsset = asset_;
     }
 }
 
@@ -284,9 +299,13 @@ contract CuratorVaultFactoryTest is Test {
         assertEq(recoveryLedger.authorized(), escrow);
         assertEq(recoveryLedger.implementationSelf(), factory.bridgeRecoveryLedgerImplementation());
         assertEq(address(CuratorBondEscrow(escrow).bridgeRecoveryLedger()), recovery);
+        assertEq(CuratorBondEscrow(escrow).vault(), vault);
+        assertEq(CuratorBondEscrow(escrow).registry(), address(localRegistry));
+        assertEq(address(CuratorBondEscrow(escrow).pairedAsset()), address(paired));
         assertEq(
             factory.bridgeRecoveryLedgerImplementation().codehash, factory.bridgeRecoveryLedgerImplementationCodeHash()
         );
+        _assertKeeperReserveBinding(vault);
     }
 
     function test_Create_DeploysAndRecognizes() public {
@@ -305,6 +324,7 @@ contract CuratorVaultFactoryTest is Test {
         assertEq(factory.allVaultsLength(), 1);
         assertEq(factory.allVaults(0), vault);
         assertEq(factory.carryLedgerOf(vault), predictedLedger);
+        _assertKeeperReserveBinding(vault);
         assertEq(factory.bridgeRecoveryLedgerOf(vault), address(0), "CDT vault should not have recovery ledger");
         assertEq(predictedLedger.code.length, 45, "carry satellite is not EIP-1167");
         CuratorCarryLedger ledger = CuratorCarryLedger(predictedLedger);
@@ -594,6 +614,12 @@ contract CuratorVaultFactoryTest is Test {
             Clones.predictDeterministicAddress(factory.carryLedgerImplementation(), ledgerSalt, address(factory));
         assertEq(factory.predictCarryLedger(predicted), independentLedger);
         assertEq(factory.carryLedgerOf(actual), independentLedger);
+        bytes32 keeperSalt = keccak256(abi.encode(keccak256("membrane.curator.keeper.reserve.v1"), predicted));
+        address independentKeeper = Clones.predictDeterministicAddress(
+            factory.keeperExecutionReserveLedgerImplementation(), keeperSalt, address(factory)
+        );
+        assertEq(factory.predictKeeperExecutionReserveLedger(predicted), independentKeeper);
+        assertEq(factory.keeperExecutionReserveLedgerOf(actual), independentKeeper);
     }
 
     function test_Predict_MatchesIndependentFactoryAddressFormula() public {
@@ -631,10 +657,13 @@ contract CuratorVaultFactoryTest is Test {
         bytes32 salt = bytes32(uint256(42));
         address vault = factory.createCuratorVault(p, salt);
         address ledger = factory.carryLedgerOf(vault);
+        address keeper = factory.keeperExecutionReserveLedgerOf(vault);
         // CREATE2 collision on identical (initcode, salt) ⇒ deploy reverts.
         vm.expectRevert();
         factory.createCuratorVault(p, salt);
         assertEq(factory.carryLedgerOf(vault), ledger);
+        assertEq(factory.keeperExecutionReserveLedgerOf(vault), keeper);
+        assertEq(keeper.code.length, 45);
         assertEq(factory.allVaultsLength(), 1);
     }
 
@@ -644,13 +673,180 @@ contract CuratorVaultFactoryTest is Test {
         bytes32 salt = keccak256("atomic-ledger-rollback");
         address predictedVault = factory.predictCuratorVault(p, salt);
         address predictedLedger = factory.predictCarryLedger(predictedVault);
+        address predictedKeeper = factory.predictKeeperExecutionReserveLedger(predictedVault);
 
         vm.expectRevert(CuratorVaultFactory.DeployFailed.selector);
         factory.createCuratorVault(p, salt);
 
         assertEq(factory.carryLedgerOf(predictedVault), address(0));
+        assertEq(factory.keeperExecutionReserveLedgerOf(predictedVault), address(0));
         assertEq(predictedLedger.code.length, 0);
+        assertEq(predictedKeeper.code.length, 0);
         assertEq(factory.allVaultsLength(), 0);
+    }
+
+    function test_Create_PairedVaultFailureRollsBackSplitDeployerEscrowAndRecovery() public {
+        MutableFactoryToken paired = new MutableFactoryToken(18);
+        FactoryDecimalIdentity tracker = new FactoryDecimalIdentity(address(paired), 18);
+        FactoryDecimalIdentity allocator = new FactoryDecimalIdentity(address(paired), 18);
+        FactoryRegistrySource localRegistry = new FactoryRegistrySource(address(allocator), address(tracker));
+        CuratorVault.CoreParams memory p = _pairedParams(address(paired), address(localRegistry), address(tracker));
+        p.owner = address(0);
+        bytes32 salt = keccak256("paired-split-escrow-rollback");
+        address predictedVault = factory.predictCuratorVault(p, salt);
+        address predictedRecovery = factory.predictBridgeRecoveryLedger(predictedVault);
+
+        vm.expectRevert(CuratorVaultFactory.DeployFailed.selector);
+        factory.createCuratorVault(p, salt);
+
+        assertEq(predictedVault.code.length, 0);
+        assertEq(predictedRecovery.code.length, 0);
+        assertEq(factory.bondEscrowOf(predictedVault), address(0));
+        assertEq(factory.bridgeRecoveryLedgerOf(predictedVault), address(0));
+        assertEq(factory.carryLedgerOf(predictedVault), address(0));
+        assertEq(factory.keeperExecutionReserveLedgerOf(predictedVault), address(0));
+        assertEq(factory.allVaultsLength(), 0);
+    }
+
+    function test_SplitEscrowDeployerRejectsDirectCalls() public {
+        CuratorEscrowDeployer deployer = factory.curatorEscrowDeployer();
+        assertGt(address(deployer).code.length, 0);
+        assertEq(deployer.factory(), address(factory));
+        address keeperImplementation = factory.keeperExecutionReserveLedgerImplementation();
+        vm.expectRevert(abi.encodeWithSelector(CuratorEscrowDeployer.NotFactory.selector, address(this)));
+        deployer.deployBond(address(0xB0D), address(registrySource), address(cdt), address(0xB12));
+        vm.expectRevert(abi.encodeWithSelector(CuratorEscrowDeployer.NotFactory.selector, address(this)));
+        deployer.deployKeeper(address(0xB0D), address(cdt), keeperImplementation);
+    }
+
+    function test_Create_KeeperInitializationFailureRollsBackVaultAndAllSatellites() public {
+        CuratorVault.CoreParams memory p = _params();
+        bytes32 salt = keccak256("keeper-initialize-rollback");
+        address predictedVault = factory.predictCuratorVault(p, salt);
+        address predictedCarry = factory.predictCarryLedger(predictedVault);
+        address predictedKeeper = factory.predictKeeperExecutionReserveLedger(predictedVault);
+        address keeperImplementation = factory.keeperExecutionReserveLedgerImplementation();
+        KeeperExecutionReserveLedger mismatchedImplementation = new KeeperExecutionReserveLedger();
+        // Keep the CREATE2 destination empty. The real initializer must reach its
+        // factory-identity check after validating the deployed vault and carry ledger.
+        // This runtime embeds a different implementationSelf, forcing that check to fail.
+        vm.etch(keeperImplementation, address(mismatchedImplementation).code);
+        assertEq(KeeperExecutionReserveLedger(keeperImplementation).implementationSelf(), address(mismatchedImplementation));
+        assertEq(predictedVault.code.length, 0);
+        assertEq(predictedCarry.code.length, 0);
+        assertEq(predictedKeeper.code.length, 0);
+        bytes memory failure = abi.encodeWithSelector(KeeperExecutionReserveLedger.UnauthorizedFactory.selector);
+
+        vm.expectRevert(failure);
+        factory.createCuratorVault(p, salt);
+
+        assertEq(predictedVault.code.length, 0);
+        assertEq(predictedCarry.code.length, 0);
+        assertEq(predictedKeeper.code.length, 0);
+        assertEq(factory.carryLedgerOf(predictedVault), address(0));
+        assertEq(factory.keeperExecutionReserveLedgerOf(predictedVault), address(0));
+        assertEq(factory.allVaultsLength(), 0);
+    }
+
+    function test_SatellitesOfRetainsTwoAddressAbi() public {
+        address vault = factory.createCuratorVault(_params(), keccak256("satellites-abi"));
+        (bool ok, bytes memory ret) = address(factory).staticcall(
+            abi.encodeWithSelector(CuratorVaultFactory.satellitesOf.selector, vault)
+        );
+        assertTrue(ok);
+        assertEq(ret.length, 64);
+        (address bondEscrow, address carryLedger) = abi.decode(ret, (address, address));
+        assertEq(bondEscrow, address(0));
+        assertEq(carryLedger, factory.carryLedgerOf(vault));
+        assertTrue(factory.keeperExecutionReserveLedgerOf(vault) != address(0));
+    }
+
+    function test_KeeperEscrowRejectsUnauthenticatedCallerAndUnresolvedCanonicalToken() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorVaultFactory.UnauthorizedKeeperExecutionReserveVault.selector, address(this))
+        );
+        factory.ensureKeeperExecutionReserveEscrow();
+
+        address vault = factory.createCuratorVault(_params(), keccak256("unresolved-keeper-token"));
+        vm.prank(vault);
+        vm.expectRevert(
+            abi.encodeWithSelector(CuratorVaultFactory.UnresolvedKeeperExecutionReservePairedAsset.selector, DRAW)
+        );
+        factory.ensureKeeperExecutionReserveEscrow();
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), address(0));
+    }
+
+    function test_KeeperEscrowPinsCanonicalPairedTokenAndRepeatedCallReturnsSameAddress() public {
+        MockToken paired = new MockToken("Paired", "PAIR");
+        MutableFactoryPairedAsset transmuter = new MutableFactoryPairedAsset(address(paired));
+        FactoryRegistrySource localRegistry = new FactoryRegistrySource(address(allocatorSource), address(transmuter));
+        CuratorVault.CoreParams memory p = _params();
+        p.registry = address(localRegistry);
+        p.drawTracker = address(0); // CDT vaults may fund after the registry resolves its paired token.
+        address vault = factory.createCuratorVault(p, keccak256("keeper-paired-custody"));
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), address(0));
+
+        vm.prank(vault);
+        address escrow = factory.ensureKeeperExecutionReserveEscrow();
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), escrow);
+        assertGt(escrow.code.length, 0);
+        assertEq(factory.curatorEscrowDeployer().factory(), address(factory));
+        KeeperExecutionReserveEscrow custody = KeeperExecutionReserveEscrow(escrow);
+        assertEq(custody.vault(), vault);
+        assertEq(address(custody.pairedAsset()), address(paired));
+        assertEq(address(custody.reserveLedger()), factory.keeperExecutionReserveLedgerOf(vault));
+
+        vm.prank(vault);
+        assertEq(factory.ensureKeeperExecutionReserveEscrow(), escrow);
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), escrow);
+
+        MockToken replacement = new MockToken("Replacement", "RPL");
+        transmuter.setPairedAsset(address(replacement));
+        vm.prank(vault);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorVaultFactory.KeeperExecutionReservePairedAssetMismatch.selector,
+                address(paired),
+                address(replacement)
+            )
+        );
+        factory.ensureKeeperExecutionReserveEscrow();
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), escrow, "escrow was rebound");
+    }
+
+    function test_KeeperEscrowRejectsCanonicalTokenWithoutCode() public {
+        MutableFactoryPairedAsset transmuter = new MutableFactoryPairedAsset(address(0xBEEF));
+        FactoryRegistrySource localRegistry = new FactoryRegistrySource(address(allocatorSource), address(transmuter));
+        CuratorVault.CoreParams memory p = _params();
+        p.registry = address(localRegistry);
+        address vault = factory.createCuratorVault(p, keccak256("keeper-token-without-code"));
+
+        vm.prank(vault);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CuratorVaultFactory.UnresolvedKeeperExecutionReservePairedAsset.selector, address(0xBEEF)
+            )
+        );
+        factory.ensureKeeperExecutionReserveEscrow();
+        assertEq(factory.keeperExecutionReserveEscrowOf(vault), address(0));
+    }
+
+    function _assertKeeperReserveBinding(address vault) internal view {
+        address keeper = factory.keeperExecutionReserveLedgerOf(vault);
+        assertEq(keeper, factory.predictKeeperExecutionReserveLedger(vault));
+        assertEq(keeper.code.length, 45, "keeper reserve satellite is not EIP-1167");
+        KeeperExecutionReserveLedger ledger = KeeperExecutionReserveLedger(keeper);
+        assertTrue(ledger.initialized());
+        assertEq(ledger.factory(), address(factory));
+        assertEq(ledger.vault(), vault);
+        assertEq(ledger.carryLedger(), factory.carryLedgerOf(vault));
+        assertEq(ledger.implementationSelf(), factory.keeperExecutionReserveLedgerImplementation());
+        assertEq(
+            factory.keeperExecutionReserveLedgerImplementation().codehash,
+            factory.keeperExecutionReserveLedgerImplementationCodeHash()
+        );
+        assertEq(ledger.availableNative(), 0);
+        assertFalse(ledger.automationEnabled());
     }
 
     function test_ConstructorRejectsInvalidCarryImplementations() public {
@@ -658,17 +854,37 @@ contract CuratorVaultFactoryTest is Test {
         address provenance = address(new AllowAllDeploymentVaultProvenance());
         address facet = address(new CuratorIncentiveFacet());
         address recovery = address(new BridgeRecoveryLedger());
+        address keeper = address(new KeeperExecutionReserveLedger());
         vm.expectRevert(CuratorVaultFactory.ZeroAddress.selector);
-        new CuratorVaultFactory(provenance, facet, head, tail, address(0), recovery);
+        new CuratorVaultFactory(provenance, facet, head, tail, address(0), recovery, keeper);
         vm.expectRevert(
             abi.encodeWithSelector(CuratorVaultFactory.InvalidCarryLedgerImplementation.selector, address(0xBEEF))
         );
-        new CuratorVaultFactory(provenance, facet, head, tail, address(0xBEEF), recovery);
+        new CuratorVaultFactory(provenance, facet, head, tail, address(0xBEEF), recovery, keeper);
         WrongCarryLedgerIdentity wrong = new WrongCarryLedgerIdentity();
         vm.expectRevert(
             abi.encodeWithSelector(CuratorVaultFactory.InvalidCarryLedgerImplementation.selector, address(wrong))
         );
-        new CuratorVaultFactory(provenance, facet, head, tail, address(wrong), recovery);
+        new CuratorVaultFactory(provenance, facet, head, tail, address(wrong), recovery, keeper);
+    }
+
+    function test_ConstructorRejectsInvalidKeeperReserveImplementations() public {
+        (address head, address tail) = deployCuratorInitCodeStores();
+        address provenance = address(new AllowAllDeploymentVaultProvenance());
+        address facet = address(new CuratorIncentiveFacet());
+        address carry = address(new CuratorCarryLedger());
+        address recovery = address(new BridgeRecoveryLedger());
+        vm.expectRevert(CuratorVaultFactory.ZeroAddress.selector);
+        new CuratorVaultFactory(provenance, facet, head, tail, carry, recovery, address(0));
+        vm.expectRevert(abi.encodeWithSelector(
+            CuratorVaultFactory.InvalidKeeperExecutionReserveLedgerImplementation.selector, address(0xBEEF)
+        ));
+        new CuratorVaultFactory(provenance, facet, head, tail, carry, recovery, address(0xBEEF));
+        WrongCarryLedgerIdentity wrong = new WrongCarryLedgerIdentity();
+        vm.expectRevert(abi.encodeWithSelector(
+            CuratorVaultFactory.InvalidKeeperExecutionReserveLedgerImplementation.selector, address(wrong)
+        ));
+        new CuratorVaultFactory(provenance, facet, head, tail, carry, recovery, address(wrong));
     }
 
     function test_ConstructorRejectsInvalidIncentiveFacet() public {
@@ -676,12 +892,13 @@ contract CuratorVaultFactoryTest is Test {
         address provenance = address(new AllowAllDeploymentVaultProvenance());
         address carry = address(new CuratorCarryLedger());
         address recovery = address(new BridgeRecoveryLedger());
+        address keeper = address(new KeeperExecutionReserveLedger());
         vm.expectRevert(CuratorVaultFactory.ZeroAddress.selector);
-        new CuratorVaultFactory(provenance, address(0), head, tail, carry, recovery);
+        new CuratorVaultFactory(provenance, address(0), head, tail, carry, recovery, keeper);
         vm.expectRevert(
             abi.encodeWithSelector(CuratorVaultFactory.InvalidCuratorIncentiveFacet.selector, address(0xBEEF))
         );
-        new CuratorVaultFactory(provenance, address(0xBEEF), head, tail, carry, recovery);
+        new CuratorVaultFactory(provenance, address(0xBEEF), head, tail, carry, recovery, keeper);
     }
 
     function test_RealVaultHooksSharesVenueBasisAndExcludesDonatedVenueShares() public {

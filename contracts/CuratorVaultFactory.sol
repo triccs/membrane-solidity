@@ -7,9 +7,11 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 
 import {CuratorVault} from "./vaults/CuratorVault.sol";
 import {CuratorIncentiveFacet} from "./vaults/CuratorIncentiveFacet.sol";
-import {CuratorBondEscrow} from "./vaults/CuratorBondEscrow.sol";
+import {KeeperExecutionReserveEscrow} from "./vaults/KeeperExecutionReserveEscrow.sol";
+import {CuratorEscrowDeployer} from "./vaults/CuratorEscrowDeployer.sol";
 import {ICuratorCarryLedger} from "./interfaces/ICuratorCarryLedger.sol";
 import {IBridgeRecoveryLedger} from "./interfaces/IBridgeRecoveryLedger.sol";
+import {IKeeperExecutionReserveLedger} from "./interfaces/IKeeperExecutionReserveLedger.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 
 interface ICuratorVaultOwnerView {
@@ -81,6 +83,7 @@ contract CuratorVaultInitCodeStore {
 contract CuratorVaultFactory {
     bytes32 private constant CARRY_LEDGER_SALT_DOMAIN = keccak256("membrane.curator.carry.ledger.v1");
     bytes32 private constant BRIDGE_RECOVERY_SALT_DOMAIN = keccak256("membrane.curator.bridge.recovery.v1");
+    bytes32 private constant KEEPER_RESERVE_SALT_DOMAIN = keccak256("membrane.curator.keeper.reserve.v1");
     /// @notice Immutable commitment to the exact template bytes held by this
     ///         factory's two code stores. These cannot be compile-time
     ///         constants: Foundry's sparse test compilation can produce a
@@ -98,9 +101,13 @@ contract CuratorVaultFactory {
     bytes32 public immutable carryLedgerImplementationCodeHash;
     address public immutable bridgeRecoveryLedgerImplementation;
     bytes32 public immutable bridgeRecoveryLedgerImplementationCodeHash;
+    address public immutable keeperExecutionReserveLedgerImplementation;
+    bytes32 public immutable keeperExecutionReserveLedgerImplementationCodeHash;
     /// @notice Immutable runtime container for the audited vault initcode.
     CuratorVaultInitCodeStore public immutable curatorVaultInitCodeStore;
     CuratorVaultInitCodeStore public immutable curatorVaultInitCodeStoreTail;
+    /// @notice Factory-bound split deployer holding bond and keeper escrow initcode.
+    CuratorEscrowDeployer public immutable curatorEscrowDeployer;
 
     /// @notice Recognition set — true iff `vault` was minted by this factory.
     mapping(address => bool) public isCuratorVault;
@@ -110,6 +117,9 @@ contract CuratorVaultFactory {
     /// @notice Deterministic fact-ledger satellite for every factory vault.
     mapping(address => address) public carryLedgerOf;
     mapping(address => address) public bridgeRecoveryLedgerOf;
+    mapping(address => address) public keeperExecutionReserveLedgerOf;
+    /// @notice Lazy paired-token custody for a recognized CuratorVault.
+    mapping(address => address) public keeperExecutionReserveEscrowOf;
 
     /// @dev CuratorVault instances remain provenance-recorded at creation, but
     ///      cannot enter deployed-principal accounting until their temporary
@@ -126,6 +136,11 @@ contract CuratorVaultFactory {
     error InvalidCuratorIncentiveFacet(address implementation);
     error InvalidCarryLedgerImplementation(address implementation);
     error InvalidBridgeRecoveryLedgerImplementation(address implementation);
+    error InvalidKeeperExecutionReserveLedgerImplementation(address implementation);
+    error UnauthorizedKeeperExecutionReserveVault(address vault);
+    error InvalidKeeperExecutionReserveBinding(address vault);
+    error UnresolvedKeeperExecutionReservePairedAsset(address source);
+    error KeeperExecutionReservePairedAssetMismatch(address expected, address actual);
     error PairedAssetIdentityMismatch(address organ, address expected, address actual);
     error PairedDecimalIdentityMismatch(
         address organ, uint8 expectedDecimals, uint8 actualDecimals, uint256 expectedScale, uint256 actualScale
@@ -138,6 +153,10 @@ contract CuratorVaultFactory {
     event CuratorBondEscrowCreated(address indexed vault, address indexed escrow, address indexed pairedAsset);
     event CuratorCarryLedgerCreated(address indexed vault, address indexed ledger, address indexed implementation);
     event BridgeRecoveryLedgerCreated(address indexed vault, address indexed ledger, address indexed implementation);
+    event KeeperExecutionReserveLedgerCreated(address indexed vault, address indexed ledger, address indexed implementation);
+    event KeeperExecutionReserveEscrowCreated(
+        address indexed vault, address indexed escrow, address indexed pairedAsset, address reserveLedger
+    );
 
     constructor(
         address deploymentVaultFactory_,
@@ -145,12 +164,14 @@ contract CuratorVaultFactory {
         address initCodeStore_,
         address initCodeStoreTail_,
         address carryLedgerImplementation_,
-        address bridgeRecoveryLedgerImplementation_
+        address bridgeRecoveryLedgerImplementation_,
+        address keeperExecutionReserveLedgerImplementation_
     ) {
         if (
             deploymentVaultFactory_ == address(0) || curatorIncentiveFacet_ == address(0)
                 || initCodeStore_ == address(0) || initCodeStoreTail_ == address(0)
                 || carryLedgerImplementation_ == address(0) || bridgeRecoveryLedgerImplementation_ == address(0)
+                || keeperExecutionReserveLedgerImplementation_ == address(0)
         ) revert ZeroAddress();
         if (curatorIncentiveFacet_.code.length == 0) {
             revert InvalidCuratorIncentiveFacet(curatorIncentiveFacet_);
@@ -175,14 +196,27 @@ contract CuratorVaultFactory {
         } catch {
             revert InvalidBridgeRecoveryLedgerImplementation(bridgeRecoveryLedgerImplementation_);
         }
+        if (keeperExecutionReserveLedgerImplementation_.code.length == 0) {
+            revert InvalidKeeperExecutionReserveLedgerImplementation(keeperExecutionReserveLedgerImplementation_);
+        }
+        try IKeeperExecutionReserveLedger(keeperExecutionReserveLedgerImplementation_).implementationSelf() returns (address self) {
+            if (self != keeperExecutionReserveLedgerImplementation_) {
+                revert InvalidKeeperExecutionReserveLedgerImplementation(keeperExecutionReserveLedgerImplementation_);
+            }
+        } catch {
+            revert InvalidKeeperExecutionReserveLedgerImplementation(keeperExecutionReserveLedgerImplementation_);
+        }
         deploymentVaultFactory = deploymentVaultFactory_;
         curatorIncentiveFacet = CuratorIncentiveFacet(curatorIncentiveFacet_);
         carryLedgerImplementation = carryLedgerImplementation_;
         carryLedgerImplementationCodeHash = carryLedgerImplementation_.codehash;
         bridgeRecoveryLedgerImplementation = bridgeRecoveryLedgerImplementation_;
         bridgeRecoveryLedgerImplementationCodeHash = bridgeRecoveryLedgerImplementation_.codehash;
+        keeperExecutionReserveLedgerImplementation = keeperExecutionReserveLedgerImplementation_;
+        keeperExecutionReserveLedgerImplementationCodeHash = keeperExecutionReserveLedgerImplementation_.codehash;
         curatorVaultInitCodeStore = CuratorVaultInitCodeStore(initCodeStore_);
         curatorVaultInitCodeStoreTail = CuratorVaultInitCodeStore(initCodeStoreTail_);
+        curatorEscrowDeployer = new CuratorEscrowDeployer();
 
         uint256 headLength = initCodeStore_.code.length;
         uint256 tailLength = initCodeStoreTail_.code.length;
@@ -214,19 +248,23 @@ contract CuratorVaultFactory {
         address ledger = Clones.cloneDeterministic(carryLedgerImplementation, _carryLedgerSalt(expected));
         ICuratorCarryLedger(ledger).initialize(expected, params.asset, params.registry);
         carryLedgerOf[expected] = ledger;
+        address keeperReserveLedger =
+            Clones.cloneDeterministic(keeperExecutionReserveLedgerImplementation, _keeperReserveSalt(expected));
+        keeperExecutionReserveLedgerOf[expected] = keeperReserveLedger;
         address escrow;
         address recoveryLedger;
         if (params.asset != params.cdt) {
             recoveryLedger = Clones.cloneDeterministic(
                 bridgeRecoveryLedgerImplementation, _bridgeRecoverySalt(expected)
             );
-            escrow = address(new CuratorBondEscrow(expected, params.registry, params.asset, recoveryLedger));
+            escrow = curatorEscrowDeployer.deployBond(expected, params.registry, params.asset, recoveryLedger);
             bondEscrowOf[expected] = escrow;
         }
         assembly ("memory-safe") {
             vault := create2(0, add(initCode, 0x20), mload(initCode), salt)
         }
         if (vault == address(0) || vault != expected) revert DeployFailed();
+        IKeeperExecutionReserveLedger(keeperReserveLedger).initialize(vault, ledger);
         if (recoveryLedger != address(0)) {
             IBridgeRecoveryLedger(recoveryLedger).initialize(vault, escrow);
             bridgeRecoveryLedgerOf[vault] = recoveryLedger;
@@ -239,6 +277,7 @@ contract CuratorVaultFactory {
             emit BridgeRecoveryLedgerCreated(vault, recoveryLedger, bridgeRecoveryLedgerImplementation);
         }
         emit CuratorCarryLedgerCreated(vault, ledger, carryLedgerImplementation);
+        emit KeeperExecutionReserveLedgerCreated(vault, keeperReserveLedger, keeperExecutionReserveLedgerImplementation);
         allVaults.push(vault);
 
         emit CuratorVaultCreated(vault, msg.sender, salt, params);
@@ -281,6 +320,53 @@ contract CuratorVaultFactory {
         return isCuratorVault[vault] && _requiresOwnerlessAdmission[vault];
     }
 
+    /// @notice Deploy paired-token reserve custody on the first authenticated
+    ///         request from a CuratorVault. The token comes only from the
+    ///         vault's immutable registry and that registry's canonical
+    ///         Transmuter. This does not admit the vault to protocol liquidity.
+    function ensureKeeperExecutionReserveEscrow() external returns (address escrow) {
+        address vault = msg.sender;
+        // RuleVaultFactory also recognizes LqBidderVaults. The species flag
+        // excludes that family without requiring ownerless/listed admission.
+        if (!isCuratorVault[vault] || !_requiresOwnerlessAdmission[vault]) {
+            revert UnauthorizedKeeperExecutionReserveVault(vault);
+        }
+
+        address reserveLedger = keeperExecutionReserveLedgerOf[vault];
+        address carryLedger = carryLedgerOf[vault];
+        if (reserveLedger.code.length == 0 || carryLedger.code.length == 0) {
+            revert InvalidKeeperExecutionReserveBinding(vault);
+        }
+        IKeeperExecutionReserveLedger ledger = IKeeperExecutionReserveLedger(reserveLedger);
+        if (
+            !ledger.initialized() || ledger.factory() != address(this) || ledger.vault() != vault
+                || ledger.carryLedger() != carryLedger
+        ) revert InvalidKeeperExecutionReserveBinding(vault);
+
+        address registry = ICuratorVaultOwnerView(vault).registry();
+        if (registry.code.length == 0) revert UnresolvedKeeperExecutionReservePairedAsset(registry);
+        address transmuter = ICuratorRegistryTransmuterView(registry).transmuter();
+        if (transmuter.code.length == 0) revert UnresolvedKeeperExecutionReservePairedAsset(transmuter);
+        address pairedAsset = IPairedDecimalIdentity(transmuter).pairedAsset();
+        if (pairedAsset.code.length == 0) revert UnresolvedKeeperExecutionReservePairedAsset(pairedAsset);
+
+        escrow = keeperExecutionReserveEscrowOf[vault];
+        if (escrow != address(0)) {
+            if (escrow.code.length == 0) revert InvalidKeeperExecutionReserveBinding(vault);
+            KeeperExecutionReserveEscrow existing = KeeperExecutionReserveEscrow(escrow);
+            address pinnedAsset = address(existing.pairedAsset());
+            if (pinnedAsset != pairedAsset) revert KeeperExecutionReservePairedAssetMismatch(pinnedAsset, pairedAsset);
+            if (existing.vault() != vault || address(existing.reserveLedger()) != reserveLedger) {
+                revert InvalidKeeperExecutionReserveBinding(vault);
+            }
+            return escrow;
+        }
+
+        escrow = curatorEscrowDeployer.deployKeeper(vault, pairedAsset, reserveLedger);
+        keeperExecutionReserveEscrowOf[vault] = escrow;
+        emit KeeperExecutionReserveEscrowCreated(vault, escrow, pairedAsset, reserveLedger);
+    }
+
     /// @notice Counterfactual address for `(params, salt)` — the CREATE2 address
     ///         this factory WOULD deploy, without deploying. Init-code hash binds
     ///         the audited template bytecode + the exact constructor args.
@@ -307,6 +393,12 @@ contract CuratorVaultFactory {
         );
     }
 
+    function predictKeeperExecutionReserveLedger(address predictedVault) public view returns (address) {
+        return Clones.predictDeterministicAddress(
+            keeperExecutionReserveLedgerImplementation, _keeperReserveSalt(predictedVault), address(this)
+        );
+    }
+
     /// @notice Single constructor lookup minimizes CuratorVault runtime while
     ///         retaining the public per-satellite mappings above.
     function satellitesOf(address vault) external view returns (address bondEscrow, address carryLedger) {
@@ -319,6 +411,10 @@ contract CuratorVaultFactory {
 
     function _bridgeRecoverySalt(address predictedVault) private pure returns (bytes32) {
         return keccak256(abi.encode(BRIDGE_RECOVERY_SALT_DOMAIN, predictedVault));
+    }
+
+    function _keeperReserveSalt(address predictedVault) private pure returns (bytes32) {
+        return keccak256(abi.encode(KEEPER_RESERVE_SALT_DOMAIN, predictedVault));
     }
 
     /// @dev Once the registry points at a deployed canonical Transmuter, every

@@ -109,6 +109,11 @@ library CuratorIncentiveStorage {
         // not encode whether normalization multiplies or divides once assets
         // above 18 decimals are admitted.
         uint8 pairedDecimals;
+        // Append-only optional keeper reserve custody. Zero for direct-new
+        // vaults, whose funding path is deliberately unavailable.
+        address keeperReserveFactory;
+        address keeperReserveLedger;
+        uint256 keeperReserveOperationNonce;
     }
 
     function layout() internal pure returns (Layout storage s) {

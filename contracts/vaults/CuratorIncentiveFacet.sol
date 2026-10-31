@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ICuratorRegistry} from "../interfaces/ICuratorRegistry.sol";
+import {ITransmuteSwap} from "../interfaces/ITransmuteSwap.sol";
 import {ICuratorCarryLedger} from "../interfaces/ICuratorCarryLedger.sol";
 import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
@@ -109,6 +110,13 @@ contract CuratorIncentiveFacet {
     error UnretiredVenuePosition(address venue);
     error MissingVenue(address venue);
     error UntrustedDeploymentVault(address venue);
+    error KeeperReserveUnbound();
+    error KeeperReserveBindingMismatch();
+    error KeeperReserveNoActiveCurator();
+    error KeeperReserveNotTenureOwner(uint256 tenureId, address caller);
+    error KeeperReserveInexactFunding(uint256 expected, uint256 debited, uint256 received);
+    error KeeperReserveInsufficientBacking(uint256 held, uint256 booked);
+    error KeeperReserveReplay(bytes32 operationId);
 
     modifier delegated() {
         _requireDelegateCall();
@@ -123,6 +131,25 @@ contract CuratorIncentiveFacet {
         S.Layout storage s = S.layout();
         s.epochZero = uint64(block.timestamp);
         s.deploymentVaultFactory = deploymentVaultFactory;
+    }
+
+    // The reserve's guarded custody path lives in CuratorSupplyFacet. This
+    // facet forwards the original selectors through the existing nested
+    // delegatecall path, preserving msg.sender and CuratorVault storage.
+    function contributeKeeperReserve(uint256) external delegated returns (bytes32 operationId) {
+        operationId = abi.decode(_delegateSupply(msg.data), (bytes32));
+    }
+
+    function configureKeeperReserve(bool, uint256) external delegated {
+        _delegateSupply(msg.data);
+    }
+
+    function requestKeeperReserveWithdrawal(uint256, uint256) external delegated {
+        _delegateSupply(msg.data);
+    }
+
+    function executeKeeperReserveWithdrawal(uint256, uint256) external delegated returns (bytes32 operationId) {
+        operationId = abi.decode(_delegateSupply(msg.data), (bytes32));
     }
 
     /// @notice Require provenance from the exact immutable factory lineage
@@ -297,6 +324,36 @@ contract CuratorIncentiveFacet {
             s.pendingCuratorFeeValue = 0;
             s.pendingCuratorFeeValidAt = 0;
             emit CuratorFeeSet(feeWad);
+        }
+    }
+
+    /// @dev Payment delivery only. The vault supplies its canonical immutable bindings and owns
+    ///      the settlement reentrancy guard and all recognition/idle/arrears accounting.
+    ///      Delegate execution preserves vault custody and the authenticated registry caller.
+    function deliverProtocolPayment(
+        uint256 actual,
+        address assetToken,
+        address cdtToken,
+        address registry,
+        address drawTracker,
+        address revenueDistributor
+    ) external delegated returns (uint256 settledNative, uint256 paidCdt) {
+        IERC20 cdt = IERC20(cdtToken);
+        if (assetToken == cdtToken) {
+            settledNative = actual;
+            cdt.safeTransfer(revenueDistributor, actual);
+            ICuratorRegistry(registry).recordPayment(address(this), actual);
+            paidCdt = actual;
+        } else {
+            IERC20 a = IERC20(assetToken);
+            uint256 assetBefore = a.balanceOf(address(this));
+            a.forceApprove(drawTracker, actual);
+            (uint256 cdtReceived,) = ITransmuteSwap(drawTracker).transmute(false, actual, address(this));
+            a.forceApprove(drawTracker, 0);
+            settledNative = assetBefore - a.balanceOf(address(this));
+            cdt.safeTransfer(revenueDistributor, cdtReceived);
+            ICuratorRegistry(registry).recordPayment(address(this), cdtReceived);
+            paidCdt = cdtReceived;
         }
     }
 

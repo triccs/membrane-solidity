@@ -61,7 +61,8 @@ contract RuleVaultFactory is CuratorVaultFactory {
         address initCodeStore_,
         address initCodeStoreTail_,
         address carryLedgerImplementation_,
-        address bridgeRecoveryLedgerImplementation_
+        address bridgeRecoveryLedgerImplementation_,
+        address keeperExecutionReserveLedgerImplementation_
     )
         CuratorVaultFactory(
             deploymentVaultFactory_,
@@ -69,7 +70,8 @@ contract RuleVaultFactory is CuratorVaultFactory {
             initCodeStore_,
             initCodeStoreTail_,
             carryLedgerImplementation_,
-            bridgeRecoveryLedgerImplementation_
+            bridgeRecoveryLedgerImplementation_,
+            keeperExecutionReserveLedgerImplementation_
         )
     {
         lqDeployer = lqDeployer_;

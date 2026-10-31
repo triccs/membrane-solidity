@@ -9,6 +9,7 @@ import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
 import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
+import {KeeperExecutionReserveLedger} from "../contracts/vaults/KeeperExecutionReserveLedger.sol";
 import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
 import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
 import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
@@ -71,7 +72,8 @@ contract PointsPooledRegistryIntegrationTest is Test {
             headStore,
             tailStore,
             address(new CuratorCarryLedger()),
-            address(new BridgeRecoveryLedger())
+            address(new BridgeRecoveryLedger()),
+            address(new KeeperExecutionReserveLedger())
         );
         discoFactory = new DiscoVaultFactory();
         trancheFactory = new TrancheVaultFactory(address(new TrancheShareHistory()));

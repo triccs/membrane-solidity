@@ -42,6 +42,7 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorIncentiveFacet} from "../contracts/vaults/CuratorIncentiveFacet.sol";
 import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
 import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
+import {KeeperExecutionReserveLedger} from "../contracts/vaults/KeeperExecutionReserveLedger.sol";
 import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 // S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
 import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
@@ -589,7 +590,8 @@ contract DeployFullSystem is Script {
             curatorCodeHead,
             curatorCodeTail,
             address(new CuratorCarryLedger()),
-            address(new BridgeRecoveryLedger())
+            address(new BridgeRecoveryLedger()),
+            address(new KeeperExecutionReserveLedger())
         );
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
         s.curatorAllocator =
@@ -900,6 +902,7 @@ contract DeployFullSystem is Script {
             s.curatorFactory.isFactoryVault(address(coverageVault)), "DEPLOY: coverage vault ownerless admission failed"
         );
         _assertBridgeRecoveryBinding(s.curatorFactory, address(coverageVault));
+        _assertKeeperReserveBinding(s.curatorFactory, address(coverageVault));
         // The DERIVATION, not a stored copy: the vault reads
         // `Cdp.liquidationEngine()` live, so this asserts the whole chain
         // vault -> Cdp -> engine. A Cdp wired to the wrong engine is now
@@ -935,6 +938,27 @@ contract DeployFullSystem is Script {
                 && recoveryLedger.vault() == vault && recoveryLedger.authorized() == bridgeEscrow
                 && recoveryLedger.implementationSelf() == factory.bridgeRecoveryLedgerImplementation(),
             "DEPLOY: bridge recovery binding mismatch"
+        );
+    }
+
+    function _assertKeeperReserveBinding(CuratorVaultFactory factory, address vault) internal view {
+        address keeper = factory.keeperExecutionReserveLedgerOf(vault);
+        require(keeper.code.length == 45, "DEPLOY: keeper reserve clone missing");
+        KeeperExecutionReserveLedger ledger = KeeperExecutionReserveLedger(keeper);
+        require(
+            ledger.initialized() && ledger.factory() == address(factory) && ledger.vault() == vault
+                && ledger.carryLedger() == factory.carryLedgerOf(vault)
+                && ledger.implementationSelf() == factory.keeperExecutionReserveLedgerImplementation()
+                && keeper == factory.predictKeeperExecutionReserveLedger(vault),
+            "DEPLOY: keeper reserve binding mismatch"
+        );
+        require(
+            ledger.availableNative() == 0 && !ledger.automationEnabled(),
+            "DEPLOY: keeper reserve unexpectedly active"
+        );
+        require(
+            factory.keeperExecutionReserveEscrowOf(vault) == address(0),
+            "DEPLOY: keeper reserve custody unexpectedly deployed"
         );
     }
 
@@ -1653,6 +1677,10 @@ contract DeployFullSystem is Script {
         require(
             s.curatorFactory.deploymentVaultFactory() == address(s.dvFactory),
             "DEPLOY: curatorFactory provenance mismatch"
+        );
+        require(
+            s.curatorFactory.curatorEscrowDeployer().factory() == address(s.curatorFactory),
+            "DEPLOY: split escrow deployer not factory-bound"
         );
         _assertCuratorTemplate(s.curatorFactory);
         require(

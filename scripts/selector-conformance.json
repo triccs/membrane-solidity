@@ -30,6 +30,19 @@
     "IKeeperWorkRootLedger": [
       "KeeperWorkRootLedger"
     ],
+    "IKeeperExecutionReserveLedger": [
+      "KeeperExecutionReserveLedger"
+    ],
+    "IKeeperReserveCarryTenures": [
+      "CuratorCarryLedger"
+    ],
+    "IKeeperReserveEscrowView": [
+      "KeeperExecutionReserveEscrow"
+    ],
+    "IKeeperReserveFactory": [
+      "CuratorVaultFactory",
+      "RuleVaultFactory"
+    ],
     "IScheduledOneShot4626": [
       "ScheduledOneShot4626"
     ],

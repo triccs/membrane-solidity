@@ -31,17 +31,7 @@ interface ICuratorTrackedAumView {
 
 interface ICuratorVaultSatelliteFactoryView {
     function satellitesOf(address vault) external view returns (address bondEscrow, address carryLedger);
-}
-
-/// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
-///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
-///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
-///      converts its deposit-asset protocol payment into CDT here before
-///      hand-off; `cdtIn=false` is the open (paired→CDT) direction and carries
-///      the HP-13 utilization fee, which reduces the received CDT — the
-///      intended "reduced margin" penalty for paying in a non-CDT asset.
-interface ITransmuteSwap {
-    function transmute(bool cdtIn, uint256 amount, address recipient) external returns (uint256 received, uint256 fee);
+    function keeperExecutionReserveLedgerOf(address vault) external view returns (address);
 }
 
 /// @dev Minimal seam to the Transmuter's LIVE paired→CDT liquidity bounds,
@@ -49,10 +39,10 @@ interface ITransmuteSwap {
 ///      §7) so `retrievableCdt` never over-promises the LiquidationEngine on a
 ///      paired-asset instance. The vault's `drawTracker` address IS the
 ///      Transmuter (contracts/Transmuter.sol:1555), the same address the
-///      `ITransmuteSwap` seam above points at; these three views are simply not
+///      `ITransmuteSwap` seam in interfaces/ITransmuteSwap.sol points at; these three views are simply not
 ///      on `ITransmuterDrawTracker`. Mirrors `DeploymentVaultBase`'s
 ///      `ITransmuterVaultView` (:23-30) minus `transmute`, which
-///      `ITransmuteSwap` already covers here.
+///      `ITransmuteSwap` already covers.
 /// @dev Minimal in-repo CDP surface for the R4 coverage auto-poke. Ported
 ///      verbatim from `DeploymentVaultBase.sol:42-50` (declaring it locally
 ///      keeps this file free of a DeploymentVaultBase import). Both members are
@@ -312,8 +302,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     // -----------------------------------------------------------------
     // The compact `CuratorIncentiveFacet` now owns bounded affiliate,
     // fee-first-loss vesting and curator-share TWA state. This vault keeps the
-    // value-moving and authenticated PointsSystem/registry calls so custody and
-    // protocol-first arrears ordering stay in one audited boundary. Registry
+    // recognition, idle accounting and protocol-first arrears ordering. Payment
+    // delivery runs through the facet under this vault's settlement guard;
+    // custody and authenticated PointsSystem/registry identity remain this vault. Registry
     // `settlePayment` remains intentionally unused: the primary template keeps
     // its exact-once push-to-distributor then `recordPayment` attribution path.
 
@@ -615,6 +606,17 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
                 msg.sender.staticcall(abi.encodeCall(ICuratorVaultSatelliteFactoryView.satellitesOf, (address(this))));
             if (ok && ret.length == 64) {
                 (incentiveState.bondEscrow, incentiveState.carryLedger) = abi.decode(ret, (address, address));
+                if (incentiveState.carryLedger != address(0)) {
+                    (bool reserveOk, bytes memory reserveRet) = msg.sender.staticcall(
+                        abi.encodeCall(ICuratorVaultSatelliteFactoryView.keeperExecutionReserveLedgerOf, (address(this)))
+                    );
+                    if (reserveOk && reserveRet.length == 32) {
+                        incentiveState.keeperReserveLedger = abi.decode(reserveRet, (address));
+                        if (incentiveState.keeperReserveLedger != address(0)) {
+                            incentiveState.keeperReserveFactory = msg.sender;
+                        }
+                    }
+                }
             }
         }
 
@@ -1012,25 +1014,15 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         uint256 actual = protocolPay < idleLedger ? protocolPay : idleLedger;
         uint256 settledNative;
         if (actual > 0) {
-            if (_isCdtVault()) {
-                // The gathered asset IS CDT — hand off + record directly
-                // (master's existing recordPayment API, unchanged).
-                settledNative = actual;
-                cdt.safeTransfer(revenueDistributor, actual);
-                registry.recordPayment(address(this), actual);
-                paidCdt = actual;
-            } else {
-                // Force-convert deposit-asset → CDT (public transmute path).
-                IERC20 a = IERC20(asset());
-                uint256 assetBefore = a.balanceOf(address(this));
-                a.forceApprove(address(drawTracker), actual);
-                (uint256 cdtReceived,) = ITransmuteSwap(address(drawTracker)).transmute(false, actual, address(this));
-                a.forceApprove(address(drawTracker), 0);
-                settledNative = assetBefore - a.balanceOf(address(this));
-                cdt.safeTransfer(revenueDistributor, cdtReceived);
-                registry.recordPayment(address(this), cdtReceived);
-                paidCdt = cdtReceived;
-            }
+            (settledNative, paidCdt) = abi.decode(
+                _delegateIncentives(
+                    abi.encodeCall(
+                        CuratorIncentiveFacet.deliverProtocolPayment,
+                        (actual, asset(), address(cdt), address(registry), address(drawTracker), revenueDistributor)
+                    )
+                ),
+                (uint256, uint256)
+            );
             idleLedger -= settledNative;
         }
 
@@ -1130,6 +1122,50 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         (bool ok, bytes memory ret) = _tryDelegateIncentives(data);
         if (!ok) assembly { revert(add(ret, 32), mload(ret)) }
         return ret;
+    }
+
+    /// @notice Voluntary paired-token keeper reserve funding. It grants no
+    ///         listing, deployed-principal, fee, or interest eligibility.
+    function contributeKeeperReserve(uint256 amountNative) external returns (bytes32 operationId) {
+        _forwardKeeperReserve();
+    }
+
+    function configureKeeperReserve(bool enabled, uint256 floorNative) external {
+        _forwardKeeperReserve();
+    }
+
+    function requestKeeperReserveWithdrawal(uint256 tenureId, uint256 shares) external {
+        _forwardKeeperReserve();
+    }
+
+    function executeKeeperReserveWithdrawal(uint256 tenureId, uint256 amountNative)
+        external
+        returns (bytes32 operationId)
+    {
+        _forwardKeeperReserve();
+    }
+
+    /// @dev Terminates the external call; only the four modifier-free keeper facades may use this.
+    ///      The supply leaf must finish its nonReentrant cleanup before returning here. Never
+    ///      call from a wrapper with modifiers or pending cleanup: assembly return skips them.
+    ///      Match the facade ABI: empty for void, or one word with abi.decode's short-data revert.
+    ///      Every assembly path terminates, so temporary memory at the free pointer needs no update.
+    function _forwardKeeperReserve() private {
+        uint256 contributionSelector = uint32(this.contributeKeeperReserve.selector);
+        uint256 executionSelector = uint32(this.executeKeeperReserveWithdrawal.selector);
+        address facet = Incentives.layout().facet;
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            calldatacopy(ptr, 0, calldatasize())
+            let ok := delegatecall(gas(), facet, ptr, calldatasize(), 0, 0)
+            let size := returndatasize()
+            returndatacopy(ptr, 0, size)
+            if iszero(ok) { revert(ptr, size) }
+            let selector := shr(224, calldataload(0))
+            let returnSize := shl(5, or(eq(selector, contributionSelector), eq(selector, executionSelector)))
+            if lt(size, returnSize) { revert(0, 0) }
+            return(ptr, returnSize)
+        }
     }
 
     function _tryDelegateIncentives(bytes memory data) internal returns (bool ok, bytes memory out) {

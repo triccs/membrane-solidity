@@ -2089,12 +2089,12 @@ and conservation. First/repeat means identical same-test ordering with
 `vm.cool(address)`, not strict all-slot cold/warm proof. State gas is secondary
 evidence; the satellite remains dormant and unwired.
 
-### 5.4.1 Dormant keeper-execution reserve ledger
+### 5.4.1 Historical keeper-reserve getter optimization
 
 The earlier processed-derivation optimization preserved the then-current
 36-entry public ABI for a no-custody per-vault contribution, withdrawal, and
 keeper-execution satellite. The measurements below describe that historical
-baseline; the current dormant tenure-share substrate adds an ABI and changes
+baseline; the tenure-share accounting substrate adds an ABI and changes
 withdrawal behavior as specified in §5.4.2.
 Successful withdrawal and execution amounts are nonzero and permanent. Their
 mappings therefore store only `amountNative`, moving each operation from 2
@@ -2129,10 +2129,10 @@ each). First/cached `withdrawalFacts` moved 5,621/1,660 → 3,512/1,551
 (-140/-140). The `vm.cool` first/cached labels are a same-test paired
 diagnostic, not proof that every slot was cold or warm. Gas is secondary
 evidence and did not drive correctness. No production contract or deploy
-script constructs or mutates this dormant ledger; no activation or wiring
-decision changed in that historical optimization.
+script constructed or mutated this ledger in that historical optimization.
+The compaction itself added no activation or wiring.
 
-### 5.4.2 Dormant curator-tenure keeper reserve
+### 5.4.2 No-custody curator-tenure keeper reserve ledger
 
 The current no-custody ledger credits every contribution, including third-party
 sponsorship, to the active curator tenure reported by the bound
@@ -2153,10 +2153,39 @@ Each execution records its pre-debit share epoch and owner-checkpoint sequence.
 Historical per-tenure loss remains queryable after full depletion and a
 successor refill, while division residue is neutral. This records facts for
 future capped junior recovery; it does not pay recovery, hold assets, authenticate
-venue productivity, or connect the reserve to production custody. Focused
-reserve tests pass 15/15 (four new bounded fuzz cases at 256–257 runs each),
-the processed-getter compatibility tests pass 2/2,
-and the expanded dormancy gate passes 320 self-test shapes and the production scan.
+venue productivity, or itself connect the reserve to custody. The manual adapter in §5.4.2a supplies that separate path. Historical focused
+reserve tests passed 15/15 (four bounded fuzz cases at 256–257 runs each).
+Getter compatibility passed 2/2 and dormancy self-tests passed 320 shapes.
+Current factory and SupplyFacet paths wire manual contributions, configuration
+and historical withdrawals. Source-fee routing and work spending remain absent.
+The current production scan is red with seven unfinished activation edges.
+
+### 5.4.2a Manual physical custody adapter (PORT-ONLY, scoped native verified 2026-10-31)
+
+The no-token ledger now has a separate manual custody adapter. Vault→incentive forwarding has no preguard external/value effects; the four supply-facet entrypoints apply delegated/nonReentrant in vault context (`CuratorVault.sol:1129-1172`; `CuratorIncentiveFacet.sol:136-152`; `CuratorSupplyFacet.sol:115-178`). Factory-owned immutable `CuratorEscrowDeployer` holds both escrow creation bytecodes and permits only that factory, preserving factory policy/maps/salts (`CuratorVaultFactory.sol:219`; `CuratorEscrowDeployer.sol:9-28`). Factory construction pins the implementation/code hash, clones and maps the reserve ledger before vault CREATE2, then initializes the vault/Carry binding. The constructor reads that mapping into appended incentive storage (`CuratorVaultFactory.sol:166-214,240-264`; `CuratorVault.sol:609-620`; `CuratorIncentiveStorage.sol:114-116`).
+
+| Entrypoint / state | Contract and obligation |
+|---|---|
+| `contributeKeeperReserve(amountNative)` | Vault→incentive→guarded supply path validates factory/ledger/Carry and active consenting tenure, lazily resolves canonical paired-token escrow, checks existing backing, exact sponsor debit/escrow credit, tenure stability, then ledger share credit (`CuratorSupplyFacet.sol:115-140,181-214`). No voluntary ownerlessness/admission/Tracker gate or eligibility benefit follows. |
+| `configureKeeperReserve(enabled, floorNative)` | Active consenting curator only, through bound-vault ledger auth. Existing locks remain (`CuratorSupplyFacet.sol:143-149`; `KeeperExecutionReserveLedger.configureReserve`). |
+| `requestKeeperReserveWithdrawal(tenureId, shares)` | Historical tenure curator only, with original share/native-value snapshot (`CuratorSupplyFacet.sol:151-156,217-222`; `KeeperExecutionReserveLedger.sol:255-271`). |
+| `executeKeeperReserveWithdrawal(tenureId, amountNative)` | Historical owner, `[14d,16d)` window, current share value and original caps, locks/floor. Ledger debit precedes exact immutable escrow release, with atomic rollback (`CuratorSupplyFacet.sol:158-178`; `KeeperExecutionReserveLedger.sol:273-316`; `KeeperExecutionReserveEscrow.sol:34-49`). |
+| Factory/ledger/nonce storage | Appended `keeperReserveFactory`, `keeperReserveLedger`, `keeperReserveOperationNonce`; IDs domain-separate contributions and withdrawals (`CuratorIncentiveStorage.sol:114-116`; `CuratorSupplyFacet.sol:244-245`). |
+| Escrow immutable vault/token/ledger | One permanent lazy escrow per recognized actual CuratorVault. Resolve registry→Transmuter paired asset on funding, with no fallback. Prewiring creation remains possible. Withdrawals use the already pinned token, not current registry/admission/curator (`CuratorVaultFactory.sol:327-367`; `CuratorSupplyFacet.sol:225-241`). |
+
+Raw paired native units apply even when the CuratorVault asset is CDT. V7 passed all nine custody tests, including the 10,000-run decimals 0..77 property with seed 0x5c3; ten other selected properties ran 256 times each. `held >= availableNative` preserves unbooked donations without ownership credit. Escrow funds do not enter vault NAV/buffer/principal/feeBuffer. Source-fee attribution, K2 coordinator, work-budget/payout integration, points and historical recovery remain separate (`docs/CS3-KEEPER-RESERVE-CUSTODY.md`; `test/KeeperReserveCustody.t.sol:testFuzz_ReserveRoundTripPreservesSegregation`). No Quint/Apalache/L6 or gas result is claimed. Historical failed sizes, current scoped evidence and unwaived gates are retained in the custody memo.
+
+### 5.4.2b Protocol-payment delivery module (PORT-ONLY, V7 scoped native verified 2026-10-31)
+
+`ITransmuteSwap` moved from CuratorVault's inline declaration to `contracts/interfaces/ITransmuteSwap.sol:11-13`, preserving name/signature. `CuratorIncentiveFacet.deliverProtocolPayment` is an existing-facet delivery module, not a new public vault method or fallback. No storage field or economic rule is added.
+
+| Entrypoint | Guard, inputs, effects and obligations |
+|---|---|
+| `settleProtocolPayment()` | Permissionless, outer `nonReentrant`. Recognition, idle, arrears, curator priority and baseline math stay in CuratorVault. Positive actual calls typed delegate with canonical asset/CDT/Registry/tracker/distributor arguments (`CuratorVault.sol:961-1058`). |
+| `deliverProtocolPayment(actual, asset, cdt, registry, tracker, revenueDistributor)` | `delegated`, no nested guard. In vault context, CDT transfer precedes Registry record. Paired branch preserves approval, transmute(false), approval zero, measured native debit, CDT transfer and Registry record. Return `(settledNative, paidCdt)` feeds vault accounting. Late failure must roll back all progress (`CuratorIncentiveFacet.sol:330-360`). |
+| `_forwardKeeperReserve()` | Only four modifier-free terminal facades. Standard direct delegatecall, exact revert bubbling, selector-derived zero/32-byte return, short-return rejection. Supply leaf completes guard cleanup before terminal return (`CuratorVault.sol:1129-1172`; `CuratorSupplyFacet.sol:115-178`). |
+
+V-CPD-1 in the architecture obligations covers guard/custody/order/rollback. Seven actual-vault/facet boundary tests use unit Registry/converter mocks and passed in V7. Two existing custody tests now require returned-ID ledger facts and exact reentrancy failure from a legitimate funded callback (`test/CuratorProtocolDeliveryBoundary.t.sol:113-202`; `test/KeeperReserveCustody.t.sol:214-219,460-496`). Current parent-verified evidence (2026-10-31) is 205 selected native tests (93 main + 112 legacy, 11 suites), both local deployment simulations exit 0, eight affected runtime and seven static argument-inclusive initcode checks pass, and CuratorVault runtime 24,192 bytes (384 margin). Dynamic construction is source-guard/tested factory-success/oversized-input evidence, not a universal numeric constructor bound. Source-only selectors exit 0 and six focused compiled pairs pass, without claiming the full repository compiled gate. The isolated guard baseline passes/comparison fails as intended, with production guard retained; no mutation percentage. Dormant scan seven edges and current default master-target precommit Rust drift 372 diagnostics (359 missing references + 13 history-selected metadata lines) stay red/unwaived. Historical v3–v6 size failures remain in `docs/CS3-KEEPER-RESERVE-CUSTODY.md`, alongside receipts and limits: no full CI/formal/new coverage/new gas/full Carry/Stage-5/deployment claim.
 
 ### 5.4.3 Dormant K2 work-root and stage-budget facts
 
@@ -2784,7 +2813,7 @@ proposal. Adapter source assignment retains its owner-only pre-renounce gate.
 |---|---|---|
 | KERL-1 | A successful withdrawal or execution stores a permanently positive amount, so the rich getters derive exact processed presence as `amountNative != 0`; the 36-entry ABI, raw returndata order, events, aggregates, contribution behavior, and conservation remain unchanged | E |
 | KERL-2 | Bound-vault auth, identity, nonzero amount, replay/conflict, reserve availability, and write/event validation retain their order; exact replay after depletion returns false, conflicts retain precedence, and execution identity uses the ordered full ticket/execution pair | M |
-| KERL-3 | The satellite remains no-custody, dormant, unconstructed, and unwired; operation-record compaction makes no activation or economic-policy decision | M (tooling / dormancy) |
+| KERL-3 | The ledger itself remains no-custody. Factory clones and manual escrow funding/withdrawal wiring are described in §5.4.2a; work execution and source-fee routing remain outside that adapter. Historical operation compaction makes no economic-policy decision | M (tooling / integration) |
 
 ### Position-carry exposure ledger and Carry lens
 
