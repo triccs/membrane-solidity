@@ -3,6 +3,8 @@ pragma solidity ^0.8.24;
 
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
+import {CarryWithdrawalWindow} from "../lib/CarryWithdrawalWindow.sol";
+
 import {IBridgeRecoveryLedger} from "../interfaces/IBridgeRecoveryLedger.sol";
 
 interface IBridgeRecoveryLedgerFactoryIdentity {
@@ -10,11 +12,14 @@ interface IBridgeRecoveryLedgerFactoryIdentity {
 }
 
 /// @title BridgeRecoveryLedger
-/// @notice Dormant no-custody journal for BO1 historical bridge recovery facts.
+/// @notice No-custody journal and historical-owner notice clocks for BO1 bridge recovery.
 /// @dev This contract deliberately cannot receive, transfer, or pay assets. A
-///      future atomic coordinator must authenticate custody before recording
-///      facts here. No production contract constructs or calls this ledger.
+///      factory-created ledger accepts recovery facts only from its authorized
+///      escrow integration. Owner notice clocks neither reserve assets nor establish
+///      physical payout eligibility. Custody and payout remain outside this ledger.
 contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
+    using CarryWithdrawalWindow for CarryWithdrawalWindow.State;
+
     uint256 public constant override MAX_LOTS_PER_CALL = 32;
     bytes32 private constant _FIFO_FUNDING_DOMAIN = keccak256("BridgeRecoveryLedger.FifoFunding.v1");
     bytes32 private constant _SOURCE_FUNDING_DOMAIN = keccak256("BridgeRecoveryLedger.SourceFunding.v1");
@@ -44,6 +49,9 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
     mapping(bytes32 repaymentKey => bytes32 factsHash) private _repaymentFacts;
     mapping(uint256 lotId => uint256 previousLotId) private _outstandingPrevious;
     mapping(uint256 lotId => uint256 nextLotId) private _outstandingNext;
+
+    mapping(uint256 lotId => mapping(address owner => CarryWithdrawalWindow.State)) private _noticeClocks;
+    mapping(uint256 lotId => mapping(address owner => uint64)) private _noticeRequestedAt;
 
     modifier onlyAuthorized() {
         if (msg.sender != authorized) revert NotAuthorized(msg.sender);
@@ -304,6 +312,40 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
             }
         }
         return low == 0 ? 0 : history[low - 1].shares;
+    }
+
+    /// @dev Historical ownership authenticates only this clock. Escrow-only fact
+    ///      authentication remains unchanged. The immutable lot maximum is not a
+    ///      funded or physically payable claim. Future execution must separately
+    ///      enforce custody, current claims, live floors and persistent cap reductions.
+    function requestRecoveryNotice(uint256 lotId) external override returns (uint64 readyAt, uint64 expiresAt) {
+        RecoveryLot storage lot = _lot(lotId);
+        uint256 historicalCap =
+            Math.mulDiv(lot.debitedNative, ownerSharesAtLot(lotId, msg.sender), lot.totalSharesAtCheckpoint);
+        if (historicalCap == 0) revert NoHistoricalRecoveryEntitlement(lotId, msg.sender);
+        (readyAt, expiresAt) = _noticeClocks[lotId][msg.sender].request(historicalCap);
+        // request() checks timestamp representability before this narrowing cast.
+        uint64 requestedAt = uint64(block.timestamp);
+        _noticeRequestedAt[lotId][msg.sender] = requestedAt;
+        emit RecoveryNoticeRequested(lotId, msg.sender, historicalCap, requestedAt, readyAt, expiresAt);
+    }
+
+    function recoveryNotice(uint256 lotId, address owner)
+        external
+        view
+        override
+        returns (RecoveryNotice memory notice)
+    {
+        _lot(lotId);
+        CarryWithdrawalWindow.State storage clock = _noticeClocks[lotId][owner];
+        if (clock.remaining == 0) return notice;
+        notice.requestedAt = _noticeRequestedAt[lotId][owner];
+        notice.readyAt = clock.unlockTime;
+        notice.expiresAt = clock.expiryTimeOf();
+        notice.historicalCapNative = clock.remaining;
+        if (block.timestamp < notice.readyAt) notice.clockState = NoticeClockState.CoolingDown;
+        else if (block.timestamp < notice.expiresAt) notice.clockState = NoticeClockState.Open;
+        else notice.clockState = NoticeClockState.Expired;
     }
 
     function ownerFundedTarget(uint256 lotId, address owner) public view override returns (uint256) {

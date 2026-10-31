@@ -2,11 +2,45 @@
 pragma solidity ^0.8.24;
 
 /// @title IBridgeRecoveryLedger
-/// @notice Dormant no-custody facts for historical lender-bridge recovery.
+/// @notice No-custody facts and notice clocks for historical lender-bridge recovery.
 /// @dev Source-authenticated funds serve their linked loss lot; unattributed
 ///      funds serve outstanding lots oldest first. Custody excess, atom residue,
-///      cooldown, and payout policy remain outside this interface.
+///      and payout policy remain outside this interface. Notices track time only.
 interface IBridgeRecoveryLedger {
+    enum NoticeClockState {
+        None,
+        CoolingDown,
+        Open,
+        Expired
+    }
+
+    /// @dev Open means the clock is inside its window, never that payout is eligible.
+    struct RecoveryNotice {
+        uint64 requestedAt;
+        uint64 readyAt;
+        uint64 expiresAt;
+        uint256 historicalCapNative;
+        NoticeClockState clockState;
+    }
+
+    event RecoveryNoticeRequested(
+        uint256 indexed lotId,
+        address indexed owner,
+        uint256 historicalCapNative,
+        uint64 requestedAt,
+        uint64 readyAt,
+        uint64 expiresAt
+    );
+    error NoHistoricalRecoveryEntitlement(uint256 lotId, address owner);
+
+    /// @notice Start or renew your lot-specific notice, including before funding.
+    /// @dev An active notice cannot be reset. Expired notices require a fresh cooldown.
+    ///      No asset reservation, claim debit or payout occurs.
+    function requestRecoveryNotice(uint256 lotId) external returns (uint64 readyAt, uint64 expiresAt);
+
+    /// @notice Clock-only status; never a statement of physical payout eligibility.
+    function recoveryNotice(uint256 lotId, address owner) external view returns (RecoveryNotice memory);
+
     struct OwnerCheckpoint {
         uint256 checkpointId;
         uint256 shares;

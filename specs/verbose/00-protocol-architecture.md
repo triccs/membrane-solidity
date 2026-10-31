@@ -2128,8 +2128,10 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   reserves liquidity. Execution requires actual recovered paired assets,
   a matured notice, a current owner claim, and the aggregate live bridge floor;
   the half-open two-day execution window expires; funding after expiry requires
-  a new notice. This is settled policy; an unactivated voluntary custody
-  candidate exists, but no activated production notice or payout route exists.
+  a new notice. This is settled policy. The T41 clock-only implementation adds
+  independent historical-owner request/read APIs; scoped native verification passed
+  on 2026-10-31 after parent verification.
+  The voluntary custody candidate remains unactivated and no payout route exists.
   Lender-tranche history key, installment aggregation and
   fragmentation policy, and lifetime-total/reset semantics remain open. The
   ledger exposes no payout or withdrawal. The factory now constructs and
@@ -2141,6 +2143,27 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   `contracts/vaults/BridgeRecoveryLedger.sol`;
   `test/BridgeRecoveryLedger.t.sol`;
   `docs/CS3-BRIDGE-RECOVERY-LEDGER.md`).
+  Parent verified final formatted receipt `6893a34c…`: 153 tests across eight
+  suites/seven roots, actual local FullSystem simulation, nine runtime/eight
+  static argument-inclusive initcode checks. BO1 fuzz ran 10,000 cases and five
+  properties 256 each, seed 0x5c3. No broadcast occurred. Tested source is base
+  `168ff968` plus staged full diff `0c975b5a…`; no notice commit is assigned here.
+  Full receipt/parent bindings and historical evidence are in the notice memo.
+  This is scoped native evidence, not full CI or formal completion.
+  The revised two-lot/two-owner notice model passed parent-verified
+  typecheck, four scenarios, seven well-typed seeded failures and 200 random
+  samples × 30 configured steps at seed 41031. The random run exited 0 without a reported
+  violation, but complete trace output was not retained. It assumes entitlement and bounds time to 32 days + 1 second; no ownership
+  arithmetic, overflow, custody, symbolic or L6 proof is claimed. T38 results
+  and pins remain historical funding evidence. Shared-machine publication is
+  ASSUMED locally, with 88 canonical machines and six exported mirrors (three
+  changed), global pins unchanged. Seven machine tests and comparison passed.
+  Full source check is red 78 old errors/60 old warnings plus two expected
+  landed-ASSUMED warnings, totaling 78 errors/62 warnings, all unwaived.
+  Dormant 7/drift 372 baselines remain red and unwaived. No global repin, full
+  Carry, gas improvement or Stage-5 promotion follows
+  (`docs/CS3-BRIDGE-RECOVERY-LEDGER.md`, notice implementation section;
+  `specs/SPEC_MAP.md`, BRL.notice rows).
 - **`LenderYieldAllocationLedger`**
   (`contracts/vaults/LenderYieldAllocationLedger.sol`) — dormant, no-custody,
   per-vault historical lender allocation. Liability creation fixes junior at
@@ -2585,6 +2608,8 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | V-BRL-3 | Source-authenticated recovery proceeds can fund only their linked loss lot; unattributed funding advances oldest outstanding lots first and may cross to the next only after fully funding the current head. Funding changes no live-share fact and computes owner targets from the cumulative funded prefix with full-precision flooring; native-atom residue remains reserved in its historical loss lot. Bounded pages never enumerate all owners or lots. The unactivated escrow candidate invokes FIFO funding, but the unchanged production boundary gate rejects that call; payout remains dormant | arithmetic / liveness / ordering / dormancy | `contracts/vaults/BridgeRecoveryLedger.sol`; `contracts/vaults/CuratorBondEscrow.sol:213-295`; `test/BridgeRecoveryLedger.t.sol`; `scripts/check-carry-dormant-boundaries.py` |
 | V-BRL-4 | Every new paired vault binds one pinned recovery clone to its escrow; live bridge mints, withdrawal burns, and actual clipped lender-yield debits journal atomically, including zero-debit identity and full-depletion succession | stateful / rollback | `contracts/CuratorVaultFactory.sol`; `contracts/vaults/CuratorBondEscrow.sol`; `test/CuratorVaultFactory.t.sol`; `test/CuratorBridgeRecoveryBO1.t.sol` |
 | V-BRL-5 | An explicit voluntary claim repayment accepts exact native paired units, funds exactly the deficit-capped complete FIFO page, refunds only excess, creates no live shares or bridge availability, and reserves historical custody in the escrow backing requirement. Before and after funding, escrow deficit equals ledger due and escrow custody equals ledger backing; replay, bad page, or inexact transfer rolls the transaction back. This is an unactivated component obligation, not a historical payout or atomic-cutover proof | cross-organ / custody / rollback | `contracts/vaults/CuratorBondEscrow.sol`; `contracts/vaults/BridgeRecoveryLedger.sol`; `test/CuratorBridgeRecoveryBO1.t.sol` |
+| V-BRL-6 | Positive immutable historical entitlement authenticates only the caller's per-lot notice, including an unfunded former owner; zero, successor-without-history and rounded-zero caps reject. Active requests cannot reset, expired requests restart the full 14-day cooldown; Open denotes only the half-open 2-day clock window | temporal / historical authority; final formatted native/model evidence, no formal equivalence | `contracts/vaults/BridgeRecoveryLedger.sol:321-350`; `test/T41ProductionRecoveryNotice.t.sol`; `solidity_lift/bridge_recovery_notice.qnt:inv_historical_authority,inv_request_result,inv_window_age` |
+| V-BRL-7 | Notice writes are isolated by lot/owner and leave journal funding unchanged; accepted funding/replay leaves clocks unchanged. No reservation, funded claim, claim debit or physical payout follows; future execution must separately enforce actual paired assets, current claims, aggregate live bridge floors and downward caps | separation / atomicity; final formatted native/model evidence, production payout inactive | `contracts/vaults/BridgeRecoveryLedger.sol:53-54,321-350`; `solidity_lift/bridge_recovery_notice.qnt:inv_journal_preserved,inv_funding_clock_preserved,inv_time_frame,inv_atomic_noop` |
 | V-LYA-1 | Every liability fixes junior at `floor(totalDue × 80 / 100)` and senior as the complement; cumulative-prefix funding preserves the final split under every installment partition. Compact storage reconstructs the exact legacy liability/funding tuples, immutable-vault origin, and lot IDs in O(1), while retained junior aggregate roots prevent global rerounding | arithmetic | `contracts/vaults/LenderYieldAllocationLedger.sol:193-205,248-260,290-314,428-442,638-655`; `test/LenderYieldAllocationDerivationEquivalence.t.sol:118-212,372-402,615-741`; `test/LenderYieldAllocationResultDerivationEquivalence.t.sol:374-400,676-710` |
 | V-LYA-2 | Every funded lot allocates only from historical SacrificeLedger share-time for its immutable interval; current balances and the current-supply paid-yield index cannot redirect it | stateful | `contracts/vaults/LenderYieldAllocationLedger.sol:243-258,421-469`; `test/LenderYieldAllocationLedger.t.sol:318-371` |
 | V-LYA-3 | Whole-native plus `1e36` fractional indexing preserves indexed value plus explicit AR1 residue equal to funded value; the 8-word lot retains the index basis and reconstructs all four result fields with overflow-safe `Math.mulDiv`/`mulmod`; bounded cursor materialization is page-partition invariant and never exceeds indexed ownership | arithmetic | `contracts/vaults/LenderYieldAllocationLedger.sol:52-63,453-473,556-631`; `test/LenderYieldAllocationLedger.t.sol:485-561`; `test/LenderYieldAllocationResultDerivationEquivalence.t.sol:297-370,552-588,713-787` |

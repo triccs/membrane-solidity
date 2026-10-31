@@ -1982,8 +1982,8 @@ floor-rounded target. The ledger does not assign the remaining native atom.
 Owner lookup is `O(log owner checkpoints)`; batch funding and target reads are
 capped at 32 caller-supplied lot IDs and never enumerate owners or all lots.
 
-The satellite exposes no custody, claim, payment, withdrawal, owner, or upgrade
-path. For each new paired vault, the factory creates a pinned clone before the
+The satellite exposes no custody, claim, payment, withdrawal, admin-owner, or upgrade
+path. The historical-owner notice API in §5.3.2 is clock-only and PENDING verification. For each new paired vault, the factory creates a pinned clone before the
 escrow, binds the escrow to it, then initializes the clone after vault deployment.
 The escrow is its sole production fact writer: contribution and withdrawal
 journal share changes; lender-yield debit journals the actual clipped amount
@@ -2003,6 +2003,23 @@ ledger-focused evidence is 15/15 plus a 256-run installment-partition property;
 factory/escrow integration evidence is in `test/CuratorBridgeRecoveryBO1.t.sol`
 and `test/CuratorVaultFactory.t.sol` (`scripts/check-carry-dormant-boundaries.py`;
 `docs/CS3-BRIDGE-RECOVERY-LEDGER.md`).
+
+### 5.3.2 T41 historical-owner notice implementation (PORT-ONLY; final formatted scoped native PASS)
+
+Owner T41 (2026-10-15) permits notice before funding. Citations below refer to the tested implementation. The two mappings append after `_outstandingNext`; no existing field moves (`contracts/vaults/BridgeRecoveryLedger.sol:53-54`).
+
+| State / API | Current behavior and verification boundary |
+|---|---|
+| `_noticeClocks[lotId][owner]` | `CarryWithdrawalWindow.State`, isolated clock and immutable historical maximum. |
+| `_noticeRequestedAt[lotId][owner]` | `uint64` request timestamp, stored after library timestamp validation. |
+| `requestRecoveryNotice(lotId)` | Direct historical-owner call; floor(debitedNative × historical shares / checkpoint total) must be positive. Unfunded former owners may request; unknown/zero/successor-without-history/rounded-zero entitlement rejects. Active requests reject; expired request starts a fresh 14-day cooldown. Returns ready/expiry and emits `RecoveryNoticeRequested` (`contracts/vaults/BridgeRecoveryLedger.sol:321-331`; `contracts/interfaces/IBridgeRecoveryLedger.sol:26-39`). |
+| `recoveryNotice(lotId, owner)` | Returns requested/ready/expiry timestamps, historical maximum and None/CoolingDown/Open/Expired. Open means only the half-open `[14d,16d)` window; no funding, liquidity or payout eligibility is asserted (`contracts/vaults/BridgeRecoveryLedger.sol:333-350`; `contracts/interfaces/IBridgeRecoveryLedger.sol:10-24,42`). |
+
+The notice mutator does not alter funding, reserve assets or debit a claim. Escrow-only fact authentication remains. Future physical payout needs actual recovered paired assets, current owner claims, aggregate live bridge floors and persistent downward caps, and remains inactive. V-BRL-6/7 track these obligations.
+
+Parent verified final formatted receipt `6893a34c…`: 153 tests across eight suites/seven roots, actual local `DeployFullSystem` exit 0, nine runtime/eight static argument-inclusive initcode checks. BO1 fuzz ran 10,000 cases and five properties 256 each, seed 0x5c3. No broadcast occurred. BridgeRecoveryLedger runtime 6472, CuratorVault 24192 margin 384. Tested source is base `168ff968` plus staged full diff `0c975b5a…`, before a notice commit is assigned. The memo records full receipt/parent bindings and historical evidence. No full CI, formal completion, new gas result or production activation follows.
+
+The revised `solidity_lift/bridge_recovery_notice.qnt` passes parent-verified typecheck, four deterministic scenarios and configured 200×30 random run exit 0 without reported violation (TypeScript backend, seed 41031; tool output truncated and complete trace not retained); seven independent well-typed seeded controls fail their intended scenarios. Parent receipt is `/private/tmp/t41-notice-model-draft/PARENT_MODEL_VERIFICATION.json`, model SHA-256 `8efb97c4a33737ee98b96f17b4ef72fb5e491f5b66b4b8a150cfa8ccc94ab7a2`. It abstracts two valid lots, two historical owners and a zero-cap successor, assumes historical entitlement and bounds exact time to 32 days + 1 second. It supplies no ownership arithmetic, uint64 overflow, custody, payout, symbolic, Solidity-equivalence or L6 proof. Earlier T38 funding results/pins remain historical; canonical registry now has 88 machines, global pins unchanged. Six source mirrors exported, three changed. Parent seven machine tests/comparison passed. Full source check remains red 78 errors/62 warnings: old 78 errors/60 warnings plus two expected landed-ASSUMED warnings, all unwaived. All five forbidden entries have accurate enforced_by references. Global source pin 82d6ba69 remains historical. Machine remains ASSUMED, without repin, waiver, CURRENT or Stage-5 promotion. Dormant 7/drift 372 remain red and unwaived, with six old gas targets unremeasured (`docs/CS3-BRIDGE-RECOVERY-LEDGER.md`, notice implementation section; `specs/SPEC_MAP.md`, BRL.notice rows).
 
 ### 5.4 Dormant historical lender allocation interface
 

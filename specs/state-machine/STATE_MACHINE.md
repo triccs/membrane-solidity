@@ -201,6 +201,7 @@ Trigger `Contract.fn` = external entry point on that contract. Other triggers
 | [RotationStrategist](system-gov.md#rotationstrategist) | solidity | 2 / 0 | 4 / 0 |
 | [Q-Racing mint voucher](system-gov.md#q-racing-mint-voucher) | solidity | 6 / 0 | 8 / 0 |
 | [Dormant internal scheduled-work binding](system-gov.md#dormant-internal-scheduled-work-binding) | solidity | 0 / 8 | 0 / 14 |
+| [Historical-owner bridge recovery notice clock](system-gov.md#historical-owner-bridge-recovery-notice-clock) | solidity | 0 / 4 | 0 / 6 |
 
 ### [membrane-app (frontend)](app.md)
 

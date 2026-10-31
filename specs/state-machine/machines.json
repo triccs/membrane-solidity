@@ -17083,7 +17083,133 @@
     "Native70, eight properties times10000 and bounded Quint StageA are measurements only, not full formal or production integration closure.",
     "Current source snapshot base bc256da0a6af2c25aee2015055ec3c2676e3ba0a with WIP SHA256 identities: {\"contracts/lib/KeeperScheduledWorkBinding.sol\": \"a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3\", \"docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md\": \"83cd85c0e27a97bf5fa6f6eec9c3131a40d4f7c446c74bf93c8e93a8a6abdfce\", \"halmos/KeeperScheduledWorkBinding.t.sol\": \"ce8a62c94a390da4f3c28f27f9dfbdab6dc1de1aad190b1550c299c52d86be39\", \"scripts/selector-conformance.json\": \"3539059f5eb7422e3b899cf6e2a97a2e0a8c66dae56ebef853f742844c19445d\", \"specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean\": \"7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42\", \"specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt\": \"eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3\", \"test/KeeperScheduledWorkBinding.t.sol\": \"145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc\", \"test/KeeperScheduledWorkBindingProperties.t.sol\": \"2dff495d0f7ef1b68b92739b7b7e1f01b1ad521d9494b53c71139d0ca5669af3\", \"test/helpers/KeeperScheduledWorkExecutionHarness.sol\": \"584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464\"}"
    ]
-  }
+  },
+    {
+      "id": "bridge-recovery-notice",
+      "domain": "system-gov",
+      "name": "Historical-owner bridge recovery notice clock",
+      "repo": "solidity",
+      "instance": "one (ledger, lotId, historical owner/msg.sender) notice",
+      "key": "ledger address + immutable lotId + msg.sender; independent of funding identities",
+      "states": [
+        {
+          "id": "None",
+          "encoding": "clock.remaining == 0",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "id": "CoolingDown",
+          "encoding": "remaining > 0 && now < unlockTime",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "id": "Open",
+          "encoding": "remaining > 0 && unlockTime <= now < unlockTime + 2 days; clock-only",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "id": "Expired",
+          "encoding": "remaining > 0 && now >= unlockTime + 2 days",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        }
+      ],
+      "transitions": [
+        {
+          "from": "[*]",
+          "to": "None",
+          "trigger": "ledger initialization",
+          "actor": "factory/escrow initialization",
+          "guard": "no prior notice for this key",
+          "effect": "empty clock; no funds or claims affected",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "from": "None",
+          "to": "CoolingDown",
+          "trigger": "BridgeRecoveryLedger.requestRecoveryNotice",
+          "actor": "historical owner as msg.sender",
+          "guard": "valid immutable lot; floor(debitedNative * historicalShares / totalShares) > 0; timestamp representable; funding may be zero",
+          "effect": "requestedAt=now; readyAt=now+14d; expiresAt=now+16d; cap=historical maximum; only this key changes",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "from": "CoolingDown",
+          "to": "Open",
+          "trigger": "time",
+          "actor": "none",
+          "guard": "readyAt <= now < expiresAt; view-derived status",
+          "effect": "no storage update, no reservation or payout eligibility",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "from": "Open",
+          "to": "Expired",
+          "trigger": "time",
+          "actor": "none",
+          "guard": "now >= expiresAt; window is half-open",
+          "effect": "no storage update; no payout or cap consumption",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "from": "CoolingDown",
+          "to": "Expired",
+          "trigger": "time",
+          "actor": "none",
+          "guard": "observation jumps to now >= expiresAt",
+          "effect": "view observes expiry; no storage update",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        },
+        {
+          "from": "Expired",
+          "to": "CoolingDown",
+          "trigger": "BridgeRecoveryLedger.requestRecoveryNotice",
+          "actor": "same historical owner as msg.sender",
+          "guard": "positive historical entitlement; now >= old expiresAt; timestamp representable",
+          "effect": "fresh full 14d cooldown and exact 2d window; no funding changes",
+          "status": "ASSUMED",
+          "basis": "Owner ruling: AGENT_BOARD.md tag T41, 2026-10-15. Artifact evidence dated 2026-10-31 is final formatted and parent-verified. Native receipt SHA256 6893a34c38c652eda1e91e3e5614fce509d153e4b48a19373e1828691adbae80 binds frozen manifest SHA256 471b52adf613cdbc7ba97499be52f18dc73b0d8c054cc692295d0ca7172bd4bb. Recorded source is HEAD 168ff968f2d4547acccb74e34ddb06853a8fd700 with dirty-source SHA256 0c975b5a63c897c623e323a87ae2c158e1c85e4d87e7eb48148781f480a23e34. Validation covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. This machine stays ASSUMED outside the unchanged global source pin 82d6ba69. No payout, equivalence, full-CI, Stage5 or production deployment acceptance is claimed."
+        }
+      ],
+      "forbidden": [
+        {
+          "text": "Active CoolingDown/Open request cannot reset or extend any timestamps.",
+          "enforced_by": "contracts/lib/CarryWithdrawalWindow.sol#request"
+        },
+        {
+          "text": "Current successor without positive historical entitlement cannot start a notice.",
+          "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#requestRecoveryNotice"
+        },
+        {
+          "text": "Funding, funding replay and rejected funding cannot reset any notice.",
+          "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#recordBridgeRecoveryFunding + contracts/vaults/BridgeRecoveryLedger.sol#recordSourceBridgeRecoveryFunding"
+        },
+        {
+          "text": "A notice cannot reserve assets, pay assets, consume/debit claims, or modify existing debit/funding identities.",
+          "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#requestRecoveryNotice"
+        },
+        {
+          "text": "One owner/lot notice cannot modify another owner/lot clock.",
+          "enforced_by": "contracts/vaults/BridgeRecoveryLedger.sol#requestRecoveryNotice"
+        }
+      ],
+      "couplings": [],
+      "gaps": [
+        "Historical entitlement is input from the existing journal, not a snapshot/share-arithmetic proof.",
+        "Open is a time status only; custody, physical payout, live aggregate floors and persistent cap reductions remain outside this machine.",
+        "Final formatted native evidence covers 153 selected tests, actual local FullSystem simulation, 9 runtime checks, 8 static initcode checks and 207 compiler inputs. No differential, payout, full-CI or Stage5 acceptance is established.",
+        "No Stage5/bridge ASSUMED state is promoted; no global source-pin refresh is authorized by this addition.",
+        "Enforcement references identify reviewed current source bodies, not CURRENT status at the unchanged global model pin. Clock reads use contracts/vaults/BridgeRecoveryLedger.sol#recoveryNotice. Existing fact-write authorization uses contracts/vaults/BridgeRecoveryLedger.sol#onlyAuthorized."
+      ]
+    }
  ],
  "scope": [
   "Cdp",
