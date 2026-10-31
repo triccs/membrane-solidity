@@ -129,6 +129,32 @@ class Commitments(unittest.TestCase):
         h.apply(c.ExactLoss('third', 21))
         self.assert_live(h, {1: 36, 2: 90, 3: 63})
 
+    def test_old_lot_late_funding_after_spend_and_new_loss(self):
+        h = Harness({2: 150}, {'old': {1: 100}})
+        steps = (
+            (c.Funding('old', 60), {1: 60, 2: 150}, 210, 60, None),
+            (c.Spend(1, 30), {1: 30, 2: 150}, 180, 60, None),
+            (c.ExactLoss('new', 60), {1: 20, 2: 100}, 120, 60, 0),
+            (c.Funding('old', 90), {1: 50, 2: 100}, 150, 90, 0),
+            (c.Funding('new', 60), {1: 60, 2: 150}, 210, 90, 60),
+        )
+        for operation, live, cash, old_cursor, new_cursor in steps:
+            with self.subTest(operation=operation):
+                h.apply(operation)
+                h.compare()
+                self.assert_live(h, live)
+                self.assertEqual(h.state.cash, cash)
+                self.assertEqual(h.state.cash, sum(live.values()))
+                self.assertEqual(h.state.lot('old').funded, old_cursor)
+                if new_cursor is not None:
+                    self.assertEqual(h.state.lot('new').funded, new_cursor)
+                self.assertTrue(all(lot.reserve == 0 for lot in h.state.lots))
+                self.assertEqual(h.state.cash,
+                                 sum(amount for _, amount in h.state.live)
+                                 + sum(lot.reserve for lot in h.state.lots))
+                if type(operation) is c.ExactLoss:
+                    self.assertEqual(dict(h.reference.lot('new').weights), {'1': 10, '2': 50})
+
     def test_same_funding_survives_loss_spend_and_total_depletion(self):
         h = Harness({2: 150}, {'old': {1: 100}})
         h.apply(c.Funding('old', 60))
