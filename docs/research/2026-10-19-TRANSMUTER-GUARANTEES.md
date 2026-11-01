@@ -187,3 +187,9 @@ cannot leave 1.0, and that no setter exists.
 |---|---|---|
 | T51 | Carry yield returns to the RevenueDistributor as USDC; it pays system obligations or goes through the T28 split. | Removes the yield conversion in `settleProtocolPayment` (`contracts/vaults/CuratorVault.sol:955`), which T50 would otherwise push onto the public swap. |
 | T52 | An LP exit above its proportional share is a swap: that part pays 5 bp and passes the swap gates (extra CDT: LP floor + T25; extra USDC: pocket + T47). Exits never halt. | Restates T26 with the fee explicit. PR #21 gates only the extra-CDT side and charges no fee (`contracts/Transmuter.sol:1892-1901` on its branch). |
+
+| Tag | Ruling (owner, 2026-11-01) | Effect |
+|---|---|---|
+| T53 | A liquidation recall goes before a lender redemption when both need the same scarce USDC in one CuratorVault. | Code enforcement open; depends on the unset CDT-buffer and USDC-liquidity targets. |
+| T54 | A recall converts USDC→CDT at par only up to live exposure. The remainder uses the public swap (5 bp; T25-frozen in a depeg, then collateral sale). | Removes INT's `convertRecallForVault` par path for the remainder. |
+| T50 (corrected) | The par-conversion budget is live exposure, `drawnOf − retiredOf − redeemedOf`, not `drawnOf − retiredOf`. | Matches INT `Transmuter._liveVaultExposure`. |
