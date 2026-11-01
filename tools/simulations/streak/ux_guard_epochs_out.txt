@@ -1,0 +1,8 @@
+normal: organic co-pay weight/epoch min $0.0K p25 $3.7K median $49.3K p75 $252.2K max $1232.8K (design quotes the mean)
+   share of annual guard cost incurred in epochs where the bucket covers <50% of cost: 79%
+   share of bucket paid ABOVE the epoch's total guard cost (windfall): 55%
+   wash entrant share at the design's 2.92% floor, MBRN $1: median epoch 71%, epochs with entrant share >0: 71%
+crash: organic co-pay weight/epoch min $0.0K p25 $0.8K median $18.6K p75 $451.1K max $1232.8K (design quotes the mean)
+   share of annual guard cost incurred in epochs where the bucket covers <50% of cost: 89%
+   share of bucket paid ABOVE the epoch's total guard cost (windfall): 60%
+   wash entrant share at the design's 2.92% floor, MBRN $1: median epoch 89%, epochs with entrant share >0: 67%

@@ -1,0 +1,29 @@
+== Part 1: VolatilityTracker as a sigma source (365d hourly GBM, 6 seeds, obs every hour) ==
+true sigma  meanVol (contract)  saves/day  ring span (days)  satellite EWMA sigma
+        2%              1.01%       0.01    n/a (<2 saves)                 1.9%
+        5%              1.03%       0.07             331.4                 4.9%
+       15%              1.09%       0.52              90.1                15.1%
+       30%              1.20%       1.71              26.8                29.4%
+       50%              1.31%       3.77              12.0                51.1%
+       70%              1.42%       6.09               7.5                68.9%
+      100%              1.66%       9.21               5.5                96.6%
+  meanVolatility is a mean of |moves| CONDITIONAL on >=1%, so it is floored near 1% and nearly
+  flat in sigma; the ring holds no timestamps, so its time base is unknown. A stable produces
+  almost no saves -> meanVolatility 0 -> an uncapped sigma-distance would be infinite.
+
+== Part 2: buffer lines, linear DD over 7 days (d = sigma-units of price drop to maxLTV) ==
+asset                          maxLTV            sigma    d=1    d=2    d=3 fixed B-5pp d of fixed
+WETH (CII deploy placeholder)    0.80   70%/yr assumed  0.722  0.645  0.567       0.720       1.03
+WETH, stressed floor             0.80  90%/yr stressed  0.700  0.601  0.501       0.720       0.80
+sUSDS bootstrap temp_ltv         0.88 stable-class floor 15%  0.862  0.843  0.825       0.800       4.38
+sUSDS at 96% cap (MAIN)          0.96 stable-class floor 15%  0.940  0.920  0.900       0.880       4.01
+  A fixed margin is ~1 sigma_7d for WETH but ~3-4 sigma_7d for a stable: same rule, 3-4x
+  different liquidation odds. Sigma-scaling equalizes the odds, not the LTV.
+
+== Part 3: where a pure points-maximizer puts its LTV (collateral fixed, weight = D*S(d)) ==
+  WETH         notch d>=2: LTV 0.645 (d=2.00) | ramp [1,3]: LTV 0.567 (d=3.00) | no cap: S=1-exp(-(d-1)): LTV 0.559 (d=3.11)
+  stable@0.96  notch d>=2: LTV 0.920 (d=2.00) | ramp [1,3]: LTV 0.900 (d=3.00) | no cap: S=1-exp(-(d-1)): LTV 0.864 (d=4.79)
+  Every per-$-of-debt weight has ONE attractor per asset (reward is C*f(x), homogeneous in C),
+  so sigma-scaling moves the bunch away from the line and makes it asset-specific; it cannot
+  disperse it within an asset. The ramp puts the kink at 3 sigma_7d instead of a cliff at 2.
+

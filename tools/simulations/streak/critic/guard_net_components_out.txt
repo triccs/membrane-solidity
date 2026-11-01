@@ -1,0 +1,15 @@
+normal NONE {'liq_loss': 532926, 'g_cost': 0, 'liq_vol': 9939465, 'liq_any': 139, 'g_fires': 0}
+normal published (spot, keeper always fires), 0.5% {'liq_loss': 102254, 'g_cost': 67811, 'liq_vol': 1888216, 'liq_any': 35, 'g_fires': 2983}
+normal spec, lag only (L2-like), max 0.5% {'liq_loss': 103774, 'g_cost': 36032, 'liq_vol': 1913623, 'liq_any': 48, 'g_fires': 2644}
+normal spec, lag only (L2-like), max 2% {'liq_loss': 103513, 'g_cost': 34456, 'liq_vol': 1909741, 'liq_any': 42, 'g_fires': 2907}
+normal spec, lag+L1 gas, max 0.5% {'liq_loss': 152928, 'g_cost': 40810, 'liq_vol': 2825778, 'liq_any': 131, 'g_fires': 435}
+normal spec, lag+L1 gas, max 2% {'liq_loss': 113891, 'g_cost': 53049, 'liq_vol': 2103273, 'liq_any': 122, 'g_fires': 869}
+normal spec, lag+L1 gas, max 5% {'liq_loss': 107074, 'g_cost': 61440, 'liq_vol': 1976156, 'liq_any': 115, 'g_fires': 1151}
+crash NONE {'liq_loss': 778543, 'g_cost': 0, 'liq_vol': 12524905, 'liq_any': 235, 'g_fires': 0}
+crash published (spot, keeper always fires), 0.5% {'liq_loss': 215951, 'g_cost': 77336, 'liq_vol': 3250985, 'liq_any': 100, 'g_fires': 3516}
+crash spec, lag only (L2-like), max 0.5% {'liq_loss': 331529, 'g_cost': 36908, 'liq_vol': 4571383, 'liq_any': 201, 'g_fires': 1601}
+crash spec, lag only (L2-like), max 2% {'liq_loss': 263716, 'g_cost': 37400, 'liq_vol': 3774279, 'liq_any': 163, 'g_fires': 2291}
+crash spec, lag+L1 gas, max 0.5% {'liq_loss': 375474, 'g_cost': 41946, 'liq_vol': 5377317, 'liq_any': 215, 'g_fires': 427}
+crash spec, lag+L1 gas, max 2% {'liq_loss': 278431, 'g_cost': 55950, 'liq_vol': 4001175, 'liq_any': 196, 'g_fires': 889}
+crash spec, lag+L1 gas, max 5% {'liq_loss': 249526, 'g_cost': 65820, 'liq_vol': 3643504, 'liq_any': 188, 'g_fires': 1231}
+exit 0

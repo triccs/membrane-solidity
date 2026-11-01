@@ -1,0 +1,55 @@
+== 1. Co-pay incidence (default-on; co-pay = guard-fire weight 'tcg'; MBRN $1, 5K/epoch) ==
+  normal: organic co-pay weight/yr $2.30M
+    careful  guarded    48 | share of co-pay   0.0% | co-pay/debt-yr  0.00% | guard net value/debt-yr  +0.00% | co-pay / own guard cost     0%
+    average  guarded    74 | share of co-pay   5.0% | co-pay/debt-yr  0.09% | guard net value/debt-yr  +0.01% | co-pay / own guard cost    90%
+    levered  guarded    70 | share of co-pay  71.8% | co-pay/debt-yr  5.64% | guard net value/debt-yr +35.24% | co-pay / own guard cost    90%
+    passive  guarded    60 | share of co-pay  23.1% | co-pay/debt-yr  0.70% | guard net value/debt-yr  +4.47% | co-pay / own guard cost    90%
+  crash: organic co-pay weight/yr $2.54M
+    careful  guarded    48 | share of co-pay   0.2% | co-pay/debt-yr  0.01% | guard net value/debt-yr  +0.08% | co-pay / own guard cost    72%
+    average  guarded    74 | share of co-pay  15.2% | co-pay/debt-yr  0.44% | guard net value/debt-yr  +4.63% | co-pay / own guard cost    72%
+    levered  guarded    70 | share of co-pay  62.4% | co-pay/debt-yr  5.40% | guard net value/debt-yr +40.52% | co-pay / own guard cost    80%
+    passive  guarded    60 | share of co-pay  22.1% | co-pay/debt-yr  0.75% | guard net value/debt-yr  +5.68% | co-pay / own guard cost    80%
+
+== 2. Self-keeper W-sitter (maxBonus=0, in-kind -> direct cost = gas only) ==
+  normal trig 0.76         weight/epoch per $1 collateral 32.09%  fires/yr    92  gap-past-band   0 | MBRN $0.25: s50%: $588.8K @ 1.29%/yr, s90%: $5.30M @ 0.26%/yr | MBRN $1.0: s50%: $588.8K @ 5.17%/yr, s90%: $5.30M @ 1.03%/yr
+  normal trig 0.78         weight/epoch per $1 collateral 25.35%  fires/yr    50  gap-past-band   0 | MBRN $0.25: s50%: $745.4K @ 1.02%/yr, s90%: $6.71M @ 0.20%/yr | MBRN $1.0: s50%: $745.4K @ 4.08%/yr, s90%: $6.71M @ 0.82%/yr
+  normal trig 0.79         weight/epoch per $1 collateral 23.19%  fires/yr    40  gap-past-band   0 | MBRN $0.25: s50%: $814.7K @ 0.93%/yr, s90%: $7.33M @ 0.19%/yr | MBRN $1.0: s50%: $814.7K @ 3.73%/yr, s90%: $7.33M @ 0.75%/yr
+  normal trig (0.76, 'cap') weight/epoch per $1 collateral 10.65%  fires/yr    92  gap-past-band   0 | MBRN $0.25: s50%: $1.77M @ 0.43%/yr, s90%: $15.97M @ 0.09%/yr | MBRN $1.0: s50%: $1.77M @ 1.71%/yr, s90%: $15.97M @ 0.34%/yr
+  normal trig (0.79, 'cap') weight/epoch per $1 collateral 10.03%  fires/yr    40  gap-past-band   0 | MBRN $0.25: s50%: $1.88M @ 0.40%/yr, s90%: $16.95M @ 0.08%/yr | MBRN $1.0: s50%: $1.88M @ 1.62%/yr, s90%: $16.95M @ 0.32%/yr
+  normal organic default-on co-pay weight/epoch $189.0K
+  crash  trig 0.76         weight/epoch per $1 collateral 36.98%  fires/yr   106  gap-past-band   0 | MBRN $0.25: s50%: $564.9K @ 1.35%/yr, s90%: $5.08M @ 0.27%/yr | MBRN $1.0: s50%: $564.9K @ 5.38%/yr, s90%: $5.08M @ 1.08%/yr
+  crash  trig 0.78         weight/epoch per $1 collateral 29.63%  fires/yr    59  gap-past-band   0 | MBRN $0.25: s50%: $705.3K @ 1.08%/yr, s90%: $6.35M @ 0.22%/yr | MBRN $1.0: s50%: $705.3K @ 4.31%/yr, s90%: $6.35M @ 0.86%/yr
+  crash  trig 0.79         weight/epoch per $1 collateral 26.77%  fires/yr    47  gap-past-band   0 | MBRN $0.25: s50%: $780.5K @ 0.97%/yr, s90%: $7.02M @ 0.19%/yr | MBRN $1.0: s50%: $780.5K @ 3.90%/yr, s90%: $7.02M @ 0.78%/yr
+  crash  trig (0.76, 'cap') weight/epoch per $1 collateral 10.83%  fires/yr   106  gap-past-band   0 | MBRN $0.25: s50%: $1.93M @ 0.39%/yr, s90%: $17.37M @ 0.08%/yr | MBRN $1.0: s50%: $1.93M @ 1.58%/yr, s90%: $17.37M @ 0.32%/yr
+  crash  trig (0.79, 'cap') weight/epoch per $1 collateral 10.18%  fires/yr    47  gap-past-band   0 | MBRN $0.25: s50%: $2.05M @ 0.37%/yr, s90%: $18.46M @ 0.07%/yr | MBRN $1.0: s50%: $2.05M @ 1.48%/yr, s90%: $18.46M @ 0.30%/yr
+  crash  organic default-on co-pay weight/epoch $208.9K
+
+== 3. Keeper participation under oracle-priced in-kind delivery (spec) vs guard_sim (spot) ==
+  normal none                         liq pos  138.5  bad      $0  borrower loss+guard  $532.9K  owner fee  $99.4K  fires     0  | Disco d(20% int - bad)      $0  if liq fee in revenue      $0  protocol d(fee+int-bad)       $0
+  normal default-on, sim pricing      liq pos   35.2  bad      $0  borrower loss+guard  $170.1K  owner fee  $18.9K  fires  2984  | Disco d(20% int - bad)  -$3.2K  if liq fee in revenue -$19.3K  protocol d(fee+int-bad)  -$96.6K
+  normal default-on, oracle-priced    liq pos   45.5  bad      $0  borrower loss+guard  $170.9K  owner fee  $19.1K  fires  2708  | Disco d(20% int - bad)  -$3.3K  if liq fee in revenue -$19.3K  protocol d(fee+int-bad)  -$96.6K
+  normal 100%, sim pricing            liq pos    0.0  bad      $0  borrower loss+guard   $86.3K  owner fee      $0  fires  4159  | Disco d(20% int - bad)  -$4.7K  if liq fee in revenue -$24.6K  protocol d(fee+int-bad) -$123.1K
+  normal 100%, oracle-priced          liq pos   15.0  bad      $0  borrower loss+guard   $87.5K  owner fee    $273  fires  3746  | Disco d(20% int - bad)  -$4.6K  if liq fee in revenue -$24.5K  protocol d(fee+int-bad) -$122.3K
+  crash  none                         liq pos  235.3  bad  $36.9K  borrower loss+guard  $778.5K  owner fee $125.0K  fires     0  | Disco d(20% int - bad)      $0  if liq fee in revenue      $0  protocol d(fee+int-bad)       $0
+  crash  default-on, sim pricing      liq pos   99.5  bad   $8.1K  borrower loss+guard  $293.3K  owner fee  $32.5K  fires  3516  | Disco d(20% int - bad)  $26.2K  if liq fee in revenue   $7.7K  protocol d(fee+int-bad)  -$76.7K
+  crash  default-on, oracle-priced    liq pos  199.0  bad  $27.9K  borrower loss+guard  $396.7K  owner fee  $45.1K  fires  1626  | Disco d(20% int - bad)   $6.2K  if liq fee in revenue  -$9.8K  protocol d(fee+int-bad)  -$85.3K
+  crash  100%, sim pricing            liq pos   33.7  bad    $442  borrower loss+guard  $130.8K  owner fee   $3.1K  fires  4923  | Disco d(20% int - bad)  $32.9K  if liq fee in revenue   $8.6K  protocol d(fee+int-bad) -$103.0K
+  crash  100%, oracle-priced          liq pos  184.5  bad  $26.4K  borrower loss+guard  $279.9K  owner fee  $21.6K  fires  2219  | Disco d(20% int - bad)   $6.7K  if liq fee in revenue -$14.0K  protocol d(fee+int-bad) -$112.2K
+
+== 4. Leverage response: guarded borrowers run +3pp hotter (cap 0.77), default-on ==
+  normal none                         liq pos  138.5  bad      $0  borrower loss+guard  $532.9K  owner fee  $99.4K  interest $491.9K  co-pay wt      $0
+  normal default-on, fixed leverage   liq pos   35.2  bad      $0  borrower loss+guard  $170.1K  owner fee  $18.9K  interest $475.8K  co-pay wt  $2.30M
+  normal default-on, +3pp guarded     liq pos   35.8  bad      $0  borrower loss+guard  $168.2K  owner fee  $18.9K  interest $456.6K  co-pay wt  $2.22M
+  normal 100%, +3pp                   liq pos    1.0  bad      $0  borrower loss+guard   $86.5K  owner fee    $176  interest $440.4K  co-pay wt  $2.89M
+  crash  none                         liq pos  235.3  bad  $36.9K  borrower loss+guard  $778.5K  owner fee $125.0K  interest $367.2K  co-pay wt      $0
+  crash  default-on, fixed leverage   liq pos   99.5  bad   $8.1K  borrower loss+guard  $293.3K  owner fee  $32.5K  interest $354.2K  co-pay wt  $2.54M
+  crash  default-on, +3pp guarded     liq pos  102.2  bad   $8.1K  borrower loss+guard  $295.2K  owner fee  $32.6K  interest $336.3K  co-pay wt  $2.55M
+  crash  100%, +3pp                   liq pos   40.0  bad    $266  borrower loss+guard  $133.6K  owner fee   $3.4K  interest $322.3K  co-pay wt  $3.47M
+
+== 5. Protocol ledger vs no guard (O2 prong 2), per year, $20M book; MBRN out 5K x 12.17 at $1 = $60.8K ==
+  normal default-on       d(owner liq fee)  -$80.5K  d(interest)  -$16.1K  -d(bad)       $0  => protocol  -$96.6K (Disco  -$3.2K); with co-pay at $1: -$157.5K
+  normal 100%             d(owner liq fee)  -$99.4K  d(interest)  -$23.7K  -d(bad)       $0  => protocol -$123.1K (Disco  -$4.7K); with co-pay at $1: -$183.9K
+  normal default-on +3pp  d(owner liq fee)  -$80.4K  d(interest)  -$35.4K  -d(bad)       $0  => protocol -$115.8K (Disco  -$7.1K); with co-pay at $1: -$176.7K
+  crash  default-on       d(owner liq fee)  -$92.5K  d(interest)  -$13.0K  -d(bad)   $28.8K  => protocol  -$76.7K (Disco  $26.2K); with co-pay at $1: -$137.5K
+  crash  100%             d(owner liq fee) -$121.9K  d(interest)  -$17.6K  -d(bad)   $36.5K  => protocol -$103.0K (Disco  $32.9K); with co-pay at $1: -$163.9K
+  crash  default-on +3pp  d(owner liq fee)  -$92.4K  d(interest)  -$30.9K  -d(bad)   $28.8K  => protocol  -$94.5K (Disco  $22.6K); with co-pay at $1: -$155.3K

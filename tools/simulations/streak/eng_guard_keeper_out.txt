@@ -1,0 +1,70 @@
+ENGINEERING CHECK: keeper economics under oracle(TWAP)-priced in-kind delivery + gas
+ASSUMPTIONS: ETH $2500, basefee 10.0 gwei*exp(25*|hourly move|) cap 300, gas/fire 900,000 (sens 1.5M), keeper margin 0.1%, slip 0.3%; worlds = guard_sim seeds
+
+== adoption 100% (mean of 6 seeds) ==
+  normal NONE                               liq pos  138.5  bad      $0  borrower loss $532.9K
+  normal sim as published (no keeper econ)  liq pos    0.0 (-100%)  bad      $0 (  +0%)  guard fires   4159
+  normal lag only, maxBonus 0.5%            liq pos   18.7 ( -87%)  bad      $0 (  +0%)  guard fires   3671
+  normal lag+gas, maxBonus 0.5%             liq pos  126.8 (  -8%)  bad      $0 (  +0%)  guard fires    558
+  normal lag+gas, maxBonus 2%               liq pos  117.2 ( -15%)  bad      $0 (  +0%)  guard fires   1153
+  normal lag+gas, maxBonus 5%               liq pos  107.5 ( -22%)  bad      $0 (  +0%)  guard fires   1591
+  normal lag only, maxBonus 2%              liq pos   11.2 ( -92%)  bad      $0 (  +0%)  guard fires   4015
+  normal lag only, maxBonus 5%              liq pos    4.8 ( -97%)  bad      $0 (  +0%)  guard fires   4099
+  normal lag+flat 20gwei, maxBonus 2%       liq pos  121.2 ( -13%)  bad      $0 (  +0%)  guard fires    934
+  normal lag+flat 20gwei, maxBonus 5%       liq pos  113.7 ( -18%)  bad      $0 (  +0%)  guard fires   1346
+  normal lag+gas 1.5M gas, maxBonus 2%      liq pos  121.2 ( -13%)  bad      $0 (  +0%)  guard fires    935
+  crash  NONE                               liq pos  235.3  bad  $36.9K  borrower loss $778.5K
+  crash  sim as published (no keeper econ)  liq pos   33.7 ( -86%)  bad    $442 ( -99%)  guard fires   4923
+  crash  lag only, maxBonus 0.5%            liq pos  187.7 ( -20%)  bad  $25.9K ( -30%)  guard fires   2179
+  crash  lag+gas, maxBonus 0.5%             liq pos  205.5 ( -13%)  bad  $26.7K ( -28%)  guard fires    579
+  crash  lag+gas, maxBonus 2%               liq pos  174.2 ( -26%)  bad   $8.5K ( -77%)  guard fires   1224
+  crash  lag+gas, maxBonus 5%               liq pos  159.0 ( -32%)  bad   $1.9K ( -95%)  guard fires   1733
+  crash  lag only, maxBonus 2%              liq pos  132.2 ( -44%)  bad   $5.7K ( -85%)  guard fires   3096
+  crash  lag only, maxBonus 5%              liq pos  105.5 ( -55%)  bad   $1.1K ( -97%)  guard fires   3840
+  crash  lag+flat 20gwei, maxBonus 2%       liq pos  178.0 ( -24%)  bad   $9.2K ( -75%)  guard fires   1015
+  crash  lag+flat 20gwei, maxBonus 5%       liq pos  162.7 ( -31%)  bad   $1.4K ( -96%)  guard fires   1516
+  crash  lag+gas 1.5M gas, maxBonus 2%      liq pos  179.3 ( -24%)  bad  $10.0K ( -73%)  guard fires   1005
+
+== adoption default-on (mean of 6 seeds) ==
+  normal NONE                               liq pos  138.5  bad      $0  borrower loss $532.9K
+  normal sim as published (no keeper econ)  liq pos   35.2 ( -75%)  bad      $0 (  +0%)  guard fires   2984
+  normal lag only, maxBonus 0.5%            liq pos   48.5 ( -65%)  bad      $0 (  +0%)  guard fires   2642
+  normal lag+gas, maxBonus 0.5%             liq pos  130.7 (  -6%)  bad      $0 (  +0%)  guard fires    433
+  normal lag+gas, maxBonus 2%               liq pos  122.0 ( -12%)  bad      $0 (  +0%)  guard fires    878
+  normal lag+gas, maxBonus 5%               liq pos  113.3 ( -18%)  bad      $0 (  +0%)  guard fires   1202
+  normal lag only, maxBonus 2%              liq pos   41.7 ( -70%)  bad      $0 (  +0%)  guard fires   2907
+  normal lag only, maxBonus 5%              liq pos   37.8 ( -73%)  bad      $0 (  +0%)  guard fires   2959
+  normal lag+flat 20gwei, maxBonus 2%       liq pos  125.8 (  -9%)  bad      $0 (  +0%)  guard fires    715
+  normal lag+flat 20gwei, maxBonus 5%       liq pos  118.7 ( -14%)  bad      $0 (  +0%)  guard fires   1021
+  normal lag+gas 1.5M gas, maxBonus 2%      liq pos  126.0 (  -9%)  bad      $0 (  +0%)  guard fires    714
+  crash  NONE                               liq pos  235.3  bad  $36.9K  borrower loss $778.5K
+  crash  sim as published (no keeper econ)  liq pos   99.5 ( -58%)  bad   $8.1K ( -78%)  guard fires   3516
+  crash  lag only, maxBonus 0.5%            liq pos  200.7 ( -15%)  bad  $27.4K ( -26%)  guard fires   1600
+  crash  lag+gas, maxBonus 0.5%             liq pos  214.7 (  -9%)  bad  $28.2K ( -24%)  guard fires    426
+  crash  lag+gas, maxBonus 2%               liq pos  195.7 ( -17%)  bad  $12.4K ( -66%)  guard fires    898
+  crash  lag+gas, maxBonus 5%               liq pos  186.7 ( -21%)  bad   $8.8K ( -76%)  guard fires   1274
+  crash  lag only, maxBonus 2%              liq pos  163.5 ( -31%)  bad  $10.7K ( -71%)  guard fires   2288
+  crash  lag only, maxBonus 5%              liq pos  145.5 ( -38%)  bad   $8.4K ( -77%)  guard fires   2796
+  crash  lag+flat 20gwei, maxBonus 2%       liq pos  198.5 ( -16%)  bad  $12.9K ( -65%)  guard fires    746
+  crash  lag+flat 20gwei, maxBonus 5%       liq pos  189.8 ( -19%)  bad   $8.6K ( -77%)  guard fires   1112
+  crash  lag+gas 1.5M gas, maxBonus 2%      liq pos  199.0 ( -15%)  bad  $13.6K ( -63%)  guard fires    738
+
+== keeper decision counts at trigger hours (summed over seeds, 100% adoption run; includes repeats) ==
+  normal lag0.5  keeper fires   22028  declines   28269  decline share 56.2%
+  normal lg0.5   keeper fires    3349  declines  120271  decline share 97.3%
+  normal lg2     keeper fires    6920  declines   47837  decline share 87.4%
+  normal lg5     keeper fires    9547  declines   40895  decline share 81.1%
+  normal lag2    keeper fires   24092  declines     352  decline share  1.4%
+  normal lag5    keeper fires   24596  declines      89  decline share  0.4%
+  normal lf2     keeper fires    5603  declines   63306  decline share 91.9%
+  normal lf5     keeper fires    8079  declines   40562  decline share 83.4%
+  normal lg2h    keeper fires    5609  declines   64130  decline share 92.0%
+  crash  lag0.5  keeper fires   13076  declines   20221  decline share 60.7%
+  crash  lg0.5   keeper fires    3472  declines   96419  decline share 96.5%
+  crash  lg2     keeper fires    7345  declines   36661  decline share 83.3%
+  crash  lg5     keeper fires   10398  declines   31601  decline share 75.2%
+  crash  lag2    keeper fires   18579  declines    1542  decline share  7.7%
+  crash  lag5    keeper fires   23043  declines     766  decline share  3.2%
+  crash  lf2     keeper fires    6087  declines   48661  decline share 88.9%
+  crash  lf5     keeper fires    9094  declines   34192  decline share 79.0%
+  crash  lg2h    keeper fires    6031  declines   49450  decline share 89.1%

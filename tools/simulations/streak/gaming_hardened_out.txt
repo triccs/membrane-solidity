@@ -1,0 +1,31 @@
+== Part 1: pokeSigma optional-sampling bias (true sigma 70%/yr, 2y, 8 seeds; poke >=24h apart, attacker cap 96h) ==
+  honest: mean est sigma 0.691  range 0.637-0.748
+  down  : mean est sigma 0.689  range 0.461-0.818
+  up    : mean est sigma 0.685  range 0.580-0.777
+  honest: sigma_used 0.744  full-credit LTV <= 0.553  S>0 LTV < 0.718
+  down  : sigma_used 0.742  full-credit LTV <= 0.553  S>0 LTV < 0.718
+  up    : sigma_used 0.739  full-credit LTV <= 0.554  S>0 LTV < 0.718
+
+== Part 2: min-endpoint rule under griefing (WETH, sigma_used 0.75, 30-day self-checkpoint, 200 paths x 4 seeds) ==
+  LTV0   d0    fair(time-avg S)  endpoints-only  griefer-at-dip   loss vs fair
+  0.40  4.81    0.997             0.986           0.973            2.3%
+  0.50  3.61    0.934             0.870           0.745           20.3%
+  0.55  3.01    0.824             0.748           0.500           39.3%
+  0.60  2.41    0.635             0.476           0.250           60.6%
+  Flash-dresser at LTV 0.79 (true d 0.12): credit 1.000 at every self-checkpoint; zero only if a third party checkpoints between two of its own.
+
+== Part 3: Leg B covered-debt cycling farm (3K MBRN/epoch; credit = F per epoch; carry 0) ==
+  organic seasoned retirement/epoch   farm F    farm share   MBRN/epoch   $/yr @ $1   gas/yr (L1, ~1.5M gas/cycle @20gwei, ETH $3k)
+  $ 1.0M                              $   1M      50.0%          1500      $  18,255    $1,095
+  $ 1.0M                              $   5M      83.3%          2500      $  30,425    $1,095
+  $ 1.0M                              $  20M      95.2%          2857      $  34,771    $1,095
+  $ 5.0M                              $   1M      16.7%           500      $   6,085    $1,095
+  $ 5.0M                              $   5M      50.0%          1500      $  18,255    $1,095
+  $ 5.0M                              $  20M      80.0%          2400      $  29,208    $1,095
+
+== Part 4: sybil lend-back loop vs Leg A (launch scale: $454K/yr safe interest, 24.3K MBRN/yr) ==
+  recapture 60% of interest (Disco 20% + spread 20%): loop breaks even at MBRN $7.48; +lender points lowers it further
+  recapture 70% of interest (Disco 20% + spread 10%): loop breaks even at MBRN $5.61; +lender points lowers it further
+  recapture 80% of interest (Disco 20% + spread 0%): loop breaks even at MBRN $3.74; +lender points lowers it further
+  equilibrium at rho=80%, MBRN $5: wash interest $154K/yr -> 25% of Leg A to the loop
+  equilibrium at rho=80%, MBRN $10: wash interest $761K/yr -> 63% of Leg A to the loop

@@ -1,0 +1,22 @@
+== normal: true sigma 70%, 30d drift +0%, sigma_used 75% locked ==
+ LTV0   d0    S0  | mean credit share: fair   P(claim only)  D(daily)  H(hourly bot)  PG(passive+griefer) | P: p10/p90  P(zero)  | PG P(zero)
+ 0.45  4.21  1.00 |        0.978   0.940          0.974     0.977          0.950              | 0.80/1.00   0.9%   |  0.0%
+ 0.55  3.01  1.00 |        0.803   0.712          0.779     0.798          0.627              | 0.00/1.00  11.7%   |  0.0%
+ 0.60  2.41  0.70 |        0.616   0.448          0.579     0.609          0.346              | 0.00/0.70  20.7%   |  0.0%
+ 0.65  1.81  0.40 |        0.417   0.231          0.380     0.409          0.132              | 0.00/0.40  33.4%   |  0.0%
+ 0.70  1.20  0.10 |        0.234   0.050          0.204     0.228          0.012              | 0.00/0.10  48.6%   |  0.2%
+== crash-month: true sigma 100%, 30d drift -30%, sigma_used 75% locked ==
+ LTV0   d0    S0  | mean credit share: fair   P(claim only)  D(daily)  H(hourly bot)  PG(passive+griefer) | P: p10/p90  P(zero)  | PG P(zero)
+ 0.45  4.21  1.00 |        0.784   0.519          0.762     0.780          0.688              | 0.00/1.00  32.1%   |  0.0%
+ 0.55  3.01  1.00 |        0.502   0.255          0.465     0.495          0.338              | 0.00/1.00  58.9%   |  0.0%
+ 0.60  2.41  0.70 |        0.334   0.136          0.296     0.327          0.156              | 0.00/0.70  71.6%   |  0.0%
+ 0.65  1.81  0.40 |        0.193   0.059          0.162     0.187          0.051              | 0.00/0.40  81.1%   |  0.0%
+ 0.70  1.20  0.10 |        0.109   0.014          0.087     0.104          0.003              | 0.00/0.10  85.9%   |  2.8%
+
+Post partial-liquidation (restore to B=0.77): d=0.36 S=0.00
+  to reach S>0 (LTV<=0.717): repay 6.9% of remaining debt, or add 7.4% collateral
+  to reach S=1 (LTV<=0.551): repay 28.5% of remaining debt, or add 39.8% collateral
+Epoch roll of EWMA sigma (no stress leg), LTV 0.55: median |dS| 0.000  p90 0.000  max 0.072
+Epoch roll of EWMA sigma (no stress leg), LTV 0.6: median |dS| 0.081  p90 0.157  max 0.202
+Epoch roll of EWMA sigma (no stress leg), LTV 0.65: median |dS| 0.070  p90 0.124  max 0.154
+sigma_used epochs range: 0.58-0.79

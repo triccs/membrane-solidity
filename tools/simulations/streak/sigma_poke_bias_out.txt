@@ -1,0 +1,11 @@
+true sigma 0.70; mean over 8 seeds of final EWMA (2y); attacker is the only poker
+  weight=sample mode=honest maxwait=   0: 0.691 (0.637-0.748)
+  weight=sample mode=down   maxwait=  96: 0.506 (0.404-0.600)
+  weight=sample mode=down   maxwait= inf: 0.337 (0.268-0.493)
+  weight=sample mode=up     maxwait=  96: 0.857 (0.797-0.927)
+  weight=sample mode=up     maxwait= inf: 0.738 (0.700-0.798)
+  weight=time   mode=honest maxwait=   0: 0.691 (0.637-0.748)
+  weight=time   mode=down   maxwait=  96: 0.689 (0.461-0.818)
+  weight=time   mode=down   maxwait= inf: 0.310 (0.291-0.331)
+  weight=time   mode=up     maxwait=  96: 0.685 (0.580-0.777)
+  weight=time   mode=up     maxwait= inf: 0.852 (0.700-1.036)

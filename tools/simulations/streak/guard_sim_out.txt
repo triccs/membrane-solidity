@@ -1,0 +1,98 @@
+Guard vs points | N=400 positions, ETH-like collateral, book $20.00M, hourly x 365d, seeds=(1, 2, 3, 4, 5, 6)
+All market/behaviour inputs are ASSUMPTIONS; constants cite code (header).
+Guard: trigger 0.78, target 0.72, keeper bonus 0.5% + slippage 0.3%, keeper miss 10%/h; maxLTV 0.8, B 0.77, immediate 0.832, W 0.72
+
+== W. World (mean of seeds) ==
+  normal vol-window open 8.8%  windows/yr 178  1y return +43%  max drawdown -46%
+  crash  vol-window open 10.6%  windows/yr 222  1y return -11%  max drawdown -58%
+
+== A. Mechanical effect of an opt-in pre-committed guard (no points; mean of seeds) ==
+  regime | adoption | liq ev | liq pos | full | liq vol | borrower liq loss | guard cost | borrower net | bad debt | owner liq fee | Disco 20%int-bad | guard fires | guard delev $
+  normal | NONE (no guard)              |   1080 | 138.5 | 124.0 |  $9.94M |  $532.9K |      $0 |  $532.9K (+0%) |      $0 |  $99.4K |   $98.4K |     0 |      $0
+  normal | guard 25% random             |    802 | 105.3 |  93.2 |  $7.38M |  $396.5K |  $21.6K |  $418.1K (-22%) |      $0 |  $73.8K |   $97.5K |  1056 |  $2.70M
+  normal | guard 50% random             |    529 |  70.5 |  63.8 |  $4.38M |  $236.2K |  $47.2K |  $283.4K (-47%) |      $0 |  $43.8K |   $95.9K |  2064 |  $5.90M
+  normal | guard 100%                   |      0 |   0.0 |   0.0 |      $0 |       $0 |  $86.3K |   $86.3K (-84%) |      $0 |      $0 |   $93.6K |  4159 | $10.79M
+  normal | guard: careful+average only  |   1070 | 130.3 | 123.5 |  $9.79M |  $525.1K |   $6.7K |  $531.8K (-0%) |      $0 |  $97.9K |   $96.9K |    83 | $836.0K
+  normal | guard default-on, opt-outs   |    245 |  35.2 |  29.2 |  $1.89M |  $102.3K |  $67.8K |  $170.1K (-68%) |      $0 |  $18.9K |   $95.2K |  2984 |  $8.48M
+
+  crash  | NONE (no guard)              |   1245 | 235.3 | 179.2 | $12.52M |  $778.5K |      $0 |  $778.5K (+0%) |  $36.9K | $125.0K |   $36.5K |     0 |      $0
+  crash  | guard 25% random             |    940 | 188.7 | 141.5 |  $9.37M |  $588.2K |  $26.1K |  $614.3K (-21%) |  $31.1K |  $93.5K |   $41.6K |  1217 |  $3.27M
+  crash  | guard 50% random             |    636 | 136.8 | 102.0 |  $5.87M |  $375.3K |  $56.1K |  $431.4K (-45%) |  $18.0K |  $58.6K |   $53.4K |  2423 |  $7.01M
+  crash  | guard 100%                   |     39 |  33.7 |  24.5 | $311.2K |   $27.5K | $103.3K |  $130.8K (-83%) |    $442 |   $3.1K |   $69.5K |  4923 | $12.92M
+  crash  | guard: careful+average only  |   1008 | 144.7 | 133.5 |  $9.93M |  $576.3K |  $24.5K |  $600.7K (-23%) |  $25.4K |  $99.1K |   $47.3K |   370 |  $3.06M
+  crash  | guard default-on, opt-outs   |    371 |  99.5 |  71.8 |  $3.25M |  $216.0K |  $77.3K |  $293.3K (-62%) |   $8.1K |  $32.5K |   $62.8K |  3516 |  $9.67M
+
+== B. Guard value by borrower type: (liq loss avoided - guard cost) per $ of avg debt, per year ==
+  regime  type      positions  liq-pos off/on   value/debt-yr   vs 5K bucket at $1 (per $ debt-yr, whole book)
+  normal  careful          98    0.0 /  0.0         +0.00%   0.40%
+  normal  average         142    8.2 /  0.0         +0.02%   0.40%
+  normal  levered         100  100.3 /  0.0        +23.51%   0.40%
+  normal  passive          60   30.0 /  0.0         +4.57%   0.40%
+  crash   careful          98    1.0 /  0.0         +0.04%   0.53%
+  crash   average         142   98.0 /  8.3         +4.20%   0.53%
+  crash   levered         100  100.3 / 21.3        +28.29%   0.53%
+  crash   passive          60   36.0 /  4.0         +5.67%   0.53%
+
+== C. Who each points design pays (mechanical, no behavioural response; mean of seeds) ==
+  shares of each design's weight going to positions that: never crossed W (safe anyway) / crossed W, never liquidated / liquidated at least once
+  normal no guard   t0    safe 57.3% | crossed 31.7% | liquidated 11.0%   liquidation-driven share of T0 weight 0.0%
+  normal no guard   t0x   safe 57.3% | crossed 31.7% | liquidated 11.0%
+  normal no guard   tc    safe  0.0% | crossed 37.6% | liquidated 62.4%
+  normal no guard   t1    safe 66.9% | crossed 22.8% | liquidated 10.2%
+  normal guard 100% t0    safe 27.3% | crossed 72.7% | liquidated  0.0%   liquidation-driven share of T0 weight 0.0%
+  normal guard 100% t0x   safe 27.3% | crossed 72.7% | liquidated  0.0%
+  normal guard 100% tc    safe  0.0% | crossed 100.0% | liquidated  0.0%
+  normal guard 100% t1    safe 68.0% | crossed 32.0% | liquidated  0.0%
+
+  crash  no guard   t0    safe 51.3% | crossed 24.1% | liquidated 24.6%   liquidation-driven share of T0 weight 1.4%
+  crash  no guard   t0x   safe 52.0% | crossed 24.5% | liquidated 23.5%
+  crash  no guard   tc    safe  0.0% | crossed 36.3% | liquidated 63.7%
+  crash  no guard   t1    safe 47.4% | crossed 20.3% | liquidated 32.3%
+  crash  guard 100% t0    safe 21.6% | crossed 65.3% | liquidated 13.1%   liquidation-driven share of T0 weight 1.4%
+  crash  guard 100% t0x   safe 21.9% | crossed 66.2% | liquidated 11.9%
+  crash  guard 100% tc    safe  0.0% | crossed 82.2% | liquidated 17.8%
+  crash  guard 100% t1    safe 48.0% | crossed 46.7% | liquidated  5.3%
+
+== D. Cure credit (TC) farm economics: organic weight, per-$ reward, farm break-even ==
+  normal no guard   organic TC weight/epoch   $17.1K  MBRN $0.25 reward per credited $  7.33%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  normal no guard   organic TC weight/epoch   $17.1K  MBRN $1.0  reward per credited $ 29.32%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  normal no guard   organic TC weight/epoch   $17.1K  MBRN $5.0  reward per credited $ 146.59%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  normal guard 100% organic TC weight/epoch   $57.3K  MBRN $0.25 reward per credited $  2.18%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  normal guard 100% organic TC weight/epoch   $57.3K  MBRN $1.0  reward per credited $  8.72%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  normal guard 100% organic TC weight/epoch   $57.3K  MBRN $5.0  reward per credited $ 43.61%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  no guard   organic TC weight/epoch   $29.0K  MBRN $0.25 reward per credited $  4.30%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  no guard   organic TC weight/epoch   $29.0K  MBRN $1.0  reward per credited $ 17.21%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  no guard   organic TC weight/epoch   $29.0K  MBRN $5.0  reward per credited $ 86.07%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  guard 100% organic TC weight/epoch  $115.3K  MBRN $0.25 reward per credited $  1.08%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  guard 100% organic TC weight/epoch  $115.3K  MBRN $1.0  reward per credited $  4.33%  (guard-path farm cost 0.8%/$: PROFITABLE)
+  crash  guard 100% organic TC weight/epoch  $115.3K  MBRN $5.0  reward per credited $ 21.67%  (guard-path farm cost 0.8%/$: PROFITABLE)
+
+== E. Guard sensitivity at 100% adoption (mean of seeds; NONE baseline in section A) ==
+  normal base: trig 0.78 tgt 0.72 bonus 0.5% miss 10% liq pos   0.0  liq vol      $0  borrower liq loss+guard cost   $86.3K  bad debt     $0  owner liq fee      $0  guard delev $10.79M
+  normal flaky keepers: miss 50%/h, liq wins 90%      liq pos  11.8  liq vol  $59.5K  borrower liq loss+guard cost   $88.8K  bad debt     $0  owner liq fee    $595  guard delev $10.66M
+  normal trigger at maxLTV (in band) 0.80             liq pos   3.3  liq vol   $6.8K  borrower liq loss+guard cost   $82.6K  bad debt     $0  owner liq fee     $68  guard delev $10.28M
+  normal shallow: trig 0.79 tgt 0.765 (~B)            liq pos   2.7  liq vol  $14.3K  borrower liq loss+guard cost   $84.7K  bad debt     $0  owner liq fee    $143  guard delev $10.48M
+  normal bonus 2%                                     liq pos   0.0  liq vol      $0  borrower liq loss+guard cost  $245.8K  bad debt     $0  owner liq fee      $0  guard delev $10.69M
+  crash  base: trig 0.78 tgt 0.72 bonus 0.5% miss 10% liq pos  33.7  liq vol $311.2K  borrower liq loss+guard cost  $130.8K  bad debt   $442  owner liq fee   $3.1K  guard delev $12.92M
+  crash  flaky keepers: miss 50%/h, liq wins 90%      liq pos 138.3  liq vol  $1.30M  borrower liq loss+guard cost  $209.6K  bad debt  $9.0K  owner liq fee  $13.0K  guard delev $11.83M
+  crash  trigger at maxLTV (in band) 0.80             liq pos  70.3  liq vol $547.9K  borrower liq loss+guard cost  $146.7K  bad debt  $3.2K  owner liq fee   $5.5K  guard delev $12.16M
+  crash  shallow: trig 0.79 tgt 0.765 (~B)            liq pos  73.8  liq vol $541.0K  borrower liq loss+guard cost  $142.6K  bad debt  $1.7K  owner liq fee   $5.4K  guard delev $12.17M
+  crash  bonus 2%                                     liq pos  33.7  liq vol $296.1K  borrower liq loss+guard cost  $323.1K  bad debt   $404  owner liq fee   $3.0K  guard delev $12.91M
+
+== F. Guard-gated cure credit (credit only on guard fires / guarded cures; no window test) ==
+  weight = collateral value x (LTV before - max(target, W)), part above W only. 'W-sitter' = a
+  farmer who parks at W with the guard and is paid on price-driven excursions to the trigger.
+  W-sitter direct cost per $ of weight: 2.92% (bonus+slippage only; missed rebound not counted)
+  normal adoption 100%       organic weight/epoch  $240.4K  MBRN $0.25 prize/$weight  0.52%  -> W-sitter entry until prize = cost: entrant share   0%
+  normal adoption 100%       organic weight/epoch  $240.4K  MBRN $1.0  prize/$weight  2.08%  -> W-sitter entry until prize = cost: entrant share   0%
+  normal adoption 100%       organic weight/epoch  $240.4K  MBRN $5.0  prize/$weight 10.40%  -> W-sitter entry until prize = cost: entrant share  72%
+  normal adoption default-on organic weight/epoch  $189.0K  MBRN $0.25 prize/$weight  0.66%  -> W-sitter entry until prize = cost: entrant share   0%
+  normal adoption default-on organic weight/epoch  $189.0K  MBRN $1.0  prize/$weight  2.65%  -> W-sitter entry until prize = cost: entrant share   0%
+  normal adoption default-on organic weight/epoch  $189.0K  MBRN $5.0  prize/$weight 13.23%  -> W-sitter entry until prize = cost: entrant share  78%
+  crash  adoption 100%       organic weight/epoch  $278.2K  MBRN $0.25 prize/$weight  0.45%  -> W-sitter entry until prize = cost: entrant share   0%
+  crash  adoption 100%       organic weight/epoch  $278.2K  MBRN $1.0  prize/$weight  1.80%  -> W-sitter entry until prize = cost: entrant share   0%
+  crash  adoption 100%       organic weight/epoch  $278.2K  MBRN $5.0  prize/$weight  8.99%  -> W-sitter entry until prize = cost: entrant share  68%
+  crash  adoption default-on organic weight/epoch  $208.9K  MBRN $0.25 prize/$weight  0.60%  -> W-sitter entry until prize = cost: entrant share   0%
+  crash  adoption default-on organic weight/epoch  $208.9K  MBRN $1.0  prize/$weight  2.39%  -> W-sitter entry until prize = cost: entrant share   0%
+  crash  adoption default-on organic weight/epoch  $208.9K  MBRN $5.0  prize/$weight 11.97%  -> W-sitter entry until prize = cost: entrant share  76%
+

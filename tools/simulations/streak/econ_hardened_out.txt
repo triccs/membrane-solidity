@@ -1,0 +1,55 @@
+== 1. Leg A rebate on SAFE UNCOVERED interest (S1 books; covered debt books 0 interest, Cdp.sol:5975-5996) ==
+ launch safe 80%: safe interest $288K | $0.25: rho  2.11% = APR 0.063%  $1: rho  8.45% = APR 0.253%  $5: rho 42.25% = APR 1.267% | Leg A > Disco 20% of same interest above MBRN $2.37
+ launch safe 95%: safe interest $342K | $0.25: rho  1.78% = APR 0.053%  $1: rho  7.12% = APR 0.213%  $5: rho 35.58% = APR 1.067% | Leg A > Disco 20% of same interest above MBRN $2.81
+ growth safe 80%: safe interest $2,560K | $1: rho  0.95% = APR 0.038%  $4: rho  3.80% = APR 0.152%  $8: rho  7.60% = APR 0.304% | Leg A > Disco 20% of same interest above MBRN $21.04
+ growth safe 95%: safe interest $3,040K | $1: rho  0.80% = APR 0.032%  $4: rho  3.20% = APR 0.128%  $8: rho  6.40% = APR 0.256% | Leg A > Disco 20% of same interest above MBRN $24.99
+ mature safe 80%: safe interest $10,800K | $2: rho  0.45% = APR 0.020%  $8: rho  1.80% = APR 0.081%  $20: rho  4.51% = APR 0.203% | Leg A > Disco 20% of same interest above MBRN $88.77
+ mature safe 95%: safe interest $12,825K | $2: rho  0.38% = APR 0.017%  $8: rho  1.52% = APR 0.068%  $20: rho  3.79% = APR 0.171% | Leg A > Disco 20% of same interest above MBRN $105.41
+  (design used harness $567K x 80% -> $3.7 threshold; on S1 launch the threshold is ~$2.0-2.4)
+
+== 2. Private gradient vs Leg A gradient (WETH, maxLTV 0.80, passive borrower, collateral C=1) ==
+ sigma_used 70%
+  LTV 0.500: d 3.87 S 1.00 | P(touch line) 30d  1.9% 1y 50.2% | E[liq loss]/yr 0.471% of C (1 event, LGD 1.9% of debt)
+  LTV 0.567: d 3.00 S 1.00 | P(touch line) 30d  8.6% 1y 62.3% | E[liq loss]/yr 0.662% of C (1 event, LGD 1.9% of debt)
+  LTV 0.600: d 2.58 S 0.79 | P(touch line) 30d 15.2% 1y 68.1% | E[liq loss]/yr 0.766% of C (1 event, LGD 1.9% of debt)
+  LTV 0.650: d 1.93 S 0.47 | P(touch line) 30d 30.1% 1y 76.7% | E[liq loss]/yr 0.934% of C (1 event, LGD 1.9% of debt)
+  LTV 0.700: d 1.29 S 0.14 | P(touch line) 30d 50.6% 1y 84.9% | E[liq loss]/yr 1.114% of C (1 event, LGD 1.9% of debt)
+  LTV 0.722: d 1.01 S 0.00 | P(touch line) 30d 60.9% 1y 88.3% | E[liq loss]/yr 1.196% of C (1 event, LGD 1.9% of debt)
+  rho 5.4%: moving 0.70 -> 0.60 earns Leg A +0.080% of C/yr vs liquidation-cost saving +0.348%/yr (lower bound, 1 event) -> points add 23% to the private incentive
+  rho 8.4%: moving 0.70 -> 0.60 earns Leg A +0.125% of C/yr vs liquidation-cost saving +0.348%/yr (lower bound, 1 event) -> points add 36% to the private incentive
+  rho 27.0%: moving 0.70 -> 0.60 earns Leg A +0.402% of C/yr vs liquidation-cost saving +0.348%/yr (lower bound, 1 event) -> points add 116% to the private incentive
+ sigma_used 80%
+  LTV 0.500: d 3.38 S 1.00 | P(touch line) 30d  4.0% 1y 55.7% | E[liq loss]/yr 0.522% of C (1 event, LGD 1.9% of debt)
+  LTV 0.567: d 2.63 S 0.81 | P(touch line) 30d 13.3% 1y 66.7% | E[liq loss]/yr 0.709% of C (1 event, LGD 1.9% of debt)
+  LTV 0.600: d 2.26 S 0.63 | P(touch line) 30d 21.0% 1y 71.9% | E[liq loss]/yr 0.809% of C (1 event, LGD 1.9% of debt)
+  LTV 0.650: d 1.69 S 0.35 | P(touch line) 30d 36.5% 1y 79.5% | E[liq loss]/yr 0.969% of C (1 event, LGD 1.9% of debt)
+  LTV 0.700: d 1.13 S 0.06 | P(touch line) 30d 56.0% 1y 86.7% | E[liq loss]/yr 1.139% of C (1 event, LGD 1.9% of debt)
+  LTV 0.722: d 0.88 S 0.00 | P(touch line) 30d 65.5% 1y 89.8% | E[liq loss]/yr 1.216% of C (1 event, LGD 1.9% of debt)
+  rho 5.4%: moving 0.70 -> 0.60 earns Leg A +0.072% of C/yr vs liquidation-cost saving +0.329%/yr (lower bound, 1 event) -> points add 22% to the private incentive
+  rho 8.4%: moving 0.70 -> 0.60 earns Leg A +0.112% of C/yr vs liquidation-cost saving +0.329%/yr (lower bound, 1 event) -> points add 34% to the private incentive
+  rho 27.0%: moving 0.70 -> 0.60 earns Leg A +0.359% of C/yr vs liquidation-cost saving +0.329%/yr (lower bound, 1 event) -> points add 109% to the private incentive
+
+== 3. Disco P&L from harness K (Disco 20% of dInterest - dBadDebt; MBRN cost at $1) ==
+ T2  sigma line (down only)                       normal  +20.4K crash  -56.7K | breakeven crash share   26% | E@20% crash $ +5.0K vs MBRN out $60K | extra interest per $1 extra crash bad debt 0.54 (Disco needs 5.00)
+ T2u sigma line + lever-up (design #9 accepts)    normal  +22.3K crash  -60.3K | breakeven crash share   27% | E@20% crash $ +5.8K vs MBRN out $60K | extra interest per $1 extra crash bad debt 0.56 (Disco needs 5.00)
+ T4  LTV-gated action credit (~Leg B WITH a gate) normal   +6.8K crash  -21.2K | breakeven crash share   24% | E@20% crash $ +1.2K vs MBRN out $53K | extra interest per $1 extra crash bad debt 1.38 (Disco needs 5.00)
+ T0  today's machine                              normal   -9.5K crash  -10.2K | breakeven crash share  nan% | E@20% crash $ -9.7K vs MBRN out $61K | extra interest per $1 extra crash bad debt inf (Disco needs 5.00)
+
+== 4. Leg B farm: COVERED debt (0% carry, Cdp.sol:5975-5996; CARRY-SPINE §4) cycled cross-epoch ==
+  Leg B as specified: no LTV gate, no coverage exclusion; netting is within-epoch, so alternate 2 positions/wallets
+  organic $    76K/epoch | F $0.25M: share  77% yield 11.20%@$1  56.0%@$5 | F $1.00M: share  93% yield  3.39%@$1  17.0%@$5 | F $5.00M: share  99% yield  0.72%@$1   3.6%@$5
+  organic $   134K/epoch | F $0.25M: share  65% yield  9.51%@$1  47.5%@$5 | F $1.00M: share  88% yield  3.22%@$1  16.1%@$5 | F $5.00M: share  97% yield  0.71%@$1   3.6%@$5
+  organic $   500K/epoch | F $0.25M: share  33% yield  4.87%@$1  24.3%@$5 | F $1.00M: share  67% yield  2.43%@$1  12.2%@$5 | F $5.00M: share  91% yield  0.66%@$1   3.3%@$5
+  organic $ 2,000K/epoch | F $0.25M: share  11% yield  1.62%@$1   8.1%@$5 | F $1.00M: share  33% yield  1.22%@$1   6.1%@$5 | F $5.00M: share  71% yield  0.52%@$1   2.6%@$5
+  Design's cycle-cost claim '30 days of interest, 0.33% at 4%' is 0 for covered debt; the farm's only cost is gas + venue in/out.
+
+== 5. Checkpoint economics (Leg A needs full checkpoints; min-endpoint rule) ==
+  L2 ~$0.05       debt $   5K: Leg A $   10.8/yr at $1 vs weekly checkpoints $   2.6/yr -> net     +8.2
+  L2 ~$0.05       debt $  50K: Leg A $  108.0/yr at $1 vs weekly checkpoints $   2.6/yr -> net   +105.4
+  L2 ~$0.05       debt $ 500K: Leg A $ 1080.0/yr at $1 vs weekly checkpoints $   2.6/yr -> net  +1077.4
+  L1 5 gwei ~$2   debt $   5K: Leg A $   10.8/yr at $1 vs weekly checkpoints $ 104.0/yr -> net    -93.2
+  L1 5 gwei ~$2   debt $  50K: Leg A $  108.0/yr at $1 vs weekly checkpoints $ 104.0/yr -> net     +4.0
+  L1 5 gwei ~$2   debt $ 500K: Leg A $ 1080.0/yr at $1 vs weekly checkpoints $ 104.0/yr -> net   +976.0
+  L1 20 gwei ~$8  debt $   5K: Leg A $   10.8/yr at $1 vs weekly checkpoints $ 416.0/yr -> net   -405.2
+  L1 20 gwei ~$8  debt $  50K: Leg A $  108.0/yr at $1 vs weekly checkpoints $ 416.0/yr -> net   -308.0
+  L1 20 gwei ~$8  debt $ 500K: Leg A $ 1080.0/yr at $1 vs weekly checkpoints $ 416.0/yr -> net   +664.0

@@ -1,0 +1,29 @@
+UX/fairness lens on guard+co-pay | reuses guard_sim.py worlds; all inputs ASSUMPTIONS
+
+===== normal (mean over 6 seeds unless stated) =====
+  [1] default-on, sim pricing (spot)          : guarded positions  251.7  guarded AND liquidated    0.0 ( 0.0%)  of which guard had fired before/around  0.0%  by type: average 0%, careful 0%, levered 0%, passive 0%
+  [1] default-on, spec: oracle-priced in-kind : guarded positions  251.7  guarded AND liquidated   10.3 ( 4.1%)  of which guard had fired before/around 100.0%  by type: average 0%, careful 0%, levered 15%, passive 0%
+  [2] fires 2984/yr; price higher 24h later 48%, 7d later 46%; no counterfactual liquidation within 7d 78%, within 30d 71% ($1.67M/yr of $8.48M debt-repaid by fires)
+      fired positions 114; never liquidated all year without the guard: 11 (9%); median share of debt repaid per fire 29.4%
+  [3] co-pay at MBRN $1, 5K/epoch, default-on: per-$weight prize by epoch min 0.41% med 10.13% max 12668.82%; bucket / that epoch's total guard cost min 14% med 337% max 430524%; epochs with zero fires 0
+      per-fire co-pay / own fire cost: p10 21% median 197% p90 6204% max 4431x
+      sharpest-48h-drawdown epoch per seed: coverage 110%, 323%, 18%, 38%, 37%, 37% | fires 458, 372, 366, 197, 181, 342
+  [4] sim default-on (levered keep 70%) : liquidated positions   35.2 vs none  138.5; borrower liq loss+guard cost -68%
+  [4] levered keep 20%                  : liquidated positions   86.2 vs none  138.5; borrower liq loss+guard cost -31%
+  [4] levered keep 0%                   : liquidated positions  104.8 vs none  138.5; borrower liq loss+guard cost -17%
+  [5] fires per guarded position-year: average 0.5, careful 0.0, levered 36.2, passive 7.0
+      forced debt repaid by liquidation+guard: none $9.94M vs default-on $10.36M/yr
+
+===== crash (mean over 6 seeds unless stated) =====
+  [1] default-on, sim pricing (spot)          : guarded positions  251.7  guarded AND liquidated   24.8 ( 9.9%)  of which guard had fired before/around 99.3%  by type: average 7%, careful 0%, levered 22%, passive 7%
+  [1] default-on, spec: oracle-priced in-kind : guarded positions  251.7  guarded AND liquidated  124.3 (49.4%)  of which guard had fired before/around 89.8%  by type: average 40%, careful 1%, levered 98%, passive 43%
+  [2] fires 3516/yr; price higher 24h later 42%, 7d later 40%; no counterfactual liquidation within 7d 80%, within 30d 75% ($1.89M/yr of $9.67M debt-repaid by fires)
+      fired positions 174; never liquidated all year without the guard: 13 (8%); median share of debt repaid per fire 29.7%
+  [3] co-pay at MBRN $1, 5K/epoch, default-on: per-$weight prize by epoch min 0.41% med 26.98% max 1455753.32%; bucket / that epoch's total guard cost min 14% med 919% max 49447322%; epochs with zero fires 0
+      per-fire co-pay / own fire cost: p10 18% median 90% p90 31936% max 502804x
+      sharpest-48h-drawdown epoch per seed: coverage 34%, 33%, 82%, 15%, 25%, 14% | fires 854, 690, 1369, 443, 651, 1352
+  [4] sim default-on (levered keep 70%) : liquidated positions   99.5 vs none  235.3; borrower liq loss+guard cost -62%
+  [4] levered keep 20%                  : liquidated positions  139.8 vs none  235.3; borrower liq loss+guard cost -36%
+  [4] levered keep 0%                   : liquidated positions  153.5 vs none  235.3; borrower liq loss+guard cost -26%
+  [5] fires per guarded position-year: average 2.5, careful 0.0, levered 39.1, passive 10.0
+      forced debt repaid by liquidation+guard: none $12.52M vs default-on $12.92M/yr

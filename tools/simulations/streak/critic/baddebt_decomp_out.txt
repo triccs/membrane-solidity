@@ -1,0 +1,26 @@
+Vb {'T1': 0.003846386016888153, 'T2': 0.003841687463920021, 'T4': 0.007017605556882728}
+== T1 crash, sum over 8 seeds; key=(type, mover) ==
+type mover  n  dBad(sum/8)  dInt(sum/8)  bad0(sum/8) fullpre_saved  trig_lowered
+('average', -1) 8 0 -3 0 0 8
+('average', 0) 1320 0 0 27183 0 0
+('average', 2) 50 0 -25 0 0 50
+('careful', 0) 1033 0 0 0 0 0
+('levered', -1) 257 21027 5228 5468 59 257
+('levered', 0) 109 0 0 4057 0 0
+('levered', 2) 661 36669 10204 16642 152 661
+('passive', 0) 562 0 0 7087 0 0
+total dBad/seed 57696
+positions with bad up / down: 344 78
+== T2 crash, sum over 8 seeds; key=(type, mover) ==
+type mover  n  dBad(sum/8)  dInt(sum/8)  bad0(sum/8) fullpre_saved  trig_lowered
+('average', -1) 63 -228 7275 8535 0 63
+('average', 0) 1139 0 0 4198 0 0
+('average', 2) 176 -1713 7050 14450 0 176
+('careful', 0) 1033 0 0 0 0 0
+('levered', -1) 73 -2075 3403 6680 20 73
+('levered', 0) 41 0 0 0 0 0
+('levered', 2) 913 67485 16331 19487 215 913
+('passive', 0) 562 0 0 7087 0 0
+total dBad/seed 63468
+positions with bad up / down: 411 160
+done baddebt_decomp

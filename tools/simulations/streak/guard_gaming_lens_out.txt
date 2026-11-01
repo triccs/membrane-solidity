@@ -1,0 +1,43 @@
+== 1. Launch config: self-keeper flash loop (no attribution; per-position cap absent or sampled at fire) ==
+  loop = borrow to trigger (borrow gate is avgMaxLtv, Cdp.sol:1920-1923) -> fire as own keeper (bonus is a
+  self-transfer; in-kind settlement has no AMM leg) -> redeposit collateral -> repeat. Debt lives intra-tx: no interest.
+  gas/loop 1.0M loops/tx 30 gas 20gwei  coll $   1M  weight $  2.10M  share  91.7%  tx cost $  1,800  cost/$weight 0.0857%  profit/epoch @$0.25 $   -653 @$1 $  2,787 @$5 $  21,136
+  gas/loop 1.0M loops/tx 30 gas 20gwei  coll $  10M  weight $ 21.00M  share  99.1%  tx cost $  1,800  cost/$weight 0.0086%  profit/epoch @$0.25 $   -561 @$1 $  3,155 @$5 $  22,977
+  gas/loop 1.0M loops/tx 30 gas  2gwei  coll $   1M  weight $  2.10M  share  91.7%  tx cost $    180  cost/$weight 0.0086%  profit/epoch @$0.25 $    967 @$1 $  4,407 @$5 $  22,756
+  gas/loop 1.0M loops/tx 30 gas  2gwei  coll $  10M  weight $ 21.00M  share  99.1%  tx cost $    180  cost/$weight 0.0009%  profit/epoch @$0.25 $  1,059 @$1 $  4,775 @$5 $  24,597
+  gas/loop 1.5M loops/tx 20 gas 20gwei  coll $   1M  weight $  1.40M  share  88.1%  tx cost $  1,800  cost/$weight 0.1286%  profit/epoch @$0.25 $   -699 @$1 $  2,605 @$5 $  20,226
+  gas/loop 1.5M loops/tx 20 gas 20gwei  coll $  10M  weight $ 14.00M  share  98.7%  tx cost $  1,800  cost/$weight 0.0129%  profit/epoch @$0.25 $   -567 @$1 $  3,133 @$5 $  22,867
+  gas/loop 1.5M loops/tx 20 gas  2gwei  coll $   1M  weight $  1.40M  share  88.1%  tx cost $    180  cost/$weight 0.0129%  profit/epoch @$0.25 $    921 @$1 $  4,225 @$5 $  21,846
+  gas/loop 1.5M loops/tx 20 gas  2gwei  coll $  10M  weight $ 14.00M  share  98.7%  tx cost $    180  cost/$weight 0.0013%  profit/epoch @$0.25 $  1,053 @$1 $  4,753 @$5 $  24,487
+  Cost is flat in collateral size (flash collateral works: no same-block guard in Cdp; withdraw only needs
+  requireWithdrawAllowed + isPriceSafe, Cdp.sol:1655-1661). One tx per epoch takes 90-99% of the bucket.
+
+== 2. Hardened config: self-keeping W-sitter (attribution ON, cap 10% of collateral value per epoch) ==
+  Farmer parks at W-0.1pp, self-fires when TWAP-LTV >= trigger (credit V*(min(L,M)-max(tgt,W)), price-driven so
+  attribution passes), redeposits, and after any rise re-borrows to W-0.1pp + checkpoint() (allowed: LTV < W).
+  trigger 0.79 sigma 70% : weight per $ collateral per epoch  uncapped 29.09%  capped  9.84%  cap binds 96.9% of epochs  self-actions/epoch  41.0
+  trigger 0.79 sigma 112%: weight per $ collateral per epoch  uncapped 62.97%  capped 10.00%  cap binds 100.0% of epochs  self-actions/epoch  74.1
+  trigger 0.76 sigma 70% : weight per $ collateral per epoch  uncapped 39.44%  capped 10.00%  cap binds 100.0% of epochs  self-actions/epoch  62.4
+  trigger 0.76 sigma 112%: weight per $ collateral per epoch  uncapped 83.80%  capped 10.00%  cap binds 100.0% of epochs  self-actions/epoch 111.1
+  organic default-on weight per $ collateral per epoch ~ 0.55% ($189K / ~$34.7M collateral at mean LTV 0.577, assumed)
+  => a W-sitter earns ~18x organic weight per $ of collateral (trigger 0.79, sigma 70%).
+  Single self-keeping W-sitter (trigger 0.79, sigma 70%, capped), gas = actions x 0.6M gas, ETH $3k:
+    collateral $   2M gas 20gwei: weight $   197K/epoch  bucket share 51.0%  gas $ 1,475/epoch  cost/$weight 0.750%  MBRN/epoch  2550  breakeven MBRN $0.578
+    collateral $   2M gas  2gwei: weight $   197K/epoch  bucket share 51.0%  gas $   148/epoch  cost/$weight 0.075%  MBRN/epoch  2550  breakeven MBRN $0.058
+    collateral $  10M gas 20gwei: weight $   984K/epoch  bucket share 83.9%  gas $ 1,475/epoch  cost/$weight 0.150%  MBRN/epoch  4194  breakeven MBRN $0.352
+    collateral $  10M gas  2gwei: weight $   984K/epoch  bucket share 83.9%  gas $   148/epoch  cost/$weight 0.015%  MBRN/epoch  4194  breakeven MBRN $0.035
+  Equilibrium entry (farmers enter until prize per $weight = cost per $weight; $10M positions):
+    covered debt (CS-1 zero interest, Cdp.sol:5085-5098), gas 20gwei MBRN $0.25: cost/$weight 0.150%  farm share  77.3%  farm collateral $    6.6M
+    covered debt (CS-1 zero interest, Cdp.sol:5085-5098), gas 20gwei MBRN $1.0 : cost/$weight 0.150%  farm share  94.3%  farm collateral $   32.0M
+    covered debt (CS-1 zero interest, Cdp.sol:5085-5098), gas 20gwei MBRN $5.0 : cost/$weight 0.150%  farm share  98.9%  farm collateral $  167.5M
+    uncovered debt at 4%/yr (interest counted as farm cost)        MBRN $0.25: cost/$weight 2.439%  farm share   0.0%  farm collateral $    0.0M
+    uncovered debt at 4%/yr (interest counted as farm cost)        MBRN $1.0 : cost/$weight 2.439%  farm share   7.8%  farm collateral $    0.2M
+    uncovered debt at 4%/yr (interest counted as farm cost)        MBRN $5.0 : cost/$weight 2.439%  farm share  81.6%  farm collateral $    8.5M
+
+== 3. Third-party keeper margin at fire, in-kind at 1h TWAP (minute paths, 1h arithmetic TWAP) ==
+  keeper margin = (1+bonus)*spot/TWAP - 1 - exit slippage(0.3%); bonus 0.5%. Fire events = TWAP falls 7.7%
+  (W 0.72 -> trigger 0.78) from the last reset level; reset after each fire or on any new TWAP high.
+  normal   fire events  187  keeper margin < 0 (rational abstain) 66.3%  median margin -0.16%  p10 -0.58%  spot>TWAP at fire (owner sells below spot) 17.1%
+  crash    fire events  435  keeper margin < 0 (rational abstain) 74.5%  median margin -0.41%  p10 -1.15%  spot>TWAP at fire (owner sells below spot) 16.1%
+  Liquidation keepers on the same position get a caller ramp up to 20% (LE :1553-1566) + LQ premiums,
+  so a keeper who is also a liquidator prefers to let a 0.78-0.80 position drift into liquidation.

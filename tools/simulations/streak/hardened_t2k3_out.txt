@@ -1,0 +1,14 @@
+== T2 as built: K=2, STB sigma 2% | V(T2) = 0.384% per in-buffer $-yr at $1 ==
+regime  response    base liqPos  dLiqPos  base bad  dBadDebt  dInterest ->inframarg  ->STB movers dn
+normal  med/$1/5K         136.5    -12.8        97       109     102.7K         93%    26%        17
+normal  high/$5/5K        136.5    -56.9        97       -97     208.7K         81%    23%       110
+crash   med/$1/5K         221.9     -1.6     60.4K     63.5K      34.1K         98%    33%        17
+crash   high/$5/5K        221.9     -1.9     60.4K     50.0K      64.1K         95%    32%       110
+
+== K=3 (ramp kink), STB floor 15% | V(T2) = 0.459% per in-buffer $-yr at $1 ==
+regime  response    base liqPos  dLiqPos  base bad  dBadDebt  dInterest ->inframarg  ->STB movers dn
+normal  med/$1/5K         136.5    -13.0        97       109     119.6K         85%    29%        40
+normal  high/$5/5K        136.5   -100.5        97       -97     207.9K         65%    23%       183
+crash   med/$1/5K         221.9    -10.2     60.4K     65.6K      58.2K         86%    34%        40
+crash   high/$5/5K        221.9    -34.9     60.4K    -50.6K     139.2K         73%    29%       183
+

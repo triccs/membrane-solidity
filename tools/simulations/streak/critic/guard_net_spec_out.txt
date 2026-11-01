@@ -1,0 +1,34 @@
+Borrower liq loss + guard cost (owner cost valued at spot), mean of seeds; change vs no guard
+== adoption 100% ==
+  normal no guard: $  532.9K  by type careful $0.0K average $7.8K levered $420.1K passive $105.1K
+  normal published (spot, keeper always fires), 0.5%  $   86.3K (-84%)  | careful +0%  average -14%  levered -85%  passive -85%
+  normal spec, lag only (L2-like), max 0.5%           $   47.9K (-91%)  | careful +0%  average -58%  levered -91%  passive -92%
+  normal spec, lag only (L2-like), max 2%             $   45.8K (-91%)  | careful +0%  average -57%  levered -92%  passive -92%
+  normal spec, lag+L1 gas, max 0.5%                   $  120.4K (-77%)  | careful +0%  average -48%  levered -76%  passive -86%
+  normal spec, lag+L1 gas, max 2%                     $   85.6K (-84%)  | careful +0%  average -37%  levered -84%  passive -89%
+  normal spec, lag+L1 gas, max 5%                     $   87.7K (-84%)  | careful +0%  average -34%  levered -83%  passive -89%
+  crash  no guard: $  778.5K  by type careful $1.9K average $217.0K levered $439.3K passive $120.3K
+  crash  published (spot, keeper always fires), 0.5%  $  130.8K (-83%)  | careful -80%  average -81%  levered -84%  passive -85%
+  crash  spec, lag only (L2-like), max 0.5%           $  244.8K (-69%)  | careful -7%  average -41%  levered -83%  passive -66%
+  crash  spec, lag only (L2-like), max 2%             $  153.1K (-80%)  | careful -91%  average -64%  levered -89%  passive -80%
+  crash  spec, lag+L1 gas, max 0.5%                   $  311.9K (-60%)  | careful -5%  average -38%  levered -71%  passive -62%
+  crash  spec, lag+L1 gas, max 2%                     $  199.4K (-74%)  | careful -86%  average -59%  levered -82%  passive -75%
+  crash  spec, lag+L1 gas, max 5%                     $  175.0K (-78%)  | careful -87%  average -66%  levered -81%  passive -85%
+
+== adoption default-on ==
+  normal no guard: $  532.9K  by type careful $0.0K average $7.8K levered $420.1K passive $105.1K
+  normal published (spot, keeper always fires), 0.5%  $  170.1K (-68%)  | careful +0%  average -4%  levered -65%  passive -85%
+  normal spec, lag only (L2-like), max 0.5%           $  139.8K (-74%)  | careful +0%  average -27%  levered -70%  passive -92%
+  normal spec, lag only (L2-like), max 2%             $  138.0K (-74%)  | careful +0%  average -26%  levered -70%  passive -92%
+  normal spec, lag+L1 gas, max 0.5%                   $  193.7K (-64%)  | careful +0%  average -21%  levered -59%  passive -86%
+  normal spec, lag+L1 gas, max 2%                     $  166.9K (-69%)  | careful +0%  average -17%  levered -65%  passive -89%
+  normal spec, lag+L1 gas, max 5%                     $  168.5K (-68%)  | careful +0%  average -16%  levered -64%  passive -89%
+  crash  no guard: $  778.5K  by type careful $1.9K average $217.0K levered $439.3K passive $120.3K
+  crash  published (spot, keeper always fires), 0.5%  $  293.3K (-62%)  | careful -76%  average -45%  levered -65%  passive -85%
+  crash  spec, lag only (L2-like), max 0.5%           $  368.4K (-53%)  | careful +1%  average -22%  levered -64%  passive -66%
+  crash  spec, lag only (L2-like), max 2%             $  301.1K (-61%)  | careful -80%  average -35%  levered -69%  passive -80%
+  crash  spec, lag+L1 gas, max 0.5%                   $  417.4K (-46%)  | careful +1%  average -21%  levered -55%  passive -62%
+  crash  spec, lag+L1 gas, max 2%                     $  334.4K (-57%)  | careful -79%  average -33%  levered -64%  passive -75%
+  crash  spec, lag+L1 gas, max 5%                     $  315.3K (-59%)  | careful -79%  average -37%  levered -64%  passive -85%
+
+exit 0

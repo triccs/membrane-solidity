@@ -1,0 +1,28 @@
+T1: debt at crash NONE $18.94M -> T1 $20.72M (+9.4%); levered debt $2.04M -> $3.82M (+87.8%); debt-wtd LTV 0.582 -> 0.591; bad $60.4K -> $118.1K; bad per $ debt-at-crash 31.9bp -> 57.0bp
+   seed 1: debt 14.67->15.72M  bad 55.3->68.3K
+   seed 2: debt 25.53->29.42M  bad 50.3->217.4K
+   seed 3: debt 16.72->17.70M  bad 43.3->92.5K
+   seed 4: debt 17.86->19.86M  bad 51.7->89.3K
+   seed 5: debt 20.28->21.55M  bad 69.2->86.0K
+   seed 6: debt 17.53->19.49M  bad 46.1->116.9K
+   seed 7: debt 14.27->15.60M  bad 103.7->155.8K
+   seed 8: debt 24.62->26.46M  bad 63.8->118.9K
+T2: debt at crash NONE $18.94M -> T2 $21.43M (+13.2%); levered debt $2.04M -> $4.24M (+108.0%); debt-wtd LTV 0.582 -> 0.593; bad $60.4K -> $123.9K; bad per $ debt-at-crash 31.9bp -> 57.8bp
+   seed 1: debt 14.67->15.87M  bad 55.3->78.3K
+   seed 2: debt 25.53->30.93M  bad 50.3->209.0K
+   seed 3: debt 16.72->18.98M  bad 43.3->104.0K
+   seed 4: debt 17.86->20.41M  bad 51.7->73.6K
+   seed 5: debt 20.28->21.97M  bad 69.2->90.1K
+   seed 6: debt 17.53->20.08M  bad 46.1->139.3K
+   seed 7: debt 14.27->16.07M  bad 103.7->190.8K
+   seed 8: debt 24.62->27.11M  bad 63.8->106.1K
+T4: debt at crash NONE $18.94M -> T4 $20.08M (+6.0%); levered debt $2.04M -> $3.06M (+50.2%); debt-wtd LTV 0.582 -> 0.588; bad $60.4K -> $89.7K; bad per $ debt-at-crash 31.9bp -> 44.7bp
+   seed 1: debt 14.67->15.47M  bad 55.3->49.0K
+   seed 2: debt 25.53->28.50M  bad 50.3->166.5K
+   seed 3: debt 16.72->17.27M  bad 43.3->55.6K
+   seed 4: debt 17.86->18.72M  bad 51.7->45.1K
+   seed 5: debt 20.28->21.03M  bad 69.2->68.1K
+   seed 6: debt 17.53->18.61M  bad 46.1->142.3K
+   seed 7: debt 14.27->15.01M  bad 103.7->88.1K
+   seed 8: debt 24.62->25.99M  bad 63.8->102.9K
+done exposure

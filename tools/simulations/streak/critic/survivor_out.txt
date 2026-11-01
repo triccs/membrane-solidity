@@ -1,0 +1,16 @@
+== T1 crash med/$1: dBad and dInterest per seed by pre-crash survival (epoch granularity) ==
+  alive in NONE / alive in T                    n/seed= 439.4  dBad/seed=    47141  dInt/seed=   11154
+  alive in NONE / dead in T                     n/seed=   0.1  dBad/seed=        0  dInt/seed=       1
+  dead-pre-crash in NONE / alive in T           n/seed=  26.4  dBad/seed=    10383  dInt/seed=    3715
+  dead-pre-crash in NONE / dead in T            n/seed=  34.1  dBad/seed=      172  dInt/seed=     534
+== T2 crash med/$1: dBad and dInterest per seed by pre-crash survival (epoch granularity) ==
+  alive in NONE / alive in T                    n/seed= 439.2  dBad/seed=    48892  dInt/seed=   28955
+  alive in NONE / dead in T                     n/seed=   0.2  dBad/seed=      -31  dInt/seed=       1
+  dead-pre-crash in NONE / alive in T           n/seed=  29.4  dBad/seed=    14436  dInt/seed=    4445
+  dead-pre-crash in NONE / dead in T            n/seed=  31.1  dBad/seed=      172  dInt/seed=     659
+== T4 crash med/$1: dBad and dInterest per seed by pre-crash survival (epoch granularity) ==
+  alive in NONE / alive in T                    n/seed= 438.1  dBad/seed=    20907  dInt/seed=   36746
+  alive in NONE / dead in T                     n/seed=   1.4  dBad/seed=     -201  dInt/seed=     -49
+  dead-pre-crash in NONE / alive in T           n/seed=  22.4  dBad/seed=     8187  dInt/seed=    2988
+  dead-pre-crash in NONE / dead in T            n/seed=  38.1  dBad/seed=      393  dInt/seed=     656
+done survivor

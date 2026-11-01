@@ -1,0 +1,18 @@
+1. satellite hook gas (excl. V2's existing observeMany oracle reads):
+   writes=4: steady 47,800  first-borrow 116,200
+   writes=5: steady 50,700  first-borrow 136,200
+   writes=6: steady 53,600  first-borrow 156,200
+2. weekly checkpoint break-even (Leg A = 24.3K MBRN/yr over ~$454K/yr safe interest; sibling harness)
+   MBRN $1: rebate 5.4%; ckpt 200k gas @20gwei=$12.00; break-even interest $11,642/yr = debt $291,062 @4%
+   MBRN $1: rebate 5.4%; ckpt 400k gas @20gwei=$24.00; break-even interest $23,285/yr = debt $582,123 @4%
+   MBRN $1: rebate 5.4%; ckpt 200k gas @2gwei=$1.20; break-even interest $1,164/yr = debt $29,106 @4%
+   MBRN $5: rebate 26.8%; ckpt 200k gas @20gwei=$12.00; break-even interest $2,328/yr = debt $58,212 @4%
+   MBRN $5: rebate 26.8%; ckpt 400k gas @20gwei=$24.00; break-even interest $4,657/yr = debt $116,425 @4%
+   MBRN $5: rebate 26.8%; ckpt 200k gas @2gwei=$1.20; break-even interest $233/yr = debt $5,821 @4%
+3. WETH sigma_used 0.75, LTV 0.60; line glides 0.80 -> 0.70 (two 5pp windows, LTV_GLIDE_PERIOD_S=14d), position untouched
+   line 0.80: d=2.41 S=0.70
+   line 0.75: d=1.93 S=0.46
+   line 0.70: d=1.38 S=0.19
+4. forfeit share s (design formula vs correct) for a position whose last hook was its opening borrow
+   borrow 100,000, liquidated 19,000, interest 1,000: design s=1.00, correct s=0.188
+   borrow 100,000, liquidated 5,000, interest 1,000: design s=1.00, correct s=0.050
