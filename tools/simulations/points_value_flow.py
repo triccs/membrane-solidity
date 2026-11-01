@@ -423,10 +423,10 @@ def section_emission_rules() -> str:
       PROP    E_t = c · R_t            (c calibrated so E = 330K at month 12)
       GROWTH  E_t = c_g · max(0, R_t − R_{t−1}) + floor  (pays for revenue growth;
               floor = the 200K curator-vested retention layer only)
-    Disco gets 16% of revenue (R13e); 50% of circulating MBRN is staked.
+    Disco gets 20% of revenue (owner ruling 2026-11-01; coded disco_ratio 20e16); 50% of circulating MBRN is staked.
     Revenue paths are ASSUMED shapes, not forecasts."""
     months = 72
-    disco_share, staked = 0.16, 0.5
+    disco_share, staked = 0.20, 0.5
 
     def path_growth_then_flat(m):   # $ revenue / epoch
         return 1e6 * min(m, 36) / 36 + 2e5
@@ -436,7 +436,7 @@ def section_emission_rules() -> str:
 
     paths = {"grow→flat": path_growth_then_flat, "grow→decline": path_growth_then_decline}
     out = ["## S9 — Emission rules capped by revenue (owner, 2026-10-03)\n",
-           "Same class split under every rule; only the TOTAL changes. Disco = 16% of "
+           "Same class split under every rule; only the TOTAL changes. Disco = 20% of "
            "revenue, 50% of circulating MBRN staked. Revenue paths are assumed shapes. "
            "Column = Disco $ earned per staked MBRN per year (the fundamental under "
            "MBRN, R13e).\n"]
@@ -465,7 +465,7 @@ def section_emission_rules() -> str:
     out.append("Read:\n"
                "- **No rule holds the per-MBRN Disco yield once revenue growth slows.** "
                "With issuance `E = c·R` and revenue growing at rate g, the yield settles "
-               "at `0.16·g / (staked·c)`: it is proportional to the GROWTH RATE, not to "
+               "at `0.20·g / (staked·c)`: it is proportional to the GROWTH RATE, not to "
                "the revenue level. A linear revenue ramp has a falling g, so the yield "
                "erodes even while revenue is still rising.\n"
                "- **PROP (∝ revenue level) is the worst here.** Calibrated at month 12, "

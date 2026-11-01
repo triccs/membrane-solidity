@@ -237,7 +237,7 @@ lender share is enough for liquidity.
 | R13b | **Working assumption: at 100% utilization, lenders will partially withdraw, and that trips the failing vaults.** So trips reveal recallability without a probe. | Recorded. Stress-tested below |
 | R13c | **The rate hike must be separate from redemption tripping**, but must still account for recallability. | Design below |
 | R13d | **Curator 300K stands.** Curators earn ~3–5% fees, so a points boost worth ~1% of AUM is a ~20% income lift. What matters is the share of protocol inflation, and that share only matters if it improves the product (retention) or makes the protocol money (liquidity). | Recorded |
-| R13e | **MBRN's revenue link is the Disco.** MBRN is the required Disco deposit asset, and the Disco receives ~16% of protocol revenue. The rest goes to lenders, with no buybacks. Expected flow: lenders sell earned MBRN, and Disco curators/managers buy it to raise their managed capacity. | Recorded |
+| R13e | **MBRN's revenue link is the Disco.** MBRN is the required Disco deposit asset, and the Disco receives ~16% of protocol revenue (**superseded 2026-11-01: 20%**, matching the coded `disco_ratio 20e16`). The rest goes to lenders, with no buybacks. Expected flow: lenders sell earned MBRN, and Disco curators/managers buy it to raise their managed capacity. | Recorded |
 | R13f | **Borrower bucket 50K → 5K.** Borrower points help the product only by de-risking (deleveraging into volatility to avoid liquidation), so the bucket stays on the debt-retired weight and shrinks. | `PointsSystemV2.BUDGET_BORROWER = 5_000e18`; sim updated. Steady state is now 330K/epoch (curators 300K = 91%), plus up to 50K acquisition |
 
 ### "Can a vault only be tripped once? Doesn't that cap the rate?" — yes, it is capped
@@ -410,7 +410,7 @@ The owner's rule: total emission scales with revenue; the class split does not. 
 | ∝ revenue **level** | **Worse.** Issuance scales with revenue, so supply reaches 42.6M by month 72 vs 23.8M for fixed buckets. Tying spend to revenue level scales dilution, it doesn't cap it |
 | ∝ revenue **growth** | Least bad, but the 200K retention floor alone still dilutes after growth stops |
 
-Algebra: with `E = c·R`, the per-MBRN Disco yield settles at `0.16·g/(staked·c)`. It is
+Algebra: with `E = c·R`, the per-MBRN Disco yield settles at `0.20·g/(staked·c)` (20% Disco share, ruled 2026-11-01). It is
 **proportional to the revenue growth rate g**. Holding it at maturity needs issuance → 0 (a
 decaying tail) or a revenue-funded sink. R13e rules out buybacks today.
 

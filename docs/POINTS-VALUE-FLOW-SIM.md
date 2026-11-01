@@ -156,26 +156,26 @@ Read:
 
 ## S9 — Emission rules capped by revenue (owner, 2026-10-03)
 
-Same class split under every rule; only the TOTAL changes. Disco = 16% of revenue, 50% of circulating MBRN staked. Revenue paths are assumed shapes. Column = Disco $ earned per staked MBRN per year (the fundamental under MBRN, R13e).
+Same class split under every rule; only the TOTAL changes. Disco = 20% of revenue, 50% of circulating MBRN staked. Revenue paths are assumed shapes. Column = Disco $ earned per staked MBRN per year (the fundamental under MBRN, R13e).
 
 **Revenue path: grow→flat**
 
 | rule | m12 | m36 | m60 | m72 | supply @ m72 |
 |---|---|---|---|---|---|
-| FIXED | $0.52 | $0.39 | $0.24 | $0.20 | 23.8M |
-| PROP | $0.73 | $0.29 | $0.14 | $0.11 | 42.6M |
-| GROWTH | $0.52 | $0.39 | $0.28 | $0.24 | 19.1M |
+| FIXED | $0.66 | $0.49 | $0.29 | $0.25 | 23.8M |
+| PROP | $0.92 | $0.37 | $0.17 | $0.14 | 42.6M |
+| GROWTH | $0.66 | $0.49 | $0.35 | $0.31 | 19.1M |
 
 **Revenue path: grow→decline**
 
 | rule | m12 | m36 | m60 | m72 | supply @ m72 |
 |---|---|---|---|---|---|
-| FIXED | $0.52 | $0.39 | $0.12 | $0.07 | 23.8M |
-| PROP | $0.73 | $0.29 | $0.08 | $0.05 | 32.8M |
-| GROWTH | $0.52 | $0.39 | $0.15 | $0.08 | 19.1M |
+| FIXED | $0.66 | $0.49 | $0.15 | $0.08 | 23.8M |
+| PROP | $0.92 | $0.37 | $0.10 | $0.06 | 32.8M |
+| GROWTH | $0.66 | $0.49 | $0.18 | $0.10 | 19.1M |
 
 Read:
-- **No rule holds the per-MBRN Disco yield once revenue growth slows.** With issuance `E = c·R` and revenue growing at rate g, the yield settles at `0.16·g / (staked·c)`: it is proportional to the GROWTH RATE, not to the revenue level. A linear revenue ramp has a falling g, so the yield erodes even while revenue is still rising.
+- **No rule holds the per-MBRN Disco yield once revenue growth slows.** With issuance `E = c·R` and revenue growing at rate g, the yield settles at `0.20·g / (staked·c)`: it is proportional to the GROWTH RATE, not to the revenue level. A linear revenue ramp has a falling g, so the yield erodes even while revenue is still rising.
 - **PROP (∝ revenue level) is the worst here.** Calibrated at month 12, issuance then grows with revenue (42.6M supply by m72 vs 23.8M fixed). Tying the total to revenue LEVEL does not cap dilution; it scales it.
 - **GROWTH (∝ revenue growth) is the least bad**, but the 200K/epoch retention floor alone still dilutes once growth stops.
 - **Holding per-MBRN yield at maturity requires issuance → 0 (a decaying tail) or a revenue-funded sink (burn/buyback).** R13e says no buybacks today, so the open choice is a tail schedule.
