@@ -6,6 +6,11 @@ on:
       - "contracts/lib/Math.sol"
       - "specs/lean/**"
       - ".github/workflows/lean.yml"
+      - "scripts/check-terminal-record-lean.py"
+      - "docs/experiments/carry-terminal-record-proof-20261031/**"
+
+permissions:
+  contents: read
 
 concurrency:
   group: lean-${{ github.ref }}
@@ -43,9 +48,16 @@ jobs:
           restore-keys: |
             lean-${{ runner.os }}-${{ steps.toolchain.outputs.version }}-
 
-      - name: lake build
-        working-directory: specs/lean
+      - name: Verify terminal-record controls then full lake build
         run: |
-          lean --version
-          lake --version
-          lake build
+          python3 scripts/check-terminal-record-lean.py \
+            --evidence-dir "$RUNNER_TEMP/terminal-record-lean-evidence"
+
+      - name: Retain Lean verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-record-lean-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/terminal-record-lean-evidence
+          if-no-files-found: warn
+          retention-days: 14

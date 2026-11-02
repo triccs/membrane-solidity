@@ -245,6 +245,21 @@ theorem later_different_demand_preserves_earlier_record
     put s later after earlier = s earlier := by
   simp [put, hDifferent]
 
+/-- Every field of an already terminal record survives a successful store step. -/
+theorem store_step_preserves_terminal_record (trust : Trust) (native : NativeChecks)
+    (s next : Store) (id : DemandId) (d : Demand)
+    (hExisting : s id = some d) (hTerminal : Terminal d.phase)
+    (h : StoreStep trust native s next) : next id = some d := by
+  cases h with
+  | atDemand key after hLocal =>
+      by_cases hKey : id = key
+      · subst key
+        rw [hExisting] at hLocal
+        have hAfter := terminal_phase_cannot_reopen trust native d after hTerminal hLocal
+        simp [put, hAfter]
+      · rw [later_different_demand_preserves_earlier_record s id key after hKey]
+        exact hExisting
+
 /-- Repeated admissions/operations cannot overwrite admitted facts at any key. -/
 theorem store_step_preserves_admission (trust : Trust) (native : NativeChecks)
     (s next : Store) (id : DemandId) (d : Demand)
@@ -276,5 +291,15 @@ theorem run_preserves_admission (trust : Trust) (native : NativeChecks)
       obtain ⟨nextDemand, hNext, hNextFacts⟩ :=
         store_step_preserves_admission trust native _ _ id middleDemand hMiddle step
       exact ⟨nextDemand, hNext, hNextFacts.trans hFacts⟩
+
+/-- Every field of an already terminal record survives any finite successful run. -/
+theorem run_preserves_terminal_record (trust : Trust) (native : NativeChecks)
+    (s next : Store) (id : DemandId) (d : Demand)
+    (hExisting : s id = some d) (hTerminal : Terminal d.phase)
+    (h : Run trust native s next) : next id = some d := by
+  induction h with
+  | refl => exact hExisting
+  | tail _ step ih =>
+      exact store_step_preserves_terminal_record trust native _ _ id d ih hTerminal step
 
 end MembraneSpec.Keeper.ScheduledWorkBinding
