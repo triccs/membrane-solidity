@@ -38,7 +38,8 @@ theorem fee_le_input
   -- (D * n) / D = n
   have hRhs : (DECIMAL_FRACTIONAL * n) / DECIMAL_FRACTIONAL = n :=
     Nat.mul_div_cancel_left n decimal_fractional_pos
-  linarith
+  rw [hRhs] at hDiv
+  exact hDiv
 
 /-- `fee + out == input` exactly. The floor-rounding residual lives entirely
     inside `fee`; the subtraction `input - fee` recovers the rest. -/

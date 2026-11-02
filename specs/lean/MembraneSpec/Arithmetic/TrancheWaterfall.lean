@@ -30,7 +30,7 @@ theorem waterfall_bounds
     juniorLoss amount jStaked ≤ jStaked ∧
     seniorLoss amount jStaked sStaked ≤ sStaked ∧
     juniorLoss amount jStaked + seniorLoss amount jStaked sStaked = amount := by
-  unfold juniorLoss seniorLoss
+  unfold seniorLoss juniorLoss
   refine ⟨?_, ?_, ?_⟩
   · -- min amount jStaked ≤ jStaked
     exact min_le_right _ _
@@ -40,18 +40,14 @@ theorem waterfall_bounds
     by_cases hj : amount ≤ jStaked
     · -- Case: junior absorbs everything.
       have h_min_j : min amount jStaked = amount := min_eq_left hj
-      have h_diff : amount - min amount jStaked = 0 := by
-        rw [h_min_j]; exact Nat.sub_self amount
-      rw [h_min_j, h_diff, Nat.min_eq_left (Nat.zero_le sStaked), Nat.add_zero]
+      rw [h_min_j, Nat.sub_self, Nat.min_eq_left (Nat.zero_le sStaked), Nat.add_zero]
     · -- Case: junior fills, senior takes remainder.
       push_neg at hj
       have h_min_j : min amount jStaked = jStaked := min_eq_right hj.le
-      have h_diff : amount - min amount jStaked = amount - jStaked := by
-        rw [h_min_j]
       have h_remainder_le : amount - jStaked ≤ sStaked := by omega
       have h_min_s : min (amount - jStaked) sStaked = amount - jStaked :=
         min_eq_left h_remainder_le
-      rw [h_min_j, h_diff, h_min_s]
+      rw [h_min_j, h_min_s]
       omega
 
 /-- Non-negativity is automatic on `Nat`. Witness exposed for downstream

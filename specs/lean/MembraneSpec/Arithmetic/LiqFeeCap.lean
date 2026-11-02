@@ -43,7 +43,8 @@ private theorem collRatio_mul_repay_le
   have h3 : (collateralValue * DECIMAL_FRACTIONAL) / DECIMAL_FRACTIONAL
               = collateralValue :=
     Nat.mul_div_cancel collateralValue decimal_fractional_pos
-  linarith
+  rw [h3] at h2
+  exact h2
 
 /-- Same shape but with the `min(1%, collRatio)` cap factored explicitly. -/
 private theorem onePct_capped_mul_repay_le
@@ -93,7 +94,7 @@ theorem liq_fee_cap_safe
         (((collateralValue * DECIMAL_FRACTIONAL) / repayValue) * repayValue)
           / DECIMAL_FRACTIONAL ≤ collateralValue :=
       collRatio_mul_repay_le repayValue collateralValue hRepay
-    linarith
+    exact Nat.le_trans hDivLe hBound
   · -- capped = collRatio = ⟨(collateralValue * D) / repayValue⟩.
     push_neg at h
     simp [capped, Nat.not_le.mpr h]
