@@ -1,0 +1,879 @@
+#!/usr/bin/env python3
+"""Hosted-CI guardian for the unchanged carry component driver.
+
+No native work is available outside --run on an exact GitHub-hosted workspace.
+Candidate evidence is retained on failure. Only independent live verification
+AND successful owned-process cleanup can create accepted.json. No gas limits,
+production-capacity conclusions, custody claims or economic recommendations.
+"""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+MATRIX = ((32, 0, 2), (128, 0, 2), (512, 0, 2),
+          (128, 112, 2), (128, 0, 32), (128, 112, 32))
+NAMES = ('BridgeRecoveryLedger', 'BridgeRecoveryFactory', 'BridgeRecoveryAuthority',
+         'BridgeRecoveryVault', 'BridgeFundingReconciler', 'BridgeFundingGasFixture')
+PINS = {'scripts/carry-funding-gas.py': 'f91f6a662e32aaa0649cf53af3e9118614f8eb3213da940a40fc48be5889047d',
+        'test/harnesses/BridgeFundingGasFixture.sol': 'e0c66e1011db568fe1b30f5938b463f7c75ec53b9db0020fe5d91552e1fe9689'}
+FILE_LIMIT = 32 * 1024 * 1024
+DISK_LIMIT = 512 * 1024 * 1024
+STREAM_LIMIT = 8 * 1024 * 1024
+RPC_LIMIT = 16 * 1024 * 1024
+ACTION_COMMIT = 'dba66c27052e63476d886f22216e119ba7e615bf'
+RELEASE_COMMIT = 'b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2'
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def read_json(path):
+    require(path.is_file() and not path.is_symlink(), 'missing/linked evidence: ' + str(path))
+    require(path.stat().st_size <= FILE_LIMIT, 'oversized JSON: ' + str(path))
+    # Duplicate JSON keys otherwise erase contradictory evidence.
+    def unique(items):
+        result = {}
+        for key, value in items:
+            require(key not in result, 'duplicate JSON key')
+            result[key] = value
+        return result
+    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+
+
+def write_json(path, value):
+    raw = (json.dumps(value, sort_keys=True, indent=2) + '\n').encode()
+    require(len(raw) <= FILE_LIMIT, 'oversized output')
+    with path.open('xb') as handle:
+        handle.write(raw)
+
+
+def hosted_guard(environ=None, cwd=None):
+    """Call before spawning, writing, or entering any cleanup path."""
+    env = os.environ if environ is None else environ
+    here = Path.cwd().resolve() if cwd is None else Path(cwd).resolve()
+    require(all(env.get(key) == value for key, value in
+                (('CI', 'true'), ('GITHUB_ACTIONS', 'true'),
+                 ('RUNNER_ENVIRONMENT', 'github-hosted'))), 'native work requires GitHub-hosted CI')
+    workspace = env.get('GITHUB_WORKSPACE', '')
+    require(workspace and str(here) == workspace and Path(workspace).resolve() == here,
+            'workspace must exactly equal current directory')
+    require(re.fullmatch(r'/home/runner/work/([^/]+)/\1', workspace), 'unexpected hosted workspace')
+    require(sys.platform == 'linux', 'Linux hosted runner required')
+    return here
+
+
+def claim_evidence(workspace):
+    evidence = workspace / '.carry-funding-gas-ci'
+    evidence.mkdir()  # Exclusive: a collision never acquires upload ownership.
+    with Path(os.environ['GITHUB_OUTPUT']).open('a') as handle:
+        handle.write('evidence_owned=true\n')
+    return evidence
+
+
+def tool_identity(path):
+    require(path.is_file(), 'tool executable missing')
+    result = hashlib.sha256()
+    with path.open('rb') as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b''):
+            result.update(block)
+    return {'path': str(path), 'sha256': result.hexdigest()}
+
+
+def action_tool(name, home=None):
+    # Pinned official action src/index.ts sets os.homedir()/.foundry/bin.
+    # Trust: the official action's installation plus recorded identity; these
+    # checks do not independently authenticate the publisher's binary bytes.
+    require(name in ('forge', 'anvil'), 'unexpected action tool')
+    installation = ((Path.home() if home is None else home) / '.foundry').resolve()
+    path = (installation / 'bin' / name).resolve(strict=True)
+    require(path.is_relative_to(installation) and os.access(path, os.X_OK), 'tool escaped official action installation')
+    with path.open('rb') as handle:
+        header = handle.read(20)
+    require(len(header) == 20 and header[:6] == b'\x7fELF\x02\x01'
+            and int.from_bytes(header[18:20], 'little') == 62, 'tool must be x86-64 ELF')
+    return tool_identity(path)
+
+
+def release_identity(name, output):
+    lines = output.strip().splitlines()
+    require(lines and lines[0] == name + ' Version: 1.5.1-stable', 'exact Foundry release mismatch')
+    require(lines.count('Commit SHA: ' + RELEASE_COMMIT) == 1
+            and lines.count('Build Profile: dist') == 1, 'exact Foundry release commit/profile mismatch')
+
+
+def unchanged_tools(tools):
+    require({name: action_tool(name) for name in tools} == tools, 'action tool identity changed during native run')
+
+
+def tree_manifest(root):
+    result, size = {}, 0
+    for path in sorted(root.rglob('*')):
+        require(not path.is_symlink(), 'linked evidence forbidden')
+        if path.is_file():
+            length = path.stat().st_size
+            size += length
+            require(length <= FILE_LIMIT and size <= DISK_LIMIT, 'evidence disk budget exceeded')
+            result[str(path.relative_to(root))] = {'bytes': length, 'sha256': digest(path.read_bytes())}
+    return result
+
+
+class OwnedChild:
+    """Retain the unreaped leader as the ownership anchor until group cleanup.
+
+    Never use Popen.poll/wait: waitid(WNOWAIT) observes without reaping. A zombie
+    leader prevents PID reuse while descendants are terminated. Signals require
+    an intact parent relationship, group identity and /proc start-time identity.
+    """
+    def __init__(self, registry, argv, log, cwd, timeout, environ=None):
+        self.argv, self.log, self.timeout = list(argv), log, timeout
+        self.proc = self.pid = self.start = self.thread = None
+        self.reaped = False
+        self.error = None
+        self.started = time.monotonic()
+        # Record partial construction before any native side effect. SIGINT and
+        # SIGTERM only record cancellation in native_run; checkpoints raise only
+        # after this record has its process/ownership anchor. No mask is inherited.
+        registry.append(self)
+        self.proc = subprocess.Popen(argv, cwd=cwd, env=environ, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+        self.pid = self.proc.pid
+        self.start = self.identity()
+        self.owned()
+        self.thread = threading.Thread(target=self._drain, daemon=True)
+        self.thread.start()
+
+    def identity(self):
+        raw = Path(f'/proc/{self.pid}/stat').read_text()
+        # comm can contain spaces and parentheses; fields start after final ')'.
+        parts = raw[raw.rfind(')') + 2:].split()
+        return int(parts[1]), int(parts[2]), parts[19]  # ppid, pgrp, starttime
+
+    def owned(self):
+        require(not self.reaped, 'ownership lost: leader already reaped')
+        require(self.proc is not None and self.pid is not None and self.start is not None,
+                'child ownership was not established during construction; cleanup unverified')
+        try:
+            ident = self.identity()
+        except OSError as exc:
+            raise ValueError('ownership lost: leader disappeared') from exc
+        require(ident == self.start and ident[:2] == (os.getpid(), self.pid), 'child ownership identity changed')
+
+    def _drain(self):
+        try:
+            total = 0
+            with self.log.open('xb') as handle:
+                while True:
+                    block = os.read(self.proc.stdout.fileno(), 65536)
+                    if not block:
+                        break
+                    total += len(block)
+                    require(total <= STREAM_LIMIT, 'child stream budget exceeded')
+                    handle.write(block)
+        except Exception as exc:
+            self.error = str(exc)
+        finally:
+            self.proc.stdout.close()
+
+    def observed(self):
+        self.owned()
+        return os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
+    def health(self, running=False):
+        require(self.error is None, self.error or 'stream failure')
+        require(time.monotonic() - self.started <= self.timeout, 'child deadline exceeded')
+        state = self.observed()
+        if running:
+            require(state is None, 'long-lived child exited')
+        return state
+
+    def finish(self, monitor=lambda: None):
+        while True:
+            monitor()
+            state = self.health()
+            if state is not None:
+                require(state.si_code == os.CLD_EXITED and state.si_status == 0,
+                        f'child failed: {self.argv[0]} status={state.si_status}')
+                return
+            time.sleep(.1)
+
+    def signal_group(self, number):
+        self.owned()
+        # This is deliberately before waitpid, even when waitid saw a zombie.
+        os.killpg(self.pid, number)
+
+    def close(self):
+        require(not self.reaped, 'duplicate cleanup')
+        self.signal_group(signal.SIGTERM)
+        deadline = time.monotonic() + 3
+        while self.observed() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        # Kill descendants too, even when the leader exited successfully.
+        self.signal_group(signal.SIGKILL)
+        deadline = time.monotonic() + 3
+        while self.group_alive() and time.monotonic() < deadline:
+            time.sleep(.05)
+        require(not self.group_alive(), 'owned process group survived cleanup')
+        _, status = os.waitpid(self.pid, 0)
+        self.reaped = True
+        self.proc.returncode = os.waitstatus_to_exitcode(status)
+        if self.thread is not None and self.thread.ident is not None:
+            self.thread.join(timeout=3)
+        elif self.proc.stdout is not None:
+            self.proc.stdout.close()
+        require((self.thread is None or not self.thread.is_alive()) and self.error is None,
+                'stream cleanup failed: ' + str(self.error))
+        require(not self.group_alive(), 'owned process group survived cleanup')
+        return self.proc.returncode
+
+    def group_alive(self):
+        # Read-only after reap: never signal a group after its anchor is gone.
+        for path in Path('/proc').glob('[0-9]*/stat'):
+            try:
+                parts = path.read_text().rsplit(')', 1)[1].split()
+                if int(parts[2]) == self.pid and parts[0] != 'Z':
+                    return True
+            except (OSError, ValueError, IndexError):
+                continue
+        return False
+
+
+class RPC:
+    def __init__(self, url, evidence=None, monitor=lambda: None):
+        u = urllib.parse.urlsplit(url)
+        require(u.scheme == 'http' and u.hostname == '127.0.0.1' and u.port
+                and not u.username and not u.password and not u.query and not u.fragment
+                and u.path in ('', '/'), 'only explicit IPv4 loopback RPC permitted')
+        self.port, self.serial, self.evidence, self.monitor = u.port, 0, evidence, monitor
+
+    def call(self, method, params=None):
+        self.monitor()
+        self.serial += 1
+        request = {'jsonrpc': '2.0', 'id': self.serial, 'method': method, 'params': params or []}
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+        try:
+            conn.request('POST', '/', json.dumps(request), {'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            require(response.status == 200, 'RPC HTTP status')
+            raw = response.read(RPC_LIMIT + 1)
+            require(len(raw) <= RPC_LIMIT, 'RPC response budget exceeded')
+            result = json.loads(raw)
+            require(result.get('jsonrpc') == '2.0' and result.get('id') == self.serial
+                    and 'result' in result and 'error' not in result, 'RPC missing/error result')
+            if self.evidence:
+                write_json(self.evidence / f'{self.serial:06d}.json', {'request': request, 'response': result})
+            return result['result']
+        finally:
+            conn.close()
+
+    def keccak(self, data):
+        value = self.call('web3_sha3', ['0x' + data.hex()])
+        require(re.fullmatch(r'0x[0-9a-f]{64}', value), 'invalid keccak response')
+        return value
+
+
+def raw_hex(value):
+    require(isinstance(value, str) and re.fullmatch(r'0x(?:[0-9a-fA-F]{2})*', value), 'invalid hex')
+    return bytes.fromhex(value[2:])
+
+
+def uint(value):
+    require(type(value) is int and 0 <= value < 2**256, 'invalid uint')
+    return value.to_bytes(32, 'big')
+
+
+def quantity(value):
+    require(type(value) is int or isinstance(value, str) and re.fullmatch(r'0x[0-9a-fA-F]+', value), 'invalid numeric trace/receipt field')
+    result = int(value, 16) if isinstance(value, str) else value
+    require(result >= 0, 'negative numeric trace field')
+    return result
+
+
+def address(value):
+    raw = raw_hex(value)
+    require(len(raw) == 20, 'invalid address')
+    return bytes(12) + raw
+
+
+def abi_type(item):
+    kind = item['type']
+    return '(' + ','.join(map(abi_type, item['components'])) + ')' + kind[5:] if kind.startswith('tuple') else kind
+
+
+def decode_words(fields, data):
+    """Independent strict decoder; only static fields used by this guardian."""
+    pos = 0
+    def one(field):
+        nonlocal pos
+        if field['type'] == 'tuple':
+            return {x['name']: one(x) for x in field['components']}
+        part = data[pos:pos + 32]
+        pos += 32
+        require(len(part) == 32, 'short ABI result')
+        number = int.from_bytes(part, 'big')
+        kind = field['type']
+        if kind == 'address':
+            require(number < 2**160, 'address padding')
+            return '0x' + part[-20:].hex()
+        if kind == 'bytes32':
+            return '0x' + part.hex()
+        if kind == 'bool':
+            require(number in (0, 1), 'boolean padding')
+            return bool(number)
+        require(re.fullmatch(r'uint(?:8|16|32|64|128|256)', kind) and number < 2**int(kind[4:]), 'unsupported/overflow ABI type')
+        return number
+    result = [one(field) for field in fields]
+    require(pos == len(data), 'trailing ABI data')
+    return result
+
+
+class Artifacts:
+    def __init__(self, root, rpc):
+        self.rpc, self.items, self.hashes = rpc, {}, {}
+        for name in NAMES:
+            candidates = [p for p in root.rglob(name + '.json') if 'build-info' not in p.parts]
+            require(len(candidates) == 1, 'artifact missing/ambiguous: ' + name)
+            item = read_json(candidates[0])
+            self.items[name] = item
+            self.hashes[name] = digest(candidates[0].read_bytes())
+            for entry in item['abi']:
+                if entry['type'] == 'function':
+                    sig = entry['name'] + '(' + ','.join(map(abi_type, entry['inputs'])) + ')'
+                    require(item['methodIdentifiers'][sig] == rpc.keccak(sig.encode())[2:10], 'ABI selector changed')
+
+    def data(self, name, method, args=()):
+        item = self.items[name]
+        entries = [x for x in item['abi'] if x.get('type') == 'function' and x['name'] == method]
+        require(len(entries) == 1, 'method absent/ambiguous')
+        entry = entries[0]
+        require(len(args) == len(entry['inputs']), 'argument count')
+        encoded = b''
+        for field, arg in zip(entry['inputs'], args):
+            require(field['type'] == 'address' or field['type'].startswith('uint'), 'unsupported input')
+            encoded += address(arg) if field['type'] == 'address' else uint(arg)
+        sig = method + '(' + ','.join(map(abi_type, entry['inputs'])) + ')'
+        return '0x' + item['methodIdentifiers'][sig] + encoded.hex(), entry
+
+    def view(self, target, name, method, args=(), block='latest'):
+        data, entry = self.data(name, method, args)
+        raw = self.rpc.call('eth_call', [{'to': target, 'data': data}, block])
+        return decode_words(entry['outputs'], raw_hex(raw))
+
+    def code(self, target, name):
+        item = self.items[name]['deployedBytecode']
+        actual = raw_hex(self.rpc.call('eth_getCode', [target, 'latest']))
+        expected = bytearray(raw_hex(item['object']))
+        require(0 < len(actual) == len(expected) <= 24576, 'deployed runtime length')
+        masked = bytearray(actual)
+        for refs in item.get('immutableReferences', {}).values():
+            for ref in refs:
+                start, length = ref['start'], ref['length']
+                require(length == 32 and 0 <= start <= len(expected) - length, 'invalid immutable reference')
+                masked[start:start + length] = expected[start:start + length]
+        require(masked == expected, 'runtime differs from fresh artifact')
+        return actual
+
+
+def verify_build(workspace, artifacts, build_info, config):
+    """Bind fresh artifacts/ABI/runtime to full compiler input and source closure."""
+    require(config['solc'] == '0.8.28' and config['optimizer'] is True
+            and config['optimizer_runs'] == 200 and config['via_ir'] is True, 'compiler configuration changed')
+    packets = list(build_info.glob('*.json'))
+    require(len(packets) == 1, 'one focused build-info packet required')
+    packet = read_json(packets[0])
+    inp, out = packet['input'], packet['output']
+    require(str(packet.get('solcVersion', '')).split('+')[0] == '0.8.28', 'compiler identity missing/changed')
+    settings = inp['settings']
+    require(settings['optimizer']['enabled'] is True and settings['optimizer']['runs'] == 200
+            and settings['viaIR'] is True, 'effective compiler settings changed')
+    evm = settings.get('evmVersion')
+    require(isinstance(evm, str) and evm and evm == config['evm_version'], 'effective compiler EVM version missing/mismatch')
+    require(not any(e['severity'] == 'error' for e in out.get('errors', [])), 'compiler errors')
+    sources = {}
+    for name, source in inp['sources'].items():
+        path = (workspace / name).resolve()
+        require(path.is_relative_to(workspace) and path.is_file(), 'source escaped checkout')
+        raw = path.read_bytes()
+        require(raw.decode() == source['content'], 'build input differs from checkout')
+        sources[name] = digest(raw)
+    require('test/harnesses/BridgeFundingGasFixture.sol' in sources, 'fixture absent from compile closure')
+    for name in NAMES:
+        paths = list(artifacts.rglob(name + '.json'))
+        require(len(paths) == 1, 'fresh artifact missing/duplicate')
+        item = read_json(paths[0])
+        metadata = item.get('metadata', {})
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        require(metadata['compiler']['version'].split('+')[0] == '0.8.28', 'artifact compiler mismatch')
+        require(metadata['settings']['evmVersion'] == evm, 'artifact compiler EVM mismatch')
+        targets = metadata['settings']['compilationTarget']
+        require(len(targets) == 1 and list(targets.values()) == [name], 'artifact target mismatch')
+        source = next(iter(targets))
+        compiled = out['contracts'][source][name]
+        require(item['abi'] == compiled['abi'], 'artifact ABI differs from compiler output')
+        for artifact_key, compiler_key in (('bytecode', 'bytecode'), ('deployedBytecode', 'deployedBytecode')):
+            artifact_code, compiled_code = item[artifact_key], compiled['evm'][compiler_key]
+            require(raw_hex(artifact_code['object']) == bytes.fromhex(compiled_code['object']), 'artifact bytecode changed')
+            require(artifact_code.get('immutableReferences', {}) == compiled_code.get('immutableReferences', {}), 'immutable references changed')
+        require(item['methodIdentifiers'] == compiled['evm']['methodIdentifiers'], 'artifact selectors changed')
+    return {'solc': packet['solcVersion'], 'compiler_evm_version': evm,
+            'settings': settings, 'source_sha256': sources, 'build_info_sha256': digest(packets[0].read_bytes())}
+
+
+class Verifier:
+    def __init__(self, evidence, artifacts, rpc, genesis):
+        self.root, self.rpc, self.art, self.genesis = evidence, rpc, artifacts, genesis
+        self.report = read_json(evidence / 'report.json')
+        self.envelopes, self.measured, self.trace_keys = {}, [], set()
+        self.account = self.report['context']['account']
+        self.cursor = 0
+
+    def take(self, label, to, data):
+        require(self.cursor < len(self.envelopes), 'missing transaction')
+        path, envelope = list(self.envelopes.items())[self.cursor]
+        self.cursor += 1
+        require(path == f'{self.cursor:05d}-{label}.json', 'transaction plan/order mismatch')
+        tx, receipt = envelope['transaction'], envelope['receipt']
+        require(tx['from'].lower() == self.account and (tx.get('to') or '').lower() == (to or '').lower()
+                and tx['input'].lower() == data.lower(), 'transaction calldata/destination mismatch')
+        return path, receipt
+
+    def send(self, target, name, method, args=()):
+        data, _ = self.art.data(name, method, args)
+        return self.take(method, target, data)
+
+    def view(self, target, name, method, args=(), block='latest'):
+        return self.art.view(target, name, method, args, block)
+
+    def deploy(self, name, args=()):
+        code = raw_hex(self.art.items[name]['bytecode']['object'])
+        raw = code + b''.join(address(x) if isinstance(x, str) else uint(x) for x in args)
+        path, receipt = self.take('deploy-' + name, None, '0x' + raw.hex())
+        target = receipt['contractAddress'].lower()
+        actual = self.art.code(target, name)
+        matching = [d for d in self.report['deployments'] if d['receipt'] == path]
+        require(len(matching) == 1 and matching[0] == {
+            'name': name, 'address': target, 'receipt': path, 'initcode_bytes': len(raw),
+            'runtime_bytes': len(actual), 'runtime_sha256': digest(actual)}, 'deployment identity mismatch')
+        return target
+
+    def envelopes_live(self):
+        paths = sorted(self.root.glob('[0-9][0-9][0-9][0-9][0-9]-*.json'))
+        require(paths, 'missing receipts')
+        seen = set()
+        for nonce, path in enumerate(paths):
+            saved = read_json(path)
+            tx, receipt = saved['transaction'], saved['receipt']
+            h = tx['hash']
+            require(h not in seen, 'duplicate transaction receipt')
+            seen.add(h)
+            require(self.rpc.call('eth_getTransactionByHash', [h]) == tx, 'live transaction changed')
+            require(self.rpc.call('eth_getTransactionReceipt', [h]) == receipt, 'live receipt changed')
+            require(receipt['transactionHash'] == h and int(receipt['status'], 16) == 1
+                    and int(receipt['gasUsed'], 16) > 0, 'receipt missing/failed/gas mismatch')
+            require(int(tx['nonce'], 16) == nonce and not tx.get('accessList')
+                    and tx['from'].lower() == self.account, 'nonce/access-list/sender mismatch')
+            require(tx['blockHash'] == receipt['blockHash'] and tx['blockNumber'] == receipt['blockNumber']
+                    and int(receipt['blockNumber'], 16) == nonce + 1
+                    and int(receipt['transactionIndex'], 16) == 0, 'transaction block/order mismatch')
+            block = self.rpc.call('eth_getBlockByNumber', [receipt['blockNumber'], False])
+            require(block['hash'] == receipt['blockHash'] and block['transactions'] == [h], 'canonical block mismatch')
+            self.envelopes[path.name] = saved
+        context = self.report['context']
+        count = len(paths)
+        require(context['initial_block'] == 0 and context['chain_id'] == 31337
+                and context['genesis_hash'] == self.genesis['hash'], 'genesis identity mismatch')
+        require(context['final_nonce'] == context['pending_nonce'] == context['final_block'] == count, 'false complete cutoff')
+        require(int(self.rpc.call('eth_blockNumber'), 16) == count
+                and int(self.rpc.call('eth_getTransactionCount', [self.account, 'pending']), 16) == count,
+                'live chain cutoff mismatch')
+
+    def history(self, case, ledger, fixture):
+        n, z, k = case['N'], case['Z'], case['K']
+        s, current, counts, events, checkpoint, total = n - z, [0] * n, [0] * n, [], 0, 0
+        topic = self.rpc.keccak(b'OwnershipChanged(bytes32,uint256,address,uint256,uint256,uint256,uint256,uint256)')
+        for method, length in (('setupPre', 2 * n), ('setupPost', (k - 2) * n)):
+            for start in range(0, length, 32):
+                count = min(32, length - start)
+                path, receipt = self.send(fixture, 'BridgeFundingGasFixture', method, (start, count))
+                logs = [x for x in receipt['logs'] if x['address'].lower() == ledger and x['topics'][0].lower() == topic]
+                require(len(logs) == count, 'accepted history event missing/duplicate')
+                for j, log in enumerate(logs, start):
+                    i = j // (2 if method == 'setupPre' else k - 2)
+                    weight = int(i < s) + int(j % 2 == 0)
+                    mutation = self.rpc.keccak(address(fixture) + uint(checkpoint))
+                    owner = '0x' + f'{0x100000 + i:040x}'
+                    require(log['topics'] == [topic, mutation, '0x' + uint(1).hex(), '0x' + address(owner).hex()], 'history mutation/owner/epoch mismatch')
+                    checkpoint += 1
+                    next_total = total + weight - current[i]
+                    expected = [checkpoint, current[i], weight, total, next_total]
+                    require(raw_hex(log['data']) == b''.join(map(uint, expected)), 'history facts mismatch')
+                    current[i], total = weight, next_total
+                    counts[i] += 1
+                    events.append({'checkpoint': checkpoint, 'owner_index': i, 'shares': weight,
+                                   'total': total, 'mutation_key': mutation, 'receipt': path})
+            if method == 'setupPre':
+                self.send(fixture, 'BridgeFundingGasFixture', 'freeze')
+        expected_history = {'accepted_events': n * k, 'global_checkpoint_count': n * k,
+                            'per_owner_counts': [k] * n, 'pre_lot_checkpoint': 2 * n,
+                            'post_lot_records': (k - 2) * n, 'event_evidence_file': f'history-{n}-{z}-{k}.json'}
+        require(counts == [k] * n and total == s and case['history'] == expected_history, 'history coverage mismatch')
+        require(read_json(self.root / expected_history['event_evidence_file']) == events, 'saved history differs from accepted receipts')
+        for method, args, expected in (('ownershipCheckpointCount', (), [n * k]), ('ownershipEpoch', (), [1]),
+                                       ('historicalOwnerCount', (), [n]), ('lotHistoricalOwnerCount', (1,), [n]),
+                                       ('currentTotalShares', (), [s])):
+            require(self.view(ledger, 'BridgeRecoveryLedger', method, args) == expected, 'live history scalar mismatch')
+        for i in range(n):
+            owner = '0x' + f'{0x100000 + i:040x}'
+            for method, args, expected in (('historicalOwnerAt', (i,), [owner]),
+                                           ('currentOwnerShares', (owner,), [int(i < s)]),
+                                           ('ownerSharesAtLot', (1, owner), [int(i < s)])):
+                require(self.view(ledger, 'BridgeRecoveryLedger', method, args) == expected, 'historical owner/zero weight mismatch')
+
+    def progress(self, n, s, source, job, cursor, sealed):
+        funding, previous = (s + 1, 0) if job == 1 else (2 * s, s + 1)
+        return {'lotId': 1, 'snapshot': {'sourceKey': source, 'ownershipEpoch': 1,
+                 'ownershipCheckpointId': 2 * n, 'totalSharesAtCheckpoint': s,
+                 'debitedNative': 2 * s, 'fundedNative': funding},
+                'historicalOwnerPrefix': n, 'fundedFrom': previous, 'reserveFrom': int(job == 2),
+                'cursor': cursor, 'weightSum': min(cursor, s),
+                'stagedCreditSum': min(cursor, s), 'isSealed': sealed}
+
+    def case(self, case):
+        n, z, k = case['N'], case['Z'], case['K']
+        s = n - z
+        ledger_name, recon_name = 'BridgeRecoveryLedger', 'BridgeFundingReconciler'
+        implementation = self.deploy(ledger_name)
+        factory = self.deploy('BridgeRecoveryFactory', (implementation,))
+        authority = self.deploy('BridgeRecoveryAuthority')
+        vault = self.deploy('BridgeRecoveryVault')
+        fixture = self.deploy('BridgeFundingGasFixture', (factory, authority, vault, n, z, k))
+        require(case['fixture'] == fixture, 'fixture identity mismatch')
+        ledger = self.view(fixture, 'BridgeFundingGasFixture', 'ledger')[0]
+        require(case['ledger'] == ledger, 'ledger identity mismatch')
+        runtime = bytes.fromhex('363d3d373d3d3d363d73') + raw_hex(implementation) + bytes.fromhex('5af43d82803e903d91602b57fd5bf3')
+        require(raw_hex(self.rpc.call('eth_getCode', [ledger, 'latest'])) == runtime, 'clone target/runtime mismatch')
+        identity = case['clone_identity']
+        creation_path = list(self.envelopes)[self.cursor - 1]
+        creation = self.envelopes[creation_path]['receipt']
+        require(identity == {'evidence_file': f'clone-{n}-{z}-{k}.json', 'address': ledger,
+                 'implementation': implementation, 'implementation_self': implementation,
+                 'runtime_hex': '0x' + runtime.hex(), 'runtime_sha256': digest(runtime), 'runtime_bytes': 45,
+                 'creation_receipt': creation_path, 'creation_transaction_hash': creation['transactionHash'],
+                 'creation_block_hash': creation['blockHash']}, 'clone evidence mismatch')
+        require(read_json(self.root / identity['evidence_file']) == identity, 'clone evidence file mismatch')
+        for method, expected in (('factory', factory), ('authorized', authority), ('vault', vault),
+                                 ('implementationSelf', implementation)):
+            require(self.view(ledger, ledger_name, method) == [expected], 'ledger binding mismatch')
+        require(self.view(factory, 'BridgeRecoveryFactory', 'bridgeRecoveryLedgerImplementation') == [implementation], 'factory target mismatch')
+        self.history(case, ledger, fixture)
+        reconciler = self.deploy(recon_name, (ledger,))
+        require(case['reconciler'] == reconciler, 'reconciler identity mismatch')
+        for method, expected in (('ledger', ledger), ('ledgerFactory', factory), ('vault', vault),
+                                 ('authorizedRecorder', authority), ('MAX_OWNERS_PER_CALL', 32), ('jobCount', 2)):
+            require(self.view(reconciler, recon_name, method) == [expected], 'reconciler binding/count mismatch')
+        source = self.rpc.keccak(b'local-component-gas-loss')
+        require(self.view(ledger, ledger_name, 'recoveryLot', (1,)) == [self.progress(n, s, source, 2, n, True)['snapshot']], 'frozen lot mismatch')
+        require([j['job_id'] for j in case['jobs']] == [1, 2], 'missing/duplicate jobs')
+        for job, candidate in enumerate(case['jobs'], 1):
+            funding = s + 1 if job == 1 else 2 * s
+            self.send(fixture, 'BridgeFundingGasFixture', 'fundTo', (funding,))
+            receipts = []
+            path, receipt = self.send(reconciler, recon_name, 'start', (1,))
+            receipts.append(path)
+            require(self.view(reconciler, recon_name, 'jobProgress', (job,), receipt['blockNumber'])
+                    == [self.progress(n, s, source, job, 0, False)], 'start snapshot mismatch')
+            for cursor in range(0, n, 32):
+                path, receipt = self.send(reconciler, recon_name, 'process', (job, cursor, min(32, n - cursor)))
+                receipts.append(path)
+                block = receipt['blockNumber']
+                require(self.view(reconciler, recon_name, 'jobProgress', (job,), block)
+                        == [self.progress(n, s, source, job, cursor + 32, False)], 'page progress mismatch')
+                previous, reserve = (0, 0) if job == 1 else (s + 1, 1)
+                require(self.view(reconciler, recon_name, 'lotState', (1,), block) == [previous, reserve]
+                        and self.view(reconciler, recon_name, 'activeJob', (1,), block) == [job], 'premature sealed state')
+                if ((n, z, k, cursor) in ((32, 0, 2, 0), (128, 112, 2, 32), (128, 0, 32, 0))):
+                    self.trace_keys.add(((n, z, k), job, cursor, receipt['transactionHash']))
+            path, receipt = self.send(reconciler, recon_name, 'seal', (job,))
+            receipts.append(path)
+            expected = self.progress(n, s, source, job, n, True)
+            seal_block = receipt['blockNumber']
+            require(self.view(reconciler, recon_name, 'jobProgress', (job,), seal_block) == [expected]
+                    and self.view(reconciler, recon_name, 'jobProgress', (job,)) == [expected]
+                    and candidate['sealed_progress'] == expected, 'sealed progress mismatch')
+            require(self.view(reconciler, recon_name, 'lotState', (1,), seal_block) == [funding, int(job == 1)]
+                    and self.view(reconciler, recon_name, 'activeJob', (1,), seal_block) == [0], 'seal-block reserve/active-job mismatch')
+            require(candidate['receipts'] == receipts and candidate['transaction_count'] == len(receipts)
+                    and candidate['correctness'] == 'passed', 'measured page/receipt coverage mismatch')
+            facts = (candidate['funded_from'], candidate['funded_to'], candidate['reserve_from'], candidate['reserve_to'])
+            require(facts == ((0, s + 1, 0, 1) if job == 1 else (s + 1, 2 * s, 1, 0)), 'allocation/reserve model mismatch')
+            gas = sum(int(self.envelopes[p]['receipt']['gasUsed'], 16) for p in receipts)
+            require(candidate['full_prefix_gas'] == gas, 'candidate receipt gas mismatch')
+            for i in range(n):
+                owner = '0x' + f'{0x100000 + i:040x}'
+                weight = int(i < s)
+                require(self.view(reconciler, recon_name, 'ownerAllocation', (job, owner), seal_block) == [weight]
+                        and self.view(reconciler, recon_name, 'ownerAllocation', (job, owner)) == [weight]
+                        and self.view(ledger, ledger_name, 'ownerFundedTarget', (1, owner), seal_block)
+                        == [funding * weight // s], 'seal-block owner allocation/target mismatch')
+            self.measured.append({'case': [n, z, k], 'job_id': job, 'transaction_count': len(receipts),
+                                  'receipt_derived_gas': gas, 'receipts': receipts})
+        require(self.view(reconciler, recon_name, 'lotState', (1,)) == [2 * s, 0]
+                and self.view(reconciler, recon_name, 'activeJob', (1,)) == [0], 'final reserve/active-job mismatch')
+        for i in range(n):
+            owner = '0x' + f'{0x100000 + i:040x}'
+            require(self.view(ledger, ledger_name, 'ownerFundedTarget', (1, owner)) == [2 * int(i < s)], 'final funded-target persistence mismatch')
+
+    def traces(self):
+        traces = self.report['traces']
+        require(len(traces) == 6, 'six traces required')
+        observed = set()
+        for entry in traces:
+            key = (tuple(entry['case']), entry['job_id'], entry['cursor'], entry['transaction_hash'])
+            require(key in self.trace_keys and key not in observed, 'trace coverage/duplicate mismatch')
+            observed.add(key)
+            n, z, k = entry['case']
+            expected_file = f'trace-{n}-{z}-{k}-job{entry["job_id"]}-cursor{entry["cursor"]}.json'
+            require(entry['file'] == expected_file, 'trace file identity mismatch')
+            trace = read_json(self.root / expected_file)
+            options = {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False}
+            require(self.rpc.call('debug_traceTransaction', [entry['transaction_hash'], options]) == trace, 'live trace changed')
+            require(trace.get('failed') is False and isinstance(trace.get('structLogs'), list), 'missing/sick trace')
+            tx = next(x for x in self.envelopes.values() if x['transaction']['hash'] == entry['transaction_hash'])
+            receipt = tx['receipt']
+            # Anvil v1.5.1 mem/mod.rs geth_trace feeds receipt cumulative gas to
+            # geth_traces. One transaction per block was checked independently;
+            # this is NOT a sum of opcode costs or initial-minus-final call gas.
+            require(quantity(trace['gas']) == quantity(receipt['cumulativeGasUsed'])
+                    == quantity(receipt['gasUsed']), 'trace/receipt total gas mismatch')
+            steps = trace['structLogs']
+            require(len(steps) >= 2 and steps[0]['pc'] == 0 and steps[0]['depth'] == 1
+                    and steps[-1]['depth'] == 1 and steps[-1]['op'] == 'RETURN', 'truncated/nonterminating process trace')
+            returned = trace['returnValue']
+            require(isinstance(returned, str), 'trace return bytes missing')
+            require(raw_hex(returned if returned.startswith('0x') else '0x' + returned)
+                    == uint(entry['cursor'] + 32), 'trace process return value mismatch')
+            costs = {}
+            previous_depth = 1
+            for step in steps:
+                require(not step.get('stack') and not step.get('memory') and not step.get('storage'), 'trace payload budget')
+                require(type(step['pc']) is int and step['pc'] >= 0 and type(step['depth']) is int
+                        and 1 <= step['depth'] <= 1024 and step['depth'] <= previous_depth + 1
+                        and isinstance(step['op'], str) and re.fullmatch(r'[A-Z][A-Z0-9_]*', step['op'])
+                        and not step.get('error'), 'malformed opcode location/depth/error')
+                gas, cost = quantity(step['gas']), quantity(step['gasCost'])
+                require(0 <= cost <= gas <= quantity(tx['transaction']['gas']), 'malformed opcode gas')
+                previous_depth = step['depth']
+                if step.get('op') == 'SLOAD':
+                    costs[str(cost)] = costs.get(str(cost), 0) + 1
+            require(costs.get('2100', 0) > 0 and entry['sload_costs'] == costs, 'cold SLOAD evidence mismatch')
+        require(observed == self.trace_keys and len(observed) == 6, 'missing distinct cold trace')
+
+    def run(self):
+        r = self.report
+        require(r['schema'] == 'carry-funding-component-gas-v1' and r['status'] == 'candidate-complete'
+                and r['correctness'] == 'passed', 'candidate incomplete')
+        require([(c['N'], c['Z'], c['K']) for c in r['cases']] == list(MATRIX), 'missing/duplicate/reordered matrix row')
+        require(r['artifacts_sha256'] == self.art.hashes, 'source artifact identity changed')
+        require(len(r['deployments']) == 36 and r['deployment_receipts'] == [d['receipt'] for d in r['deployments']], 'deployment coverage mismatch')
+        self.envelopes_live()
+        require(len({c['ledger'] for c in r['cases']}) == len({c['reconciler'] for c in r['cases']}) == 6, 'cross-case address alias')
+        for case in r['cases']:
+            self.case(case)
+        require(self.cursor == len(self.envelopes), 'unexpected unverified transaction')
+        self.traces()
+        require(len(self.measured) == 12 and sum(j['transaction_count'] for j in self.measured) == 90, '90 measured transactions required')
+        return {'schema': 'carry-funding-gas-ci-acceptance-v1', 'status': 'accepted',
+                'jobs': self.measured, 'measured_transactions': 90, 'cold_traces': 6,
+                'scope': 'Component gas only; correctness precedes gas. No production or economic conclusion.'}
+
+
+def native_run():
+    workspace = hosted_guard()  # No cleanup, write or subprocess can precede this.
+    for path, expected in PINS.items():
+        require(digest((workspace / path).read_bytes()) == expected, 'unchanged source pin mismatch: ' + path)
+    evidence = claim_evidence(workspace)
+    logs = evidence / 'logs'
+    logs.mkdir()
+    children, cleanup, failure, accepted = [], [], None, None
+    accounted_children = set()
+    build = evidence / 'build'
+    artifacts, info = build / 'artifacts', build / 'build-info'
+    rpc_evidence = evidence / 'verification-rpc'
+    rpc_evidence.mkdir()
+    started = time.monotonic()
+    last_disk_check = 0
+    cancelled = []
+
+    def budget():
+        nonlocal last_disk_check
+        require(not cancelled, 'lane interrupted by signal ' + str(cancelled))
+        now = time.monotonic()
+        require(now - started <= 2400, 'lane deadline exceeded')
+        if now - last_disk_check >= 1:
+            size = 0
+            for path in evidence.rglob('*'):
+                require(not path.is_symlink(), 'linked evidence forbidden')
+                if path.is_file():
+                    length = path.stat().st_size
+                    size += length
+                    require(length <= FILE_LIMIT and size <= DISK_LIMIT, 'evidence disk budget exceeded')
+            last_disk_check = now
+
+    def command(argv, label, timeout=120):
+        child = OwnedChild(children, argv, logs / (label + '.log'), workspace, timeout)
+        child.finish(budget)
+        code = child.close()
+        cleanup.append({'command': label, 'exit': code, 'cleaned': True})
+        accounted_children.add(id(child))
+        require(code == 0, 'child exit changed during cleanup')
+        return (logs / (label + '.log')).read_text()
+
+    def interrupted(number, _frame):
+        # Defer cancellation until a checkpoint; construction remains registered
+        # and can establish ownership without changing any inherited signal mask.
+        cancelled.append(number)
+
+    old_handlers = {s: signal.signal(s, interrupted) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        require(not any(k.startswith('FOUNDRY_') or k.startswith('DAPP_') for k in os.environ), 'compiler environment overrides forbidden')
+        tools = {name: action_tool(name) for name in ('forge', 'anvil')}
+        forge, anvil = tools['forge']['path'], tools['anvil']['path']
+        identity = {'head': command(['git', 'rev-parse', 'HEAD'], 'git-head').strip(),
+                    'forge': command([forge, '--version'], 'forge-version').strip(),
+                    'anvil': command([anvil, '--version'], 'anvil-version').strip(),
+                    'python': sys.version, 'driver_fixture_sha256': PINS}
+        for name in tools:
+            release_identity(name, identity[name])
+        identity['tool_trust'] = {'official_action_commit': ACTION_COMMIT,
+                                  'basis': 'Official action installation plus recorded ELF/release identity; no independent binary authentication.'}
+        identity['executables'] = dict(tools)
+        identity['executables']['python'] = tool_identity(Path(sys.executable).resolve())
+        unchanged_tools(tools)
+        config = json.loads(command([forge, 'config', '--json'], 'forge-config'))
+        write_json(evidence / 'effective-config.json', config)
+        command([forge, 'build', 'test/harnesses/BridgeFundingGasFixture.sol', '--force', '--build-info',
+                 '--build-info-path', str(info), '--out', str(artifacts), '--cache-path', str(build / 'cache')], 'focused-build', 1200)
+        provenance = verify_build(workspace, artifacts, info, config)
+        solc = Path.home() / '.svm/0.8.28/solc-0.8.28'
+        identity['executables']['solc'] = tool_identity(solc.resolve())
+        identity['solc'] = command([str(solc), '--version'], 'solc-version').strip()
+        require('0.8.28' in identity['solc'], 'actual solc identity mismatch')
+        identity['build'] = provenance
+        identity['scoped_diff'] = command(['git', 'diff', '--', *provenance['source_sha256'],
+                                            'foundry.toml', 'remappings.txt', *PINS], 'scoped-diff')
+        write_json(evidence / 'provenance.json', identity)
+        command([sys.executable, 'scripts/carry-funding-gas.py', '--self-test'], 'driver-negative-controls')
+        # OS-assigned ephemeral port: inspect the startup nodeInfo after it binds.
+        import socket
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        unchanged_tools(tools)
+        node = OwnedChild(children, [anvil, '--host', '127.0.0.1', '--port', str(port), '--chain-id', '31337',
+                           '--hardfork', 'prague'], logs / 'anvil.log', workspace, 1800)
+        def alive():
+            budget()
+            node.health(running=True)
+        rpc = RPC(f'http://127.0.0.1:{port}', rpc_evidence, alive)
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                client = rpc.call('web3_clientVersion')
+                break
+            except (OSError, http.client.HTTPException):
+                require(time.monotonic() < deadline, 'Anvil startup unavailable')
+                time.sleep(.1)
+        node_info = rpc.call('anvil_nodeInfo')
+        require(node_info['hardFork'].lower() == 'prague' and 'anvil' in client.lower(), 'actual node hardfork/client mismatch')
+        require(int(rpc.call('eth_chainId'), 16) == 31337 and int(rpc.call('eth_blockNumber'), 16) == 0, 'fresh local chain required')
+        genesis = rpc.call('eth_getBlockByNumber', ['0x0', False])
+        require(genesis['transactions'] == [], 'genesis not empty')
+        accounts = rpc.call('eth_accounts')
+        require(accounts and int(rpc.call('eth_getTransactionCount', [accounts[0], 'pending']), 16) == 0, 'fresh account nonce required')
+        write_json(evidence / 'node-identity.json', {'argv': node.argv, 'node_info': node_info,
+                                                   'genesis': genesis, 'account': accounts[0]})
+        driver = OwnedChild(children, [sys.executable, 'scripts/carry-funding-gas.py', '--rpc-url', f'http://127.0.0.1:{port}',
+                             '--artifacts', str(artifacts), '--output', str(evidence / 'candidate')],
+                            logs / 'driver.log', workspace, 1200)
+        driver.finish(alive)
+        require(driver.close() == 0, 'driver cleanup status')
+        cleanup.append({'command': 'driver', 'exit': 0, 'cleaned': True})
+        accounted_children.add(id(driver))
+        art = Artifacts(artifacts, rpc)
+        accepted = Verifier(evidence / 'candidate', art, rpc, genesis).run()
+        require(rpc.call('anvil_nodeInfo')['hardFork'].lower() == 'prague', 'node hardfork changed')
+        require(verify_build(workspace, artifacts, info, config) == provenance, 'build/source changed during run')
+        for path, expected in PINS.items():
+            require(digest((workspace / path).read_bytes()) == expected, 'source changed during run')
+        alive()
+        unchanged_tools(tools)
+    except BaseException as exc:
+        failure = f'{type(exc).__name__}: {exc}'
+    finally:
+        for child in reversed(children):
+            if child.reaped:
+                if id(child) not in accounted_children:
+                    cleanup.append({'command': child.argv[0], 'cleaned': False,
+                                    'error': 'close failed after reap: ' + str(failure)})
+                    failure = (failure or '') + '; post-reap cleanup failure'
+                # Ownership has ended. Record the error without retrying signals.
+            else:
+                try:
+                    result = child.close()
+                    cleanup.append({'command': child.argv[0], 'exit': result, 'cleaned': True})
+                except BaseException as exc:
+                    cleanup.append({'command': child.argv[0], 'cleaned': False, 'error': str(exc)})
+                    failure = (failure or '') + '; cleanup failed: ' + str(exc)
+        if cancelled:
+            failure = (failure or '') + '; lane cancelled: ' + str(cancelled)
+        for s, handler in old_handlers.items():
+            signal.signal(s, handler)
+    write_json(evidence / 'cleanup.json', cleanup)
+    if not failure:
+        try:
+            unchanged_tools(tools)  # Final pin check is after all native cleanup.
+        except BaseException as exc:
+            failure = 'final tool identity check failed: ' + str(exc)
+    # A failure never writes an accepted result, even if all gas was collected.
+    if failure:
+        write_json(evidence / 'failure.json', {'status': 'incomplete', 'error': failure})
+        raise ValueError(failure)
+    require(accepted is not None and all(x['cleaned'] for x in cleanup), 'acceptance/cleanup incomplete')
+    manifest = tree_manifest(evidence)
+    write_json(evidence / 'manifest.json', manifest)
+    accepted['manifest_sha256'] = digest((evidence / 'manifest.json').read_bytes())
+    write_json(evidence / 'accepted.json', accepted)
+    print('Independent component correctness and owned-process cleanup passed; accepted.json written.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', action='store_true', help='GitHub-hosted CI only')
+    args = parser.parse_args()
+    require(args.run, '--run required; use test-carry-funding-gas-ci.py for pure controls')
+    native_run()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException) as exc:
+        print('INCOMPLETE: ' + str(exc), file=sys.stderr)
+        sys.exit(1)

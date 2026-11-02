@@ -1,0 +1,51 @@
+name: carry funding component gas
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/carry-funding-gas.yml'
+      - 'scripts/carry-funding-gas*.py'
+      - 'scripts/test-carry-funding-gas-ci.py'
+      - 'contracts/vaults/Bridge*'
+      - 'contracts/interfaces/IBridge*'
+      - 'contracts/lib/CarryWithdrawalWindow.sol'
+      - 'test/BridgeRecoveryLedger.t.sol'
+      - 'test/harnesses/BridgeFundingGasFixture.sol'
+      - 'foundry.toml'
+      - 'foundry.lock'
+      - 'remappings.txt'
+      - 'lib/**'
+
+permissions:
+  contents: read
+
+jobs:
+  component:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact source and dependency pins
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Pure guardian negative controls
+        run: python3 scripts/test-carry-funding-gas-ci.py
+      - name: Official Foundry toolchain, fixed release
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # official v1
+        with:
+          version: v1.5.1
+          cache: false
+      - name: Fresh compile, supervised node, candidate and independent live acceptance
+        id: guardian
+        run: python3 scripts/carry-funding-gas-ci.py --run
+      - name: Retain complete lane-owned evidence even on failure
+        if: ${{ always() && steps.guardian.outputs.evidence_owned == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: carry-funding-gas-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .carry-funding-gas-ci/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

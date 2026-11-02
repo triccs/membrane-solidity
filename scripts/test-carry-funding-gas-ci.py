@@ -1,0 +1,815 @@
+#!/usr/bin/env python3
+"""Pure guardian controls. No forge/anvil, child process, network or installation.
+
+Synthetic RPC/artifact doubles test the acceptance instrument; they are not
+contract execution evidence. Native acceptance is deliberately CI-only.
+"""
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path, PurePosixPath
+import signal
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('guardian', Path(__file__).with_name('carry-funding-gas-ci.py'))
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+
+
+def h(data):
+    # Deliberately synthetic, deterministic keccak stand-in for parser controls.
+    return '0x' + hashlib.sha256(data).hexdigest()
+
+
+def owner(i):
+    return '0x' + f'{0x100000 + i:040x}'
+
+
+class MemoryRoot:
+    def __init__(self, files):
+        self.files = files
+
+    def __truediv__(self, name):
+        return PurePosixPath('candidate') / name
+
+    def glob(self, _pattern):
+        return [self / name for name in self.files if name[:5].isdigit()]
+
+
+class Fixture:
+    """Construct independent synthetic chain facts and a driver-shaped packet."""
+    def __init__(self):
+        self.files, self.transactions, self.receipts, self.blocks, self.views, self.codes = {}, {}, {}, {}, {}, {}
+        self.traces, self.nonce, self.next_address = {}, 0, 1
+        self.account = '0x' + 'a1' * 20
+        self.deployments, self.cases, self.trace_entries = [], [], []
+        self.root = MemoryRoot(self.files)
+        self.art = FakeArtifacts(self)
+        self.genesis = {'hash': h(b'genesis'), 'transactions': []}
+        for row in g.MATRIX:
+            self.case(*row)
+        self.report = {'schema': 'carry-funding-component-gas-v1', 'status': 'candidate-complete',
+                       'correctness': 'passed', 'cases': self.cases, 'traces': self.trace_entries,
+                       'artifacts_sha256': self.art.hashes, 'deployments': self.deployments,
+                       'deployment_receipts': [x['receipt'] for x in self.deployments],
+                       'context': {'account': self.account, 'chain_id': 31337, 'initial_block': 0,
+                                   'genesis_hash': self.genesis['hash'], 'final_nonce': self.nonce,
+                                   'pending_nonce': self.nonce, 'final_block': self.nonce}}
+        self.files['report.json'] = self.report
+        self.rpc = FakeRPC(self)
+
+    def setview(self, target, name, method, args, result, block='latest'):
+        self.views[(target, name, method, tuple(args), block)] = copy.deepcopy(result)
+
+    def tx(self, label, target, data, logs=None, creation=None):
+        nonce = self.nonce
+        self.nonce += 1
+        txhash, blockhash = h(f'tx{nonce}'.encode()), h(f'block{nonce + 1}'.encode())
+        tx = {'hash': txhash, 'from': self.account, 'to': target, 'input': data,
+              'nonce': hex(nonce), 'gas': hex(15_000_000), 'accessList': [], 'blockHash': blockhash, 'blockNumber': hex(nonce + 1)}
+        receipt = {'transactionHash': txhash, 'status': '0x1', 'gasUsed': hex(50000 + nonce), 'cumulativeGasUsed': hex(50000 + nonce),
+                   'blockHash': blockhash, 'blockNumber': hex(nonce + 1), 'transactionIndex': '0x0',
+                   'contractAddress': creation, 'logs': logs or []}
+        path = f'{self.nonce:05d}-{label}.json'
+        self.files[path] = {'transaction': copy.deepcopy(tx), 'receipt': copy.deepcopy(receipt)}
+        self.transactions[txhash], self.receipts[txhash] = tx, receipt
+        self.blocks[receipt['blockNumber']] = {'hash': blockhash, 'transactions': [txhash]}
+        return path, receipt
+
+    def send(self, target, name, method, args=(), logs=None):
+        return self.tx(method, target, self.art.data(name, method, args)[0], logs)
+
+    def deploy(self, name, args=()):
+        target = '0x' + f'{self.next_address:040x}'
+        self.next_address += 1
+        data = bytes.fromhex('6000') + b''.join(g.address(x) if isinstance(x, str) else g.uint(x) for x in args)
+        path, _ = self.tx('deploy-' + name, None, '0x' + data.hex(), creation=target)
+        self.codes[target] = b'\x00'
+        self.deployments.append({'name': name, 'address': target, 'receipt': path,
+                                 'initcode_bytes': len(data), 'runtime_bytes': 1, 'runtime_sha256': g.digest(b'\x00')})
+        return target
+
+    @staticmethod
+    def progress(n, s, source, job, cursor, sealed):
+        before = 0 if job == 1 else s + 1
+        after = s + 1 if job == 1 else 2 * s
+        weights = [int(i < s) for i in range(n)]
+        credits = [after * w // s - before * w // s for w in weights]
+        return {'lotId': 1, 'snapshot': {'sourceKey': source, 'ownershipEpoch': 1,
+                'ownershipCheckpointId': 2 * n, 'totalSharesAtCheckpoint': s,
+                'debitedNative': 2 * s, 'fundedNative': after},
+                'historicalOwnerPrefix': n, 'fundedFrom': before, 'reserveFrom': 0 if job == 1 else 1,
+                'cursor': cursor, 'weightSum': sum(weights[:cursor]),
+                'stagedCreditSum': sum(credits[:cursor]), 'isSealed': sealed}
+
+    def case(self, n, z, k):
+        s = n - z
+        ln, rn, fn = 'BridgeRecoveryLedger', 'BridgeFundingReconciler', 'BridgeFundingGasFixture'
+        impl = self.deploy(ln)
+        factory = self.deploy('BridgeRecoveryFactory', (impl,))
+        authority = self.deploy('BridgeRecoveryAuthority')
+        vault = self.deploy('BridgeRecoveryVault')
+        fixture = self.deploy(fn, (factory, authority, vault, n, z, k))
+        create_path = f'{self.nonce:05d}-deploy-{fn}.json'
+        create_receipt = self.files[create_path]['receipt']
+        ledger = '0x' + f'{self.next_address:040x}'
+        self.next_address += 1
+        runtime = bytes.fromhex('363d3d373d3d3d363d73') + g.raw_hex(impl) + bytes.fromhex('5af43d82803e903d91602b57fd5bf3')
+        self.codes[ledger] = runtime
+        clone = {'evidence_file': f'clone-{n}-{z}-{k}.json', 'address': ledger, 'implementation': impl,
+                 'implementation_self': impl, 'runtime_hex': '0x' + runtime.hex(),
+                 'runtime_sha256': g.digest(runtime), 'runtime_bytes': 45, 'creation_receipt': create_path,
+                 'creation_transaction_hash': create_receipt['transactionHash'], 'creation_block_hash': create_receipt['blockHash']}
+        self.files[clone['evidence_file']] = clone
+        self.setview(fixture, fn, 'ledger', (), [ledger])
+        for method, val in (('factory', factory), ('authorized', authority), ('vault', vault), ('implementationSelf', impl)):
+            self.setview(ledger, ln, method, (), [val])
+        self.setview(factory, 'BridgeRecoveryFactory', 'bridgeRecoveryLedgerImplementation', (), [impl])
+        history, state, total, checkpoint = [], [0] * n, 0, 0
+        topic = h(b'OwnershipChanged(bytes32,uint256,address,uint256,uint256,uint256,uint256,uint256)')
+        # Enumerate complete per-owner histories, not a last-record approximation.
+        records = [('setupPre', [(i, w) for i in range(n) for w in (int(i < s) + 1, int(i < s))]),
+                   ('setupPost', [(i, int(i < s) + int(j % 2 == 0)) for i in range(n) for j in range(k - 2)])]
+        for method, stream in records:
+            for start in range(0, len(stream), 32):
+                logs, accepted = [], []
+                for i, weight in stream[start:start + 32]:
+                    key = h(g.address(fixture) + g.uint(checkpoint))
+                    checkpoint += 1
+                    next_total = total + weight - state[i]
+                    logs.append({'address': ledger, 'topics': [topic, key, '0x' + g.uint(1).hex(), '0x' + g.address(owner(i)).hex()],
+                                 'data': '0x' + b''.join(g.uint(x) for x in (checkpoint, state[i], weight, total, next_total)).hex()})
+                    accepted.append({'checkpoint': checkpoint, 'owner_index': i, 'shares': weight, 'total': next_total, 'mutation_key': key})
+                    state[i], total = weight, next_total
+                path, _ = self.send(fixture, fn, method, (start, len(logs)), logs)
+                history.extend(dict(x, receipt=path) for x in accepted)
+            if method == 'setupPre':
+                self.send(fixture, fn, 'freeze')
+        history_name = f'history-{n}-{z}-{k}.json'
+        self.files[history_name] = history
+        for method, args, result in (('ownershipCheckpointCount', (), [n * k]), ('ownershipEpoch', (), [1]),
+                                     ('historicalOwnerCount', (), [n]), ('lotHistoricalOwnerCount', (1,), [n]), ('currentTotalShares', (), [s])):
+            self.setview(ledger, ln, method, args, result)
+        for i in range(n):
+            self.setview(ledger, ln, 'historicalOwnerAt', (i,), [owner(i)])
+            self.setview(ledger, ln, 'currentOwnerShares', (owner(i),), [state[i]])
+            self.setview(ledger, ln, 'ownerSharesAtLot', (1, owner(i)), [int(i < s)])
+            self.setview(ledger, ln, 'ownerFundedTarget', (1, owner(i)), [2 * int(i < s)])
+        recon = self.deploy(rn, (ledger,))
+        for method, result in (('ledger', ledger), ('ledgerFactory', factory), ('vault', vault),
+                               ('authorizedRecorder', authority), ('MAX_OWNERS_PER_CALL', 32), ('jobCount', 2)):
+            self.setview(recon, rn, method, (), [result])
+        source, jobs = h(b'local-component-gas-loss'), []
+        self.setview(ledger, ln, 'recoveryLot', (1,), [self.progress(n, s, source, 2, n, True)['snapshot']])
+        for job in (1, 2):
+            funding = s + 1 if job == 1 else 2 * s
+            self.send(fixture, fn, 'fundTo', (funding,))
+            measured = []
+            path, receipt = self.send(recon, rn, 'start', (1,))
+            measured.append(path)
+            self.setview(recon, rn, 'jobProgress', (job,), [self.progress(n, s, source, job, 0, False)], receipt['blockNumber'])
+            for cursor in range(0, n, 32):
+                path, receipt = self.send(recon, rn, 'process', (job, cursor, min(32, n - cursor)))
+                measured.append(path)
+                block = receipt['blockNumber']
+                self.setview(recon, rn, 'jobProgress', (job,), [self.progress(n, s, source, job, cursor + 32, False)], block)
+                self.setview(recon, rn, 'lotState', (1,), [0, 0] if job == 1 else [s + 1, 1], block)
+                self.setview(recon, rn, 'activeJob', (1,), [job], block)
+                if (n, z, k, cursor) in ((32, 0, 2, 0), (128, 112, 2, 32), (128, 0, 32, 0)):
+                    file = f'trace-{n}-{z}-{k}-job{job}-cursor{cursor}.json'
+                    trace = {'failed': False, 'gas': int(receipt['gasUsed'], 16),
+                             'returnValue': '0x' + g.uint(cursor + 32).hex(),
+                             'structLogs': [
+                                 {'pc': 0, 'depth': 1, 'op': 'PUSH1', 'gas': 14_978_000, 'gasCost': 3},
+                                 {'pc': 2, 'depth': 1, 'op': 'SLOAD', 'gas': 14_977_997, 'gasCost': 2100},
+                                 {'pc': 3, 'depth': 1, 'op': 'PUSH1', 'gas': 14_975_897, 'gasCost': 3},
+                                 {'pc': 5, 'depth': 1, 'op': 'MSTORE', 'gas': 14_975_894, 'gasCost': 3},
+                                 {'pc': 6, 'depth': 1, 'op': 'RETURN', 'gas': 14_975_891, 'gasCost': 0}]}
+                    self.files[file] = trace
+                    self.traces[receipt['transactionHash']] = copy.deepcopy(trace)
+                    self.trace_entries.append({'case': [n, z, k], 'job_id': job, 'cursor': cursor,
+                                               'transaction_hash': receipt['transactionHash'], 'file': file, 'sload_costs': {'2100': 1}})
+            path, seal_receipt = self.send(recon, rn, 'seal', (job,))
+            measured.append(path)
+            progress = self.progress(n, s, source, job, n, True)
+            self.setview(recon, rn, 'jobProgress', (job,), [progress])
+            seal_block = seal_receipt['blockNumber']
+            self.setview(recon, rn, 'jobProgress', (job,), [progress], seal_block)
+            self.setview(recon, rn, 'lotState', (1,), [funding, int(job == 1)], seal_block)
+            self.setview(recon, rn, 'activeJob', (1,), [0], seal_block)
+            for i in range(n):
+                self.setview(recon, rn, 'ownerAllocation', (job, owner(i)), [int(i < s)])
+                self.setview(recon, rn, 'ownerAllocation', (job, owner(i)), [int(i < s)], seal_block)
+                self.setview(ledger, ln, 'ownerFundedTarget', (1, owner(i)), [funding * int(i < s) // s], seal_block)
+            jobs.append({'job_id': job, 'funded_from': 0 if job == 1 else s + 1, 'funded_to': funding,
+                         'reserve_from': 0 if job == 1 else 1, 'reserve_to': 1 if job == 1 else 0,
+                         'transaction_count': len(measured), 'receipts': measured, 'correctness': 'passed',
+                         'sealed_progress': progress,
+                         'full_prefix_gas': sum(int(self.files[x]['receipt']['gasUsed'], 16) for x in measured)})
+        self.setview(recon, rn, 'lotState', (1,), [2 * s, 0])
+        self.setview(recon, rn, 'activeJob', (1,), [0])
+        self.cases.append({'N': n, 'Z': z, 'K': k, 'ledger': ledger, 'reconciler': recon, 'fixture': fixture,
+                           'clone_identity': clone, 'jobs': jobs,
+                           'history': {'accepted_events': n * k, 'global_checkpoint_count': n * k,
+                                       'per_owner_counts': [k] * n, 'pre_lot_checkpoint': 2 * n,
+                                       'post_lot_records': (k - 2) * n, 'event_evidence_file': history_name}})
+
+    def run(self):
+        def read(path):
+            return copy.deepcopy(self.files[path.name])
+        with patch.object(g, 'read_json', read):
+            return g.Verifier(self.root, self.art, self.rpc, self.genesis).run()
+
+
+class FakeArtifacts:
+    def __init__(self, fixture):
+        self.fixture = fixture
+        self.items = {name: {'bytecode': {'object': '0x6000'}} for name in g.NAMES}
+        self.hashes = {name: g.digest(name.encode()) for name in g.NAMES}
+
+    def data(self, name, method, args=()):
+        encoded = b''.join(g.address(x) if isinstance(x, str) else g.uint(x) for x in args)
+        return h((name + '.' + method).encode())[:10] + encoded.hex(), {}
+
+    def code(self, target, _name):
+        return self.fixture.codes[target]
+
+    def view(self, target, name, method, args=(), block='latest'):
+        return copy.deepcopy(self.fixture.views[(target, name, method, tuple(args), block)])
+
+
+class FakeRPC:
+    def __init__(self, fixture):
+        self.f = fixture
+
+    def keccak(self, data):
+        return h(data)
+
+    def call(self, method, params=None):
+        p = params or []
+        result = {'eth_getTransactionByHash': lambda: self.f.transactions.get(p[0]),
+                  'eth_getTransactionReceipt': lambda: self.f.receipts.get(p[0]),
+                  'eth_getBlockByNumber': lambda: self.f.blocks[p[0]],
+                  'eth_getCode': lambda: '0x' + self.f.codes[p[0]].hex(),
+                  'eth_blockNumber': lambda: hex(self.f.nonce),
+                  'eth_getTransactionCount': lambda: hex(self.f.nonce),
+                  'debug_traceTransaction': lambda: self.f.traces[p[0]]}[method]()
+        return copy.deepcopy(result)
+
+
+class AcceptanceControls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.baseline = Fixture()
+
+    def setUp(self):
+        self.f = copy.deepcopy(self.baseline)
+
+    def reject(self):
+        with self.assertRaises((ValueError, KeyError, TypeError)):
+            self.f.run()
+
+    def test_complete_control(self):
+        result = self.f.run()
+        self.assertEqual(result['measured_transactions'], 90)
+        self.assertEqual(result['cold_traces'], 6)
+        self.assertEqual(len(result['jobs']), 12)
+        self.assertEqual(sum(j['transaction_count'] - 2 for j in result['jobs']), 66)
+
+    def test_missing_and_duplicate_rows(self):
+        for cases in (self.f.cases[:-1], [self.f.cases[0]] + self.f.cases[1:-1] + [self.f.cases[0]]):
+            self.f.report['cases'] = cases
+            self.reject()
+
+    def test_missing_and_duplicate_jobs(self):
+        for jobs in ([self.f.cases[0]['jobs'][0]], [self.f.cases[0]['jobs'][0]] * 2):
+            self.f.cases[0]['jobs'] = jobs
+            self.reject()
+
+    def test_missing_and_duplicate_pages(self):
+        receipts = self.f.cases[1]['jobs'][0]['receipts']
+        receipts[2] = receipts[1]
+        self.reject()
+
+    def test_missing_page(self):
+        self.f.cases[0]['jobs'][0]['receipts'].pop(1)
+        self.reject()
+
+    def test_missing_receipt(self):
+        self.f.files.pop(self.f.cases[0]['jobs'][0]['receipts'][0])
+        self.reject()
+
+    def test_duplicate_receipt(self):
+        first = next(k for k in self.f.files if k[:5].isdigit())
+        self.f.files['99999-duplicate.json'] = copy.deepcopy(self.f.files[first])
+        self.reject()
+
+    def test_missing_and_duplicate_traces(self):
+        original = self.f.report['traces']
+        for traces in (original[:-1], original[:-1] + [original[0]]):
+            self.f.report['traces'] = traces
+            self.reject()
+
+    def test_changed_source_artifact(self):
+        self.f.report['artifacts_sha256'] = dict(self.f.art.hashes, BridgeRecoveryLedger='changed')
+        self.reject()
+
+    def measured(self):
+        return self.f.files[self.f.cases[0]['jobs'][0]['receipts'][1]]
+
+    def test_changed_receipt_gas(self):
+        self.measured()['receipt']['gasUsed'] = '0x1'
+        self.reject()
+
+    def test_changed_candidate_gas(self):
+        self.f.cases[0]['jobs'][0]['full_prefix_gas'] += 1
+        self.reject()
+
+    def test_changed_calldata_even_if_node_and_packet_agree(self):
+        envelope = self.measured()
+        envelope['transaction']['input'] = '0xdeadbeef'
+        self.f.transactions[envelope['transaction']['hash']]['input'] = '0xdeadbeef'
+        self.reject()
+
+    def test_failed_status_even_if_node_and_packet_agree(self):
+        envelope = self.measured()
+        envelope['receipt']['status'] = '0x0'
+        self.f.receipts[envelope['transaction']['hash']]['status'] = '0x0'
+        self.reject()
+
+    def test_wrong_destination_even_if_node_and_packet_agree(self):
+        envelope = self.measured()
+        envelope['transaction']['to'] = owner(999)
+        self.f.transactions[envelope['transaction']['hash']]['to'] = owner(999)
+        self.reject()
+
+    def test_access_list_even_if_node_and_packet_agree(self):
+        envelope = self.measured()
+        envelope['transaction']['accessList'] = [{'address': owner(0), 'storageKeys': []}]
+        self.f.transactions[envelope['transaction']['hash']]['accessList'] = envelope['transaction']['accessList']
+        self.reject()
+
+    def test_nonce_order_even_if_node_and_packet_agree(self):
+        envelope = self.measured()
+        envelope['transaction']['nonce'] = '0x0'
+        self.f.transactions[envelope['transaction']['hash']]['nonce'] = '0x0'
+        self.reject()
+
+    def test_wrong_clone(self):
+        self.f.codes[self.f.cases[0]['ledger']] = b'\x00' * 45
+        self.reject()
+
+    def test_changed_deployment_runtime(self):
+        address_ = self.f.deployments[0]['address']
+        self.f.codes[address_] = b'\xff'
+        self.reject()
+
+    def test_allocation_mismatch(self):
+        case = self.f.cases[3]
+        self.f.views[(case['reconciler'], 'BridgeFundingReconciler', 'ownerAllocation', (1, owner(127)), 'latest')] = [1]
+        self.reject()
+
+    def test_reserve_mismatch(self):
+        case = self.f.cases[0]
+        self.f.views[(case['reconciler'], 'BridgeFundingReconciler', 'lotState', (1,), 'latest')] = [64, 1]
+        self.reject()
+
+    def test_history_mismatch_in_middle_not_just_tail(self):
+        self.f.files[self.f.cases[-1]['history']['event_evidence_file']][700]['shares'] += 1
+        self.reject()
+
+    def test_historical_zero_weight_mismatch(self):
+        case = self.f.cases[3]
+        self.f.views[(case['ledger'], 'BridgeRecoveryLedger', 'ownerSharesAtLot', (1, owner(127)), 'latest')] = [1]
+        self.reject()
+
+    def test_page_progress_mismatch(self):
+        case = self.f.cases[0]
+        page = self.f.files[case['jobs'][0]['receipts'][1]]['receipt']
+        key = (case['reconciler'], 'BridgeFundingReconciler', 'jobProgress', (1,), page['blockNumber'])
+        self.f.views[key][0]['cursor'] = 0
+        self.reject()
+
+    def test_false_complete(self):
+        self.f.report['context']['final_nonce'] -= 1
+        self.reject()
+
+    def test_each_first_seal_fact_rejected_when_latest_is_correct(self):
+        # Each mutation affects only the first seal's historical block; catch-up
+        # and latest state retain their independently constructed correct facts.
+        for method in ('jobProgress', 'ownerAllocation', 'ownerFundedTarget', 'lotState', 'activeJob'):
+            with self.subTest(method=method):
+                self.f = copy.deepcopy(self.baseline)
+                case = self.f.cases[0]
+                block = self.f.files[case['jobs'][0]['receipts'][-1]]['receipt']['blockNumber']
+                ledger = method == 'ownerFundedTarget'
+                target = case['ledger'] if ledger else case['reconciler']
+                name = 'BridgeRecoveryLedger' if ledger else 'BridgeFundingReconciler'
+                args = (1, owner(0)) if method in ('ownerAllocation', 'ownerFundedTarget') else (1,)
+                key = (target, name, method, args, block)
+                latest = copy.deepcopy(self.f.views[(target, name, method, args, 'latest')])
+                if method == 'jobProgress':
+                    self.f.views[key][0]['stagedCreditSum'] -= 1
+                else:
+                    self.f.views[key][0] += 1
+                self.assertEqual(self.f.views[(target, name, method, args, 'latest')], latest)
+                self.reject()
+
+    def test_final_funded_target_persistence(self):
+        case = self.f.cases[0]
+        self.f.views[(case['ledger'], 'BridgeRecoveryLedger', 'ownerFundedTarget', (1, owner(0)), 'latest')] = [1]
+        self.reject()
+
+    def mutate_trace(self, mutation):
+        entry = self.f.trace_entries[0]
+        mutation(self.f.files[entry['file']])
+        self.f.traces[entry['transaction_hash']] = copy.deepcopy(self.f.files[entry['file']])
+
+    def test_singleton_unlocated_and_truncated_trace(self):
+        self.mutate_trace(lambda t: t.update(structLogs=[{'op': 'SLOAD', 'gasCost': 2100}]))
+        self.reject()
+
+    def test_missing_successful_termination(self):
+        self.mutate_trace(lambda t: t['structLogs'].pop())
+        self.reject()
+
+    def test_nested_return_is_not_root_termination(self):
+        self.mutate_trace(lambda t: t['structLogs'][-1].update(depth=2))
+        self.reject()
+
+    def test_trace_total_gas(self):
+        self.mutate_trace(lambda t: t.update(gas=t['gas'] + 1))
+        self.reject()
+
+    def test_trace_process_return(self):
+        self.mutate_trace(lambda t: t.update(returnValue='0x' + g.uint(0).hex()))
+        self.reject()
+
+    def test_each_malformed_step_field(self):
+        for field, value in (('pc', -1), ('depth', 0), ('depth', 3), ('gas', -1),
+                             ('gasCost', 15_000_001), ('op', ''), ('error', 'out of gas')):
+            with self.subTest(field=field, value=value):
+                self.f = copy.deepcopy(self.baseline)
+                self.mutate_trace(lambda t: t['structLogs'][1].update({field: value}))
+                self.reject()
+
+    def test_missing_cold_sload(self):
+        entry = self.f.trace_entries[0]
+        self.f.files[entry['file']]['structLogs'][1]['gasCost'] = 100
+        self.f.traces[entry['transaction_hash']]['structLogs'][1]['gasCost'] = 100
+        entry['sload_costs'] = {'100': 1}
+        self.reject()
+
+    def test_unavailable_rpc(self):
+        with patch.object(self.f.rpc, 'call', side_effect=OSError('unavailable')):
+            with self.assertRaises(OSError):
+                self.f.run()
+
+
+class BuildControls(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.artifacts, self.info = self.root / 'artifacts', self.root / 'info'
+        self.artifacts.mkdir()
+        self.info.mkdir()
+        source = self.root / 'test/harnesses/BridgeFundingGasFixture.sol'
+        source.parent.mkdir(parents=True)
+        source.write_text('synthetic source\n')
+        self.source = 'test/harnesses/BridgeFundingGasFixture.sol'
+        settings = {'optimizer': {'enabled': True, 'runs': 200}, 'viaIR': True, 'evmVersion': 'cancun'}
+        contracts = {}
+        for name in g.NAMES:
+            artifact = {'abi': [], 'metadata': {'compiler': {'version': '0.8.28+commit.test'},
+                        'settings': {'evmVersion': 'cancun', 'compilationTarget': {self.source: name}}},
+                        'bytecode': {'object': '0x6000'}, 'deployedBytecode': {'object': '0x00'}, 'methodIdentifiers': {}}
+            g.write_json(self.artifacts / (name + '.json'), artifact)
+            contracts[name] = {'abi': [], 'evm': {'bytecode': {'object': '6000'},
+                                                'deployedBytecode': {'object': '00'}, 'methodIdentifiers': {}}}
+        self.packet = {'solcVersion': '0.8.28', 'input': {'settings': settings,
+                       'sources': {self.source: {'content': 'synthetic source\n'}}}, 'output': {'contracts': {self.source: contracts}}}
+        self.config = {'solc': '0.8.28', 'optimizer': True, 'optimizer_runs': 200, 'via_ir': True, 'evm_version': 'cancun'}
+
+    def run_build(self):
+        path = self.info / 'packet.json'
+        if path.exists():
+            path.unlink()
+        g.write_json(path, self.packet)
+        return g.verify_build(self.root, self.artifacts, self.info, self.config)
+
+    def test_compiler_evm_is_recorded_separately_from_prague_node(self):
+        self.assertEqual(self.run_build()['compiler_evm_version'], 'cancun')
+
+    def test_changed_source(self):
+        (self.root / self.source).write_text('changed')
+        with self.assertRaises(ValueError):
+            self.run_build()
+
+    def test_changed_abi(self):
+        self.packet['output']['contracts'][self.source][g.NAMES[0]]['abi'] = [{'type': 'error', 'name': 'Changed', 'inputs': []}]
+        with self.assertRaises(ValueError):
+            self.run_build()
+
+    def test_changed_runtime(self):
+        self.packet['output']['contracts'][self.source][g.NAMES[0]]['evm']['deployedBytecode']['object'] = 'ff'
+        with self.assertRaises(ValueError):
+            self.run_build()
+
+    def test_compiler_evm_missing_or_changed(self):
+        for value in (None, 'prague'):
+            self.packet['input']['settings']['evmVersion'] = value
+            with self.assertRaises(ValueError):
+                self.run_build()
+
+    def test_nonproduction_optimizer(self):
+        self.packet['input']['settings']['optimizer']['runs'] = 1
+        with self.assertRaises(ValueError):
+            self.run_build()
+
+    def test_compiler_identity_changed(self):
+        self.packet['solcVersion'] = '0.8.29'
+        with self.assertRaises(ValueError):
+            self.run_build()
+
+
+class BoundaryControls(unittest.TestCase):
+    def test_upload_ownership_collision_never_emits_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            evidence = root / '.carry-funding-gas-ci'
+            evidence.mkdir()
+            sentinel = evidence / 'preexisting-secret'
+            sentinel.write_text('private')
+            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}):
+                with self.assertRaises(FileExistsError):
+                    g.claim_evidence(root)
+            self.assertEqual(output.read_text(), '')
+            self.assertEqual(sentinel.read_text(), 'private')
+
+    def test_owned_failure_emits_flag_and_retains_failure_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                    patch.object(g, 'action_tool', side_effect=ValueError('injected owned failure')), \
+                    patch.object(g.subprocess, 'Popen', side_effect=AssertionError('native work')):
+                with self.assertRaisesRegex(ValueError, 'injected owned failure'):
+                    g.native_run()
+            self.assertEqual(output.read_text(), 'evidence_owned=true\n')
+            self.assertTrue((root / '.carry-funding-gas-ci/failure.json').is_file())
+            self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+
+    def test_post_reap_close_failure_is_retained_without_retrying(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            closes = []
+            def child(registry, argv, *args):
+                record = types.SimpleNamespace(argv=argv, reaped=False)
+                registry.append(record)
+                record.finish = lambda monitor: monitor()
+                def close():
+                    closes.append(record)
+                    record.reaped = True
+                    raise ValueError('injected stream failure after reap')
+                record.close = close
+                return record
+            with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                    patch.object(g, 'action_tool', return_value={'path': '/official/tool', 'sha256': 'synthetic'}), \
+                    patch.object(g, 'OwnedChild', side_effect=child):
+                with self.assertRaisesRegex(ValueError, 'injected stream failure after reap'):
+                    g.native_run()
+            cleanup = g.read_json(root / '.carry-funding-gas-ci/cleanup.json')
+            self.assertEqual(len(closes), 1)
+            self.assertEqual(len(cleanup), 1)
+            self.assertEqual(cleanup[0]['command'], 'git')
+            self.assertIs(cleanup[0]['cleaned'], False)
+            self.assertIn('after reap', cleanup[0]['error'])
+            self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+
+    def test_workflow_upload_requires_exact_guardian_ownership(self):
+        workflow = Path(__file__).parent.parent / '.github/workflows/carry-funding-gas.yml'
+        text = workflow.read_text()
+        self.assertIn('id: guardian', text)
+        self.assertIn('foundry-rs/foundry-toolchain@' + g.ACTION_COMMIT, text)
+        self.assertIn("if: ${{ always() && steps.guardian.outputs.evidence_owned == 'true' }}", text)
+
+    def test_official_action_root_elf_and_identity_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            path = home / '.foundry/bin/forge'
+            path.parent.mkdir(parents=True)
+            elf = b'\x7fELF\x02\x01' + bytes(12) + (62).to_bytes(2, 'little')
+            path.write_bytes(elf)
+            path.chmod(0o700)
+            first = g.action_tool('forge', home)
+            self.assertEqual(first['path'], str(path.resolve()))
+            with patch.object(g, 'action_tool', side_effect=lambda name: g.tool_identity(path.resolve())):
+                g.unchanged_tools({'forge': first})
+                path.write_bytes(elf + b'changed')
+                with self.assertRaisesRegex(ValueError, 'identity changed'):
+                    g.unchanged_tools({'forge': first})
+            path.write_text('#!/bin/sh\necho 1.5.1\n')
+            with self.assertRaisesRegex(ValueError, 'ELF'):
+                g.action_tool('forge', home)
+            path.unlink()
+            outside = home / 'outside'
+            outside.write_bytes(elf)
+            outside.chmod(0o700)
+            path.symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, 'escaped'):
+                g.action_tool('forge', home)
+
+    def test_release_identity_requires_exact_version_commit_and_profile(self):
+        version = 'forge Version: 1.5.1-stable\nCommit SHA: ' + g.RELEASE_COMMIT + '\nBuild Profile: dist\n'
+        g.release_identity('forge', version)
+        for bad in (version.replace('1.5.1-stable', '11.5.1-fake'), version.replace(g.RELEASE_COMMIT, '0' * 40),
+                    version.replace('dist', 'debug')):
+            with self.assertRaises(ValueError):
+                g.release_identity('forge', bad)
+
+    def test_native_guard_precedes_every_native_or_write_boundary(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch.object(g.subprocess, 'Popen', side_effect=AssertionError('spawned')), \
+                patch.object(Path, 'mkdir', side_effect=AssertionError('wrote')), \
+                patch.object(g.OwnedChild, 'close', side_effect=AssertionError('cleaned')):
+            with self.assertRaisesRegex(ValueError, 'GitHub-hosted'):
+                g.native_run()
+
+    def test_registered_before_spawn_and_partial_identity_failure_never_signals(self):
+        registry = []
+        fake = types.SimpleNamespace(pid=10101, stdout=types.SimpleNamespace(close=lambda: None))
+        def spawn(*args, **kwargs):
+            self.assertEqual(len(registry), 1)
+            self.assertIsNone(registry[0].proc)
+            self.assertTrue(kwargs['start_new_session'])
+            self.assertNotIn('preexec_fn', kwargs)
+            return fake
+        with patch.object(g.subprocess, 'Popen', side_effect=spawn), \
+                patch.object(g.OwnedChild, 'identity', side_effect=OSError('identity unavailable')), \
+                patch.object(g.os, 'killpg') as kill:
+            with self.assertRaises(OSError):
+                g.OwnedChild(registry, ['synthetic'], Path('unused'), Path('.'), 1)
+            self.assertEqual(registry[0].pid, fake.pid)
+            with self.assertRaisesRegex(ValueError, 'not established'):
+                registry[0].close()
+            kill.assert_not_called()
+
+    def test_registered_thread_setup_failure_keeps_verified_anchor(self):
+        registry = []
+        fake = types.SimpleNamespace(pid=10101, stdout=types.SimpleNamespace(close=lambda: None))
+        identity = (os.getpid(), fake.pid, '123')
+        with patch.object(g.subprocess, 'Popen', return_value=fake), \
+                patch.object(g.OwnedChild, 'identity', return_value=identity), \
+                patch.object(g.threading.Thread, 'start', side_effect=RuntimeError('thread unavailable')):
+            with self.assertRaises(RuntimeError):
+                g.OwnedChild(registry, ['synthetic'], Path('unused'), Path('.'), 1)
+            self.assertEqual(len(registry), 1)
+            registry[0].owned()
+
+    def test_cancellation_during_construction_is_deferred_to_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            handlers, children = {}, []
+            def handler(sig, callback):
+                handlers[sig] = callback
+                return signal.SIG_DFL
+            def child(registry, argv, *args):
+                record = types.SimpleNamespace(argv=argv, reaped=False)
+                registry.append(record)
+                children.append(record)
+                # Simulate delivery after native spawn but before constructor
+                # return. The installed handler must not raise here.
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+                record.finish = lambda monitor: monitor()
+                def close():
+                    record.reaped = True
+                    return 0
+                record.close = close
+                return record
+            with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                    patch.object(g, 'action_tool', return_value={'path': '/official/tool', 'sha256': 'synthetic'}), \
+                    patch.object(g.signal, 'signal', side_effect=handler), patch.object(g, 'OwnedChild', side_effect=child):
+                with self.assertRaisesRegex(ValueError, 'interrupted'):
+                    g.native_run()
+            self.assertTrue(children and all(c.reaped for c in children))
+            self.assertTrue((root / '.carry-funding-gas-ci/failure.json').is_file())
+            self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+
+    def test_exact_hosted_environment_and_workspace(self):
+        env = {'CI': 'true', 'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
+               'GITHUB_WORKSPACE': '/home/runner/work/repo/repo'}
+        with patch.object(g.sys, 'platform', 'linux'), patch.object(Path, 'resolve', lambda self: self):
+            self.assertEqual(str(g.hosted_guard(env, env['GITHUB_WORKSPACE'])), env['GITHUB_WORKSPACE'])
+            for key in env:
+                bad = dict(env, **{key: 'wrong'})
+                with self.assertRaises(ValueError):
+                    g.hosted_guard(bad, '/home/runner/work/repo/repo')
+            with self.assertRaises(ValueError):
+                g.hosted_guard(env, '/Users/person/repo')
+
+    def child(self):
+        child = object.__new__(g.OwnedChild)
+        child.argv = ['synthetic']
+        child.pid = 10101
+        child.start = (os.getpid(), child.pid, '123')
+        child.reaped = False
+        child.error = None
+        child.started = 100
+        child.timeout = 5
+        child.proc = types.SimpleNamespace(returncode=None)
+        child.thread = types.SimpleNamespace(ident=1, join=lambda **kw: None, is_alive=lambda: False)
+        return child
+
+    def test_child_timeout_and_nonzero_are_rejected_without_native_work(self):
+        child = self.child()
+        with patch.object(g.time, 'monotonic', return_value=106):
+            with self.assertRaisesRegex(ValueError, 'deadline'):
+                child.health()
+        child.started = g.time.monotonic()
+        with patch.object(child, 'observed', return_value=types.SimpleNamespace(si_code=os.CLD_EXITED, si_status=7)):
+            with self.assertRaisesRegex(ValueError, 'child failed'):
+                child.finish()
+
+    def test_waitid_retains_child_with_wnowait(self):
+        child = self.child()
+        with patch.object(child, 'identity', return_value=child.start), patch.object(g.os, 'waitid', return_value=None) as call:
+            child.observed()
+            self.assertTrue(call.call_args.args[2] & os.WNOWAIT)
+
+    def test_signals_precede_reap_and_none_follow_it(self):
+        child = self.child()
+        events = []
+        with patch.object(child, 'identity', return_value=child.start), \
+                patch.object(g.os, 'killpg', side_effect=lambda pid, sig: events.append(('signal', sig))), \
+                patch.object(child, 'observed', return_value=object()), \
+                patch.object(child, 'group_alive', return_value=False), \
+                patch.object(g.os, 'waitpid', side_effect=lambda *args: (events.append(('reap', None)) or (child.pid, 0))):
+            self.assertEqual(child.close(), 0)
+            self.assertEqual(events, [('signal', signal.SIGTERM), ('signal', signal.SIGKILL), ('reap', None)])
+            with self.assertRaisesRegex(ValueError, 'already reaped'):
+                child.signal_group(signal.SIGKILL)
+            self.assertEqual(len(events), 3)
+
+    def test_pid_reuse_or_ownership_loss_never_signals(self):
+        child = self.child()
+        for identity in ((os.getpid(), child.pid, '456'), (1, child.pid, '123'), (os.getpid(), 2, '123')):
+            with patch.object(child, 'identity', return_value=identity), patch.object(g.os, 'killpg') as kill:
+                with self.assertRaisesRegex(ValueError, 'ownership'):
+                    child.close()
+                kill.assert_not_called()
+        with patch.object(child, 'identity', side_effect=OSError()), patch.object(g.os, 'killpg') as kill:
+            with self.assertRaisesRegex(ValueError, 'ownership lost'):
+                child.close()
+            kill.assert_not_called()
+
+    def test_cleanup_failure_is_rejected(self):
+        child = self.child()
+        child.error = 'stream failed'
+        with patch.object(child, 'signal_group'), patch.object(child, 'observed', return_value=object()), \
+                patch.object(child, 'group_alive', return_value=False), patch.object(g.os, 'waitpid', return_value=(child.pid, 0)):
+            with self.assertRaisesRegex(ValueError, 'stream cleanup failed'):
+                child.close()
+
+    def test_rpc_rejects_nonloopback_without_connecting(self):
+        for url in ('https://127.0.0.1:8545', 'http://example.com:8545', 'http://localhost:8545', 'http://127.0.0.1:8545/?secret=x'):
+            with self.assertRaises(ValueError):
+                g.RPC(url)
+
+    def test_duplicate_json_keys_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'duplicate.json'
+            path.write_text('{"status":"failed","status":"passed"}')
+            with self.assertRaisesRegex(ValueError, 'duplicate JSON'):
+                g.read_json(path)
+
+    def test_tuple_array_selector_canonicalization(self):
+        self.assertEqual(g.abi_type({'type': 'tuple[]', 'components': [{'type': 'uint256'}, {'type': 'address'}]}), '(uint256,address)[]')
+
+    def test_strict_abi_controls(self):
+        for fields, raw in (([{'type': 'bool'}], g.uint(2)), ([{'type': 'address'}], g.uint(2**160)),
+                            ([{'type': 'uint8'}], g.uint(256)), ([{'type': 'uint256'}], b'\x00'),
+                            ([{'type': 'uint256'}], g.uint(1) * 2)):
+            with self.assertRaises(ValueError):
+                g.decode_words(fields, raw)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
