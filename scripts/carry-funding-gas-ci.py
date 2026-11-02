@@ -34,6 +34,7 @@ ACTION_COMMIT = 'dba66c27052e63476d886f22216e119ba7e615bf'
 RELEASE_COMMIT = 'b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2'
 PREPROCESSED_TEST = 'test/BridgeRecoveryLedger.t.sol'
 PREPROCESSED_TEST_SHA256 = 'b241b74a995271b081e874e40152970ce4ccfa8663b854e82097437f455e5911'
+RESOURCE_RESERVE = 1024**3  # Experiment headroom, never a protocol/gas limit.
 
 
 def require(value, message):
@@ -121,6 +122,75 @@ def release_identity(name, output):
 
 def unchanged_tools(tools):
     require({name: action_tool(name) for name in tools} == tools, 'action tool identity changed during native run')
+
+
+def diagnostic_text(path):
+    try:
+        with Path(path).open() as handle:
+            value = handle.read(8193)
+        return value if len(value) <= 8192 else ''
+    except (OSError, UnicodeError):
+        return ''
+
+
+def memory_metrics(read=diagnostic_text):
+    """Best-effort reads: unavailable stays None, never an invented number."""
+    def number(value):
+        return int(value) if isinstance(value, str) and re.fullmatch(r'[0-9]{1,20}', value) else None
+    match = re.search(r'^MemAvailable:\s+([0-9]{1,20}) kB$', read('/proc/meminfo'), re.M)
+    physical = int(match[1]) * 1024 if match else None
+    group = None
+    for line in read('/proc/self/cgroup').splitlines():
+        if line.startswith('0::/') and '..' not in line[3:].split('/'):
+            group = '/sys/fs/cgroup' + line[3:].rstrip('/')
+            break
+    current = number(read(group + '/memory.current').strip()) if group else None
+    limit_raw = read(group + '/memory.max').strip() if group else ''
+    limit = 'unlimited' if limit_raw == 'max' else number(limit_raw)
+    cgroup = limit - current if type(limit) is int and current is not None else None
+    events = {}
+    for line in read(group + '/memory.events').splitlines() if group else []:
+        parts = line.split()
+        if len(parts) == 2 and parts[0] in ('low', 'high', 'max', 'oom', 'oom_kill', 'oom_group_kill'):
+            value = number(parts[1])
+            if value is not None:
+                events[parts[0]] = value
+    usable = [value for value in (physical, cgroup) if value is not None]
+    return {'physical_available_bytes': physical, 'cgroup_current_bytes': current,
+            'cgroup_max_bytes': limit, 'cgroup_headroom_bytes': cgroup,
+            'cgroup_events': events or None, 'headroom_bytes': min(usable) if usable else None}
+
+
+def resource_reserve(metrics):
+    headroom = metrics['headroom_bytes']
+    require(type(headroom) is int, 'resource headroom unavailable: physical and finite cgroup readings unusable')
+    require(headroom >= RESOURCE_RESERVE, 'experiment resource reserve below 1 GiB')
+
+
+def process_memory(child=None):
+    try:
+        if child is not None:
+            require(not child.reaped, 'child reaped')
+            child.owned()
+        text = diagnostic_text(f'/proc/{os.getpid() if child is None else child.pid}/status')
+        result = {}
+        for field, key in (('VmRSS', 'rss_kib'), ('VmHWM', 'hwm_kib')):
+            match = re.search(r'^' + field + r':\s+([0-9]{1,20}) kB$', text, re.M)
+            result[key] = int(match[1]) if match else 'unavailable'
+        return result
+    except (OSError, ValueError):
+        return 'unavailable'
+
+
+def diagnostic(value):
+    # Controlled phase labels and six fixed cgroup counters keep stdout bounded.
+    try:
+        raw = json.dumps(value, sort_keys=True, separators=(',', ':'))
+        if len(raw) > 2048:
+            raw = '{"event":"diagnostic-unavailable","reason":"sample exceeded bounded format"}'
+        print('CARRY_GAS ' + raw, flush=True)
+    except Exception:
+        pass  # Diagnostic transport failure must never prevent owned cleanup.
 
 
 def tree_manifest(root):
@@ -768,13 +838,32 @@ def native_run():
     rpc_evidence.mkdir()
     started = time.monotonic()
     last_disk_check = 0
+    last_resource_sample = None
+    phase, monitored = 'initialization', {}
     cancelled = []
 
+    def mark(event, label=None):
+        nonlocal phase
+        try:
+            phase = label or event
+            diagnostic({'event': event, 'phase': phase, 'elapsed_s': round(time.monotonic() - started, 1)})
+        except Exception:
+            pass  # Includes allocation failure while constructing the telemetry.
+
     def budget():
-        nonlocal last_disk_check
+        nonlocal last_disk_check, last_resource_sample
         require(not cancelled, 'lane interrupted by signal ' + str(cancelled))
         now = time.monotonic()
         require(now - started <= 2400, 'lane deadline exceeded')
+        metrics = memory_metrics()
+        pressure = metrics['headroom_bytes'] is None or metrics['headroom_bytes'] < RESOURCE_RESERVE
+        if last_resource_sample is None or now - last_resource_sample >= 5 or pressure:
+            diagnostic({'event': 'resources', 'phase': phase, 'elapsed_s': round(now - started, 1),
+                        **{key: 'unavailable' if value is None else value for key, value in metrics.items()},
+                        'processes': {'parent': process_memory(),
+                                      **{name: process_memory(child) for name, child in monitored.items()}}})
+            last_resource_sample = now
+        resource_reserve(metrics)
         if now - last_disk_check >= 1:
             size = 0
             for path in evidence.rglob('*'):
@@ -786,12 +875,15 @@ def native_run():
             last_disk_check = now
 
     def command(argv, label, timeout=120):
+        mark('command-start', label)
+        budget()
         child = OwnedChild(children, argv, logs / (label + '.log'), workspace, timeout)
         child.finish(budget)
         code = child.close()
         cleanup.append({'command': label, 'exit': code, 'cleaned': True})
         accounted_children.add(id(child))
         require(code == 0, 'child exit changed during cleanup')
+        mark('command-finish', label)
         return (logs / (label + '.log')).read_text()
 
     def interrupted(number, _frame):
@@ -801,6 +893,8 @@ def native_run():
 
     old_handlers = {s: signal.signal(s, interrupted) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
+        mark('initialization')
+        budget()
         require(not any(k.startswith('FOUNDRY_') or k.startswith('DAPP_') for k in os.environ), 'compiler environment overrides forbidden')
         tools = {name: action_tool(name) for name in ('forge', 'anvil')}
         forge, anvil = tools['forge']['path'], tools['anvil']['path']
@@ -819,7 +913,10 @@ def native_run():
         write_json(evidence / 'effective-config.json', config)
         command([forge, 'build', 'test/harnesses/BridgeFundingGasFixture.sol', '--force', '--build-info',
                  '--build-info-path', str(info), '--out', str(artifacts), '--cache-path', str(build / 'cache')], 'focused-build', 1200)
+        mark('compile-source-binding-start')
+        budget()
         provenance = verify_build(workspace, artifacts, info, config)
+        mark('compile-source-binding-complete')
         solc = Path.home() / '.svm/0.8.28/solc-0.8.28'
         identity['executables']['solc'] = tool_identity(solc.resolve())
         identity['solc'] = command([str(solc), '--version'], 'solc-version').strip()
@@ -835,8 +932,11 @@ def native_run():
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         unchanged_tools(tools)
+        mark('node-start')
+        budget()
         node = OwnedChild(children, [anvil, '--host', '127.0.0.1', '--port', str(port), '--chain-id', '31337',
                            '--hardfork', 'prague', '--steps-tracing'], logs / 'anvil.log', workspace, 1800)
+        monitored['node'] = node
         def alive():
             budget()
             node.health(running=True)
@@ -858,15 +958,23 @@ def native_run():
         require(accounts and int(rpc.call('eth_getTransactionCount', [accounts[0], 'pending']), 16) == 0, 'fresh account nonce required')
         write_json(evidence / 'node-identity.json', {'argv': node.argv, 'node_info': node_info,
                                                    'genesis': genesis, 'account': accounts[0]})
+        mark('node-ready')
+        mark('driver-start')
+        budget()
         driver = OwnedChild(children, [sys.executable, 'scripts/carry-funding-gas.py', '--rpc-url', f'http://127.0.0.1:{port}',
                              '--artifacts', str(artifacts), '--output', str(evidence / 'candidate')],
                             logs / 'driver.log', workspace, 1200)
+        monitored['driver'] = driver
         driver.finish(alive)
         require(driver.close() == 0, 'driver cleanup status')
         cleanup.append({'command': 'driver', 'exit': 0, 'cleaned': True})
         accounted_children.add(id(driver))
+        mark('driver-complete')
+        mark('independent-verification-start')
+        budget()
         art = Artifacts(artifacts, rpc)
         accepted = Verifier(evidence / 'candidate', art, rpc, genesis).run()
+        mark('independent-verification-complete')
         require(rpc.call('anvil_nodeInfo')['hardFork'].lower() == 'prague', 'node hardfork changed')
         require(verify_build(workspace, artifacts, info, config) == provenance, 'build/source changed during run')
         for path, expected in PINS.items():
@@ -876,6 +984,7 @@ def native_run():
     except BaseException as exc:
         failure = f'{type(exc).__name__}: {exc}'
     finally:
+        mark('cleanup-start')
         for child in reversed(children):
             if child.reaped:
                 if id(child) not in accounted_children:
@@ -894,6 +1003,7 @@ def native_run():
             failure = (failure or '') + '; lane cancelled: ' + str(cancelled)
         for s, handler in old_handlers.items():
             signal.signal(s, handler)
+        mark('cleanup-complete')
     write_json(evidence / 'cleanup.json', cleanup)
     if not failure:
         try:
@@ -902,13 +1012,16 @@ def native_run():
             failure = 'final tool identity check failed: ' + str(exc)
     # A failure never writes an accepted result, even if all gas was collected.
     if failure:
+        mark('failure')
         write_json(evidence / 'failure.json', {'status': 'incomplete', 'error': failure})
         raise ValueError(failure)
     require(accepted is not None and all(x['cleaned'] for x in cleanup), 'acceptance/cleanup incomplete')
+    mark('acceptance-preparation')
     manifest = tree_manifest(evidence)
     write_json(evidence / 'manifest.json', manifest)
     accepted['manifest_sha256'] = digest((evidence / 'manifest.json').read_bytes())
     write_json(evidence / 'accepted.json', accepted)
+    mark('acceptance-written')
     print('Independent component correctness and owned-process cleanup passed; accepted.json written.')
 
 

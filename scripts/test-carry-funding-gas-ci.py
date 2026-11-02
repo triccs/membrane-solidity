@@ -8,6 +8,7 @@ import copy
 import ast
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -661,7 +662,177 @@ class BuildControls(unittest.TestCase):
                     self.run_build()
 
 
+class ResourceControls(unittest.TestCase):
+    def metrics(self, physical=None, current=None, limit=None):
+        files = {'/proc/meminfo': '' if physical is None else f'MemAvailable: {physical // 1024} kB\n',
+                 '/proc/self/cgroup': '0::/experiment\n',
+                 '/sys/fs/cgroup/experiment/memory.current': '' if current is None else str(current),
+                 '/sys/fs/cgroup/experiment/memory.max': '' if limit is None else str(limit),
+                 '/sys/fs/cgroup/experiment/memory.events': 'low 0\nhigh 2\nmax 0\noom 0\noom_kill 0\n'}
+        return g.memory_metrics(read=lambda path: files.get(path, ''))
+
+    def test_physical_and_finite_cgroup_minimum_and_threshold(self):
+        reserve = g.RESOURCE_RESERVE
+        metrics = self.metrics(8 * reserve, 3 * reserve, 5 * reserve)
+        self.assertEqual(metrics['headroom_bytes'], 2 * reserve)
+        self.assertEqual(metrics['cgroup_events']['high'], 2)
+        g.resource_reserve(metrics)
+        g.resource_reserve(self.metrics(reserve, 0, 2 * reserve))
+        for low in (self.metrics(reserve - 1024, 0, 8 * reserve),
+                    self.metrics(8 * reserve, reserve + 1, 2 * reserve)):
+            with self.assertRaisesRegex(ValueError, 'below 1 GiB'):
+                g.resource_reserve(low)
+
+    def test_single_usable_metric_unlimited_and_missing_metrics(self):
+        reserve = g.RESOURCE_RESERVE
+        g.resource_reserve(self.metrics(None, reserve, 3 * reserve))
+        physical_only = self.metrics(3 * reserve, reserve, 'max')
+        self.assertEqual(physical_only['cgroup_max_bytes'], 'unlimited')
+        self.assertIsNone(physical_only['cgroup_headroom_bytes'])
+        g.resource_reserve(physical_only)
+        for missing in (self.metrics(), self.metrics(None, reserve, 'max'),
+                        g.memory_metrics(read=lambda _path: 'malformed')):
+            self.assertIsNone(missing['headroom_bytes'])
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                g.resource_reserve(missing)
+
+    def test_diagnostic_reads_and_owned_process_samples_fail_explicitly(self):
+        with patch.object(Path, 'open', side_effect=OSError('unreadable')):
+            self.assertEqual(g.diagnostic_text('/proc/meminfo'), '')
+        child = types.SimpleNamespace(reaped=False, pid=123, owned=lambda: None)
+        with patch.object(g, 'diagnostic_text', return_value='VmRSS: 64 kB\nVmHWM: 96 kB\n') as read:
+            self.assertEqual(g.process_memory(child), {'rss_kib': 64, 'hwm_kib': 96})
+            read.assert_called_once_with('/proc/123/status')
+        child.reaped = True
+        with patch.object(g, 'diagnostic_text', side_effect=AssertionError('read reaped child')):
+            self.assertEqual(g.process_memory(child), 'unavailable')
+        child.reaped = False
+        def lost():
+            raise ValueError('ownership unavailable')
+        child.owned = lost
+        self.assertEqual(g.process_memory(child), 'unavailable')
+
+    def test_diagnostic_output_is_flushed_bounded_and_cannot_block_cleanup(self):
+        with patch('builtins.print') as output:
+            g.diagnostic({'event': 'resources', 'phase': 'x' * 3000})
+            self.assertIs(output.call_args.kwargs['flush'], True)
+            self.assertLessEqual(len(output.call_args.args[0]), 2060)
+        with patch('builtins.print', side_effect=BrokenPipeError('stdout closed')):
+            g.diagnostic({'event': 'cleanup-start'})
+
+
 class BoundaryControls(unittest.TestCase):
+    def setUp(self):
+        self.stdout = io.StringIO()
+        output = patch.object(g.sys, 'stdout', self.stdout)
+        output.start()
+        self.addCleanup(output.stop)
+        metrics = patch.object(g, 'memory_metrics', return_value={'headroom_bytes': 8 * g.RESOURCE_RESERVE})
+        metrics.start()
+        self.addCleanup(metrics.stop)
+
+    def test_resource_abort_retains_owned_cleanup_and_progress_is_not_acceptance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            state, children = {'now': 0, 'pressure': False}, []
+            def metrics():
+                return {'headroom_bytes': 0 if state['pressure'] else 8 * g.RESOURCE_RESERVE}
+            def child(registry, argv, *args):
+                record = types.SimpleNamespace(argv=argv, reaped=False)
+                registry.append(record)
+                children.append(record)
+                def finish(monitor):
+                    for instant in (0, 1, 4.9, 5):
+                        state['now'] = instant
+                        monitor()
+                    state.update(now=5.1, pressure=True)
+                    monitor()
+                record.finish = finish
+                def close():
+                    record.reaped = True
+                    return 0
+                record.close = close
+                return record
+            with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                    patch.object(g, 'memory_metrics', side_effect=metrics), \
+                    patch.object(g.time, 'monotonic', side_effect=lambda: state['now']), \
+                    patch.object(g, 'action_tool', return_value={'path': '/official/tool', 'sha256': 'synthetic'}), \
+                    patch.object(g, 'OwnedChild', side_effect=child):
+                with self.assertRaisesRegex(ValueError, 'reserve below 1 GiB'):
+                    g.native_run()
+            self.assertEqual(len(children), 1)
+            self.assertTrue(children[0].reaped)
+            cleanup = g.read_json(root / '.carry-funding-gas-ci/cleanup.json')
+            self.assertEqual(len(cleanup), 1)
+            self.assertTrue(cleanup[0]['cleaned'])
+            self.assertTrue((root / '.carry-funding-gas-ci/failure.json').exists())
+            self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+            events = [json.loads(line.removeprefix('CARRY_GAS ')) for line in self.stdout.getvalue().splitlines()]
+            self.assertEqual([e['elapsed_s'] for e in events if e['event'] == 'resources'], [0, 5, 5.1])
+            self.assertIn('command-start', [e['event'] for e in events])
+            self.assertIn('cleanup-complete', [e['event'] for e in events])
+            self.assertNotIn('acceptance-written', [e['event'] for e in events])
+
+    def test_cleanup_marker_allocation_or_ordinary_failure_never_skips_owned_cleanup(self):
+        clock = g.time.monotonic
+        for diagnostic_error in (MemoryError('telemetry allocation failed'), RuntimeError('telemetry failed')):
+            with self.subTest(error=type(diagnostic_error).__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                output = root / 'output'
+                output.write_text('')
+                state, closes = {'fail_next_clock': False}, []
+                def now():
+                    if state.pop('fail_next_clock', False):
+                        raise diagnostic_error
+                    return clock()
+                def child(registry, argv, *args):
+                    record = types.SimpleNamespace(argv=argv, reaped=False)
+                    registry.append(record)
+                    def finish(_monitor):
+                        state['fail_next_clock'] = True  # Next allocation is cleanup-start telemetry.
+                        raise ValueError('original experiment failure')
+                    record.finish = finish
+                    def close():
+                        closes.append(record)
+                        record.reaped = True
+                        return 0
+                    record.close = close
+                    return record
+                with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                        patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                        patch.object(g.time, 'monotonic', side_effect=now), \
+                        patch.object(g, 'action_tool', return_value={'path': '/official/tool', 'sha256': 'synthetic'}), \
+                        patch.object(g, 'OwnedChild', side_effect=child):
+                    with self.assertRaisesRegex(ValueError, 'original experiment failure'):
+                        g.native_run()
+                self.assertEqual(len(closes), 1)
+                self.assertTrue(closes[0].reaped)
+                cleanup = g.read_json(root / '.carry-funding-gas-ci/cleanup.json')
+                self.assertEqual(len(cleanup), 1)
+                self.assertTrue(cleanup[0]['cleaned'])
+                failure = g.read_json(root / '.carry-funding-gas-ci/failure.json')
+                self.assertEqual(failure['status'], 'incomplete')
+                self.assertEqual(failure['error'], 'ValueError: original experiment failure')
+                self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+
+    def test_missing_headroom_aborts_before_heavy_work_with_explicit_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'output'
+            output.write_text('')
+            with patch.object(g, 'hosted_guard', return_value=root), patch.object(g, 'PINS', {}), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}), \
+                    patch.object(g, 'memory_metrics', return_value={'headroom_bytes': None}), \
+                    patch.object(g.subprocess, 'Popen', side_effect=AssertionError('spawned heavy work')):
+                with self.assertRaisesRegex(ValueError, 'headroom unavailable'):
+                    g.native_run()
+            self.assertIn('"headroom_bytes":"unavailable"', self.stdout.getvalue())
+            self.assertTrue((root / '.carry-funding-gas-ci/failure.json').exists())
+            self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
+
     def test_actual_owned_node_argv_requires_step_tracing(self):
         source = Path(__file__).with_name('carry-funding-gas-ci.py').read_text()
         def check(text):
