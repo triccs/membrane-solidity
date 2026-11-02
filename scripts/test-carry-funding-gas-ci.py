@@ -54,11 +54,12 @@ class Fixture:
         self.deployments, self.cases, self.trace_entries = [], [], []
         self.root = MemoryRoot(self.files)
         self.art = FakeArtifacts(self)
-        self.genesis = {'hash': h(b'genesis'), 'transactions': []}
+        self.genesis = self.header(0, h(b'genesis'), [])
+        self.blocks['0x0'] = self.genesis
         for row in g.MATRIX:
             self.case(*row)
         self.report = {'schema': 'carry-funding-component-gas-v1', 'status': 'candidate-complete',
-                       'correctness': 'passed', 'cases': self.cases, 'traces': self.trace_entries,
+                       'correctness': 'passed', 'trace_mode': 'historical-call', 'cases': self.cases, 'traces': self.trace_entries,
                        'artifacts_sha256': self.art.hashes, 'deployments': self.deployments,
                        'deployment_receipts': [x['receipt'] for x in self.deployments],
                        'context': {'account': self.account, 'chain_id': 31337, 'initial_block': 0,
@@ -70,20 +71,49 @@ class Fixture:
     def setview(self, target, name, method, args, result, block='latest'):
         self.views[(target, name, method, tuple(args), block)] = copy.deepcopy(result)
 
+    def header(self, number, blockhash, transactions):
+        return {'number': hex(number), 'hash': blockhash, 'transactions': transactions,
+                'parentHash': self.blocks[hex(number - 1)]['hash'] if number else '0x' + '00' * 32,
+                'timestamp': hex(1000 + number), 'gasLimit': hex(30_000_000), 'baseFeePerGas': '0x1',
+                'difficulty': '0x0', 'miner': '0x' + '00' * 20, 'mixHash': '0x' + '00' * 32,
+                'blobGasUsed': '0x0', 'excessBlobGas': '0x0', 'withdrawals': []}
+
     def tx(self, label, target, data, logs=None, creation=None):
         nonce = self.nonce
         self.nonce += 1
         txhash, blockhash = h(f'tx{nonce}'.encode()), h(f'block{nonce + 1}'.encode())
         tx = {'hash': txhash, 'from': self.account, 'to': target, 'input': data,
               'nonce': hex(nonce), 'gas': hex(15_000_000), 'accessList': [], 'blockHash': blockhash, 'blockNumber': hex(nonce + 1)}
+        tx.update(transactionIndex='0x0', type='0x2', chainId='0x7a69', value='0x0',
+                  gasPrice='0x2', maxFeePerGas='0x3', maxPriorityFeePerGas='0x1')
         receipt = {'transactionHash': txhash, 'status': '0x1', 'gasUsed': hex(50000 + nonce), 'cumulativeGasUsed': hex(50000 + nonce),
                    'blockHash': blockhash, 'blockNumber': hex(nonce + 1), 'transactionIndex': '0x0',
                    'contractAddress': creation, 'logs': logs or []}
+        receipt.update(**{'from': self.account, 'to': target, 'type': '0x2', 'effectiveGasPrice': '0x2'})
         path = f'{self.nonce:05d}-{label}.json'
         self.files[path] = {'transaction': copy.deepcopy(tx), 'receipt': copy.deepcopy(receipt)}
         self.transactions[txhash], self.receipts[txhash] = tx, receipt
-        self.blocks[receipt['blockNumber']] = {'hash': blockhash, 'transactions': [txhash]}
+        self.blocks[receipt['blockNumber']] = self.header(nonce + 1, blockhash, [txhash])
         return path, receipt
+
+    def replay_bundle(self, receipt, trace):
+        tx = self.transactions[receipt['transactionHash']]
+        number = int(tx['blockNumber'], 16)
+        target, parent = self.blocks[hex(number)], self.blocks[hex(number - 1)]
+        ancestors = [self.blocks[hex(i)] for i in range(max(0, number - 256), number)]
+        request = {key: tx[key] for key in ('from', 'to', 'input', 'gas', 'value', 'nonce',
+                   'maxFeePerGas', 'maxPriorityFeePerGas', 'type', 'chainId', 'accessList')}
+        environment = {'number': target['number'], 'difficulty': '0x0', 'time': target['timestamp'],
+                       'gasLimit': target['gasLimit'], 'coinbase': target['miner'], 'random': target['mixHash'],
+                       'baseFee': target['baseFeePerGas'], 'blockHash': {str(int(b['number'], 16)): b['hash'] for b in ancestors}}
+        params = [request, parent['number'], {'disableStorage': True, 'disableStack': True, 'enableMemory': False,
+                                             'enableReturnData': False, 'blockOverrides': environment}]
+        anchor = {'latest': target, 'pending_nonce': hex(number)}
+        return copy.deepcopy({'schema': 'carry-funding-historical-call-v1', 'transaction': tx, 'receipt': receipt,
+                'target_block': target, 'parent_block': parent, 'ancestors': ancestors,
+                'exchange': {'request': {'jsonrpc': '2.0', 'id': number, 'method': 'debug_traceCall', 'params': params},
+                             'response': {'jsonrpc': '2.0', 'id': number, 'result': trace}},
+                'primary_before': anchor, 'primary_after': anchor})
 
     def send(self, target, name, method, args=(), logs=None):
         return self.tx(method, target, self.art.data(name, method, args)[0], logs)
@@ -196,8 +226,11 @@ class Fixture:
                                  {'pc': 6, 'depth': 1, 'op': 'RETURN', 'gas': 14_975_891, 'gasCost': 0}]}
                     self.files[file] = trace
                     self.traces[receipt['transactionHash']] = copy.deepcopy(trace)
+                    replay_file = file.removesuffix('.json') + '-replay.json'
+                    self.files[replay_file] = self.replay_bundle(receipt, trace)
                     self.trace_entries.append({'case': [n, z, k], 'job_id': job, 'cursor': cursor,
-                                               'transaction_hash': receipt['transactionHash'], 'file': file, 'sload_costs': {'2100': 1}})
+                                               'transaction_hash': receipt['transactionHash'], 'file': file, 'sload_costs': {'2100': 1},
+                                               'mode': 'historical-call', 'replay_file': replay_file})
             path, seal_receipt = self.send(recon, rn, 'seal', (job,))
             measured.append(path)
             progress = self.progress(n, s, source, job, n, True)
@@ -258,11 +291,13 @@ class FakeRPC:
         p = params or []
         result = {'eth_getTransactionByHash': lambda: self.f.transactions.get(p[0]),
                   'eth_getTransactionReceipt': lambda: self.f.receipts.get(p[0]),
-                  'eth_getBlockByNumber': lambda: self.f.blocks[p[0]],
+                  'eth_getBlockByNumber': lambda: self.f.blocks[hex(self.f.nonce) if p[0] == 'latest' else p[0]],
                   'eth_getCode': lambda: '0x' + self.f.codes[p[0]].hex(),
                   'eth_blockNumber': lambda: hex(self.f.nonce),
                   'eth_getTransactionCount': lambda: hex(self.f.nonce),
-                  'debug_traceTransaction': lambda: self.f.traces[p[0]]}[method]()
+                  'debug_traceTransaction': lambda: self.f.traces[p[0]],
+                  'debug_traceCall': lambda: self.f.traces[next(e['transaction_hash'] for e in self.f.trace_entries
+                      if self.f.files[e['replay_file']]['exchange']['request']['params'] == p)]}[method]()
         return copy.deepcopy(result)
 
 
@@ -433,6 +468,7 @@ class AcceptanceControls(unittest.TestCase):
         entry = self.f.trace_entries[0]
         mutation(self.f.files[entry['file']])
         self.f.traces[entry['transaction_hash']] = copy.deepcopy(self.f.files[entry['file']])
+        self.f.files[entry['replay_file']]['exchange']['response']['result'] = copy.deepcopy(self.f.files[entry['file']])
 
     def test_singleton_unlocated_and_truncated_trace(self):
         self.mutate_trace(lambda t: t.update(structLogs=[{'op': 'SLOAD', 'gasCost': 2100}]))
@@ -467,6 +503,7 @@ class AcceptanceControls(unittest.TestCase):
         self.f.files[entry['file']]['structLogs'][1]['gasCost'] = 100
         self.f.traces[entry['transaction_hash']]['structLogs'][1]['gasCost'] = 100
         entry['sload_costs'] = {'100': 1}
+        self.f.files[entry['replay_file']]['exchange']['response']['result'] = copy.deepcopy(self.f.files[entry['file']])
         self.reject()
 
     def test_unavailable_rpc(self):
@@ -662,6 +699,286 @@ class BuildControls(unittest.TestCase):
                     self.run_build()
 
 
+class HistoricalReplayControls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixture = Fixture()
+        entry = cls.fixture.trace_entries[0]
+        cls.original = copy.deepcopy(cls.fixture.files[entry['replay_file']])
+        spec = importlib.util.spec_from_file_location('historical_driver_control', Path(__file__).with_name('carry-funding-gas.py'))
+        cls.driver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.driver)
+
+    def context(self):
+        b = copy.deepcopy(self.original)
+        return {'tx': b['transaction'], 'receipt': b['receipt'],
+                'blocks': {int(block['number'], 16): block for block in b['ancestors'] + [b['target_block']]}}
+
+    def build_both(self, context):
+        tx, receipt, blocks = context['tx'], context['receipt'], context['blocks']
+        n = int(tx['blockNumber'], 16)
+        return (g.replay_parameters(tx, receipt, blocks),
+                self.driver.historical_call_params(tx, receipt, blocks[n], blocks[n - 1],
+                    [blocks[i] for i in range(max(0, n - 256), n)]))
+
+    def test_exact_type2_and_all_supported_environment_fields(self):
+        expected = self.original['exchange']['request']['params']
+        canonical = [{'from': '0x' + 'a1' * 20, 'to': '0x' + f'{7:040x}',
+                      'input': h(b'BridgeFundingReconciler.process')[:10] + (g.uint(1) + g.uint(0) + g.uint(32)).hex(),
+                      'gas': '0xe4e1c0', 'value': '0x0', 'nonce': '0xb', 'maxFeePerGas': '0x3',
+                      'maxPriorityFeePerGas': '0x1', 'type': '0x2', 'chainId': '0x7a69', 'accessList': []}, '0xb',
+                     {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False,
+                      'blockOverrides': {'number': '0xc', 'difficulty': '0x0', 'time': '0x3f4', 'gasLimit': '0x1c9c380',
+                       'coinbase': '0x' + '00' * 20, 'random': '0x' + '00' * 32, 'baseFee': '0x1',
+                       'blockHash': {str(i): h(b'genesis') if i == 0 else h(f'block{i}'.encode()) for i in range(12)}}}]
+        self.assertEqual(expected, canonical)
+        for actual in self.build_both(self.context()):
+            self.assertEqual(actual, expected)
+            self.assertEqual(set(actual[0]), {'from', 'to', 'input', 'gas', 'value', 'nonce', 'maxFeePerGas',
+                                             'maxPriorityFeePerGas', 'type', 'chainId', 'accessList'})
+            self.assertEqual(set(actual[2]['blockOverrides']), {'number', 'difficulty', 'time', 'gasLimit',
+                                                              'coinbase', 'random', 'baseFee', 'blockHash'})
+            self.assertNotIn('stateOverrides', actual[2])
+
+    def test_empty_optional_type_fields_never_enter_dynamic_fee_call(self):
+        context = self.context()
+        context['tx'].update(authorizationList=[], blobVersionedHashes=[], maxFeePerBlobGas=None)
+        for params in self.build_both(context):
+            self.assertTrue({'authorizationList', 'blobVersionedHashes', 'maxFeePerBlobGas', 'gasPrice'}.isdisjoint(params[0]))
+            self.assertEqual(params[0]['type'], '0x2')
+            self.assertIn('maxFeePerGas', params[0])
+            self.assertIn('maxPriorityFeePerGas', params[0])
+
+    def test_exact_blockhash_window_at_256_and_257(self):
+        for number in (256, 257):
+            with self.subTest(number=number):
+                context = self.context()
+                template = context['blocks'][12]
+                blocks = {}
+                for i in range(number + 1):
+                    blocks[i] = dict(template, number=hex(i), hash=h(f'boundary{i}'.encode()),
+                                     parentHash=h(f'boundary{i - 1}'.encode()), timestamp=hex(1000 + i), transactions=[])
+                blocks[number]['transactions'] = [context['tx']['hash']]
+                context['blocks'] = blocks
+                for facts in (context['tx'], context['receipt']):
+                    facts.update(blockNumber=hex(number), blockHash=blocks[number]['hash'])
+                context['tx']['nonce'] = hex(number - 1)
+                for params in self.build_both(context):
+                    hashes = params[2]['blockOverrides']['blockHash']
+                    self.assertEqual(list(hashes), [str(i) for i in range(number - 256, number)])
+                    self.assertEqual(hashes, {str(i): blocks[i]['hash'] for i in range(number - 256, number)})
+
+    def test_parent_tuple_fee_access_blob_and_multi_transaction_mutations(self):
+        mutations = (
+            lambda c: c['blocks'][int(c['tx']['blockNumber'], 16)].update(parentHash='0x' + 'ff' * 32),
+            lambda c: c['blocks'][int(c['tx']['blockNumber'], 16) - 1].update(number='0x0'),
+            lambda c: c['blocks'][int(c['tx']['blockNumber'], 16)]['transactions'].append('0x' + 'ab' * 32),
+            lambda c: c['tx'].update(transactionIndex='0x1'),
+            lambda c: c['tx'].update(accessList=[{'address': owner(0), 'storageKeys': []}]),
+            lambda c: c['tx'].update(authorizationList=[{'address': owner(0)}]),
+            lambda c: c['tx'].update(blobVersionedHashes=['0x' + '11' * 32]),
+            lambda c: (c['tx'].update(type='0x3'), c['receipt'].update(type='0x3')),
+            lambda c: c['tx'].update(chainId='0x1'),
+            lambda c: c['tx'].update(nonce='0x0'),
+            lambda c: c['tx'].update(value='0x1'),
+            lambda c: c['tx'].update(gas='0x1'),
+            lambda c: c['tx'].update(maxPriorityFeePerGas='0xff'),
+            lambda c: (c['tx'].update(gasPrice='0xff'), c['receipt'].update(effectiveGasPrice='0xff')),
+            lambda c: c['receipt'].update(effectiveGasPrice='0x0'),
+            lambda c: c['blocks'][int(c['tx']['blockNumber'], 16)].update(excessBlobGas='0x1'),
+            lambda c: (c['blocks'][int(c['tx']['blockNumber'], 16)].update(baseFeePerGas='0x0'),
+                       c['tx'].update(gasPrice='0x1'), c['receipt'].update(effectiveGasPrice='0x1')))
+        for index, mutate in enumerate(mutations):
+            with self.subTest(mutation=index):
+                context = self.context()
+                mutate(context)
+                for which in (0, 1):
+                    tx, receipt, blocks = context['tx'], context['receipt'], context['blocks']
+                    n = int(tx['blockNumber'], 16)
+                    with self.assertRaises((ValueError, KeyError)):
+                        if which == 0:
+                            g.replay_parameters(tx, receipt, blocks)
+                        else:
+                            self.driver.historical_call_params(tx, receipt, blocks[n], blocks[n - 1],
+                                [blocks[i] for i in range(max(0, n - 256), n)])
+
+    def test_guardian_rejects_every_changed_environment_or_call_field(self):
+        entry = self.fixture.trace_entries[0]
+        for section, keys in ((0, ('from', 'to', 'input', 'gas', 'value', 'nonce', 'maxFeePerGas', 'maxPriorityFeePerGas', 'type', 'chainId', 'accessList')),
+                              (2, ('number', 'difficulty', 'time', 'gasLimit', 'coinbase', 'random', 'baseFee', 'blockHash'))):
+            for key in keys:
+                with self.subTest(section=section, field=key):
+                    f = copy.deepcopy(self.fixture)
+                    bundle = f.files[entry['replay_file']]
+                    changed = bundle['exchange']['request']['params'][section]
+                    changed = changed if section == 0 else changed['blockOverrides']
+                    changed[key] = [] if key == 'accessList' else '0xdead'
+                    if key == 'accessList':
+                        changed[key] = [{'address': owner(0), 'storageKeys': []}]
+                    with patch.object(g, 'read_json', side_effect=lambda path: copy.deepcopy(f.files[path.name])):
+                        verifier = g.Verifier(f.root, f.art, f.rpc, f.genesis)
+                        verifier.envelopes = {name: value for name, value in f.files.items() if name[:5].isdigit()}
+                        verifier.blocks = {int(number, 16): block for number, block in f.blocks.items()}
+                        verifier.trace_keys = {(tuple(e['case']), e['job_id'], e['cursor'], e['transaction_hash']) for e in f.trace_entries}
+                        with self.assertRaisesRegex(ValueError, 'request/response mismatch'):
+                            verifier.traces()
+
+    def run_driver_trace(self, directory, trace, change_primary=False, rpc_failure=False, transport_failure=False):
+        bundle, driver = copy.deepcopy(self.original), self.driver
+        blocks = {b['number']: b for b in bundle['ancestors'] + [bundle['target_block']]}
+        class PureRPC:
+            serial = 0
+            replayed = False
+            def call(self, method, params):
+                self.serial += 1
+                if method == 'debug_traceCall':
+                    if params != bundle['exchange']['request']['params']:
+                        raise ValueError('request changed')
+                    self.replayed = True
+                    if rpc_failure:
+                        error = {'code': -32000, 'message': 'deliberate unavailable replay'}
+                        self.last_exchange = {'request': {'jsonrpc': '2.0', 'id': self.serial, 'method': method, 'params': params},
+                                              'response': {'jsonrpc': '2.0', 'id': self.serial, 'error': error}}
+                        raise driver.RpcError(error)
+                    result = copy.deepcopy(trace)
+                elif method == 'eth_getTransactionByHash':
+                    result = bundle['transaction']
+                elif method == 'eth_getTransactionReceipt':
+                    result = bundle['receipt']
+                elif method == 'eth_getBlockByHash':
+                    result = bundle['parent_block']
+                elif method == 'eth_getTransactionCount':
+                    result = bundle['primary_before']['pending_nonce']
+                elif method == 'eth_getBlockByNumber':
+                    result = copy.deepcopy(bundle['target_block'] if params[0] == 'latest' else blocks[params[0]])
+                    if params[0] == 'latest' and self.replayed and change_primary:
+                        result['stateRoot'] = 'changed'
+                else:
+                    raise AssertionError('unexpected RPC ' + method)
+                self.last_exchange = {'request': {'jsonrpc': '2.0', 'id': self.serial, 'method': method, 'params': params},
+                                      'response': {'jsonrpc': '2.0', 'id': self.serial, 'result': copy.deepcopy(result)}}
+                return copy.deepcopy(result)
+        runner = object.__new__(driver.Runner)
+        runner.out, runner.traces, runner.trace_mode, runner.rpc = Path(directory), [], 'historical-call', PureRPC()
+        if transport_failure:
+            backend = runner.rpc
+            class BrokenTraceConnection:
+                def request(self, method, path, body, headers):
+                    request = json.loads(body)
+                    if request['method'] == 'debug_traceCall':
+                        raise OSError('deliberate transport failure before response')
+                    result = backend.call(request['method'], request['params'])
+                    raw = json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}).encode()
+                    self.response = types.SimpleNamespace(status=200, getheader=lambda _key: None, read=lambda _limit: raw)
+                def getresponse(self):
+                    return self.response
+            runner.rpc = object.__new__(driver.RPC)
+            runner.rpc.serial, runner.rpc.conn = 0, BrokenTraceConnection()
+        self.last_runner = runner
+        runner.trace(bundle['receipt'], (32, 0, 2), 1, 0)
+        return runner
+
+    def test_driver_historical_replay_complete_exchange_and_failed_gas_retention(self):
+        trace = self.original['exchange']['response']['result']
+        with tempfile.TemporaryDirectory() as directory:
+            runner = self.run_driver_trace(directory, trace)
+            self.assertEqual(len(runner.traces), 1)
+            saved = g.read_json(Path(directory) / 'trace-32-0-2-job1-cursor0-replay.json')
+            self.assertEqual(saved['exchange']['response']['result'], trace)
+            self.assertEqual(saved['exchange']['request']['method'], 'debug_traceCall')
+            self.assertEqual(saved['primary_before'], saved['primary_after'])
+        for changed, primary in ((dict(trace, gas=trace['gas'] + 1), False), (trace, True)):
+            with self.subTest(primary_changed=primary), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(ValueError):
+                    self.run_driver_trace(directory, changed, primary)
+                self.assertEqual(g.read_json(Path(directory) / 'trace-32-0-2-job1-cursor0.json'), changed)
+                self.assertTrue((Path(directory) / 'trace-32-0-2-job1-cursor0-replay.json').exists())
+                self.assertFalse((Path(directory) / 'report.json').exists())
+
+    def test_selected_mode_never_substitutes_for_successful_trace(self):
+        trace = self.original['exchange']['response']['result']
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(self.driver.RpcError):
+                self.run_driver_trace(directory, trace, rpc_failure=True)
+            self.assertEqual(self.last_runner.traces, [])
+            saved = g.read_json(Path(directory) / 'trace-32-0-2-job1-cursor0-replay.json')
+            self.assertIn('error', saved['exchange']['response'])
+            self.assertEqual(saved['exchange']['request']['method'], 'debug_traceCall')
+            self.assertIsNone(saved['primary_after'])
+            self.assertFalse((Path(directory) / 'report.json').exists())
+            self.assertFalse((Path(directory) / 'trace-32-0-2-job1-cursor0.json').exists())
+
+    def test_transport_failure_retains_attempted_replay_not_previous_nonce_request(self):
+        trace = self.original['exchange']['response']['result']
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(OSError, 'transport failure'):
+                self.run_driver_trace(directory, trace, transport_failure=True)
+            self.assertEqual(self.last_runner.traces, [])
+            saved = g.read_json(Path(directory) / 'trace-32-0-2-job1-cursor0-replay.json')
+            self.assertEqual(saved['exchange']['request']['method'], 'debug_traceCall')
+            self.assertEqual(saved['exchange']['request']['params'], self.original['exchange']['request']['params'])
+            self.assertIsNone(saved['exchange']['response'])
+            self.assertFalse((Path(directory) / 'trace-32-0-2-job1-cursor0.json').exists())
+            self.assertFalse((Path(directory) / 'report.json').exists())
+
+    def test_guardian_rejects_post_replay_receipt_header_or_pending_nonce_mutation(self):
+        entry = self.fixture.trace_entries[0]
+        for fact in ('receipt', 'header', 'nonce'):
+            with self.subTest(fact=fact):
+                f = copy.deepcopy(self.fixture)
+                original, changed = f.rpc.call, []
+                def call(method, params=None):
+                    result = original(method, params)
+                    if changed and fact == 'nonce' and method == 'eth_getTransactionCount':
+                        return hex(f.nonce + 1)
+                    if method == 'debug_traceCall' and not changed:
+                        changed.append(True)
+                        if fact == 'receipt':
+                            f.receipts[entry['transaction_hash']]['gasUsed'] = '0x1'
+                        elif fact == 'header':
+                            number = f.transactions[entry['transaction_hash']]['blockNumber']
+                            f.blocks[number]['stateRoot'] = 'changed'
+                    return result
+                with patch.object(g, 'read_json', side_effect=lambda path: copy.deepcopy(f.files[path.name])), \
+                        patch.object(f.rpc, 'call', side_effect=call):
+                    verifier = g.Verifier(f.root, f.art, f.rpc, f.genesis)
+                    verifier.envelopes = copy.deepcopy({name: value for name, value in f.files.items() if name[:5].isdigit()})
+                    verifier.blocks = copy.deepcopy({int(number, 16): block for number, block in f.blocks.items()})
+                    verifier.trace_keys = {(tuple(e['case']), e['job_id'], e['cursor'], e['transaction_hash']) for e in f.trace_entries}
+                    with self.assertRaisesRegex(ValueError, 'changed primary history'):
+                        verifier.traces()
+
+    def test_default_cli_mode_and_audited_source_pins(self):
+        tree = ast.parse(Path(__file__).with_name('carry-funding-gas.py').read_text())
+        option = next(n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                      and n.func.attr == 'add_argument' and n.args and isinstance(n.args[0], ast.Constant)
+                      and n.args[0].value == '--trace-mode')
+        self.assertEqual(next(k.value.value for k in option.keywords if k.arg == 'default'), 'transaction')
+        for source, expected in g.REPLAY_SOURCE_PINS.items():
+            self.assertEqual(g.digest((Path(__file__).parent.parent / source).read_bytes()), expected)
+
+    def test_replay_cannot_mutate_primary_owner_prefix_or_sealed_progress(self):
+        for fact in ('prefix', 'job'):
+            with self.subTest(fact=fact):
+                f = copy.deepcopy(self.fixture)
+                original = f.rpc.call
+                changed = []
+                def call(method, params=None):
+                    result = original(method, params)
+                    if method == 'debug_traceCall' and not changed:
+                        changed.append(True)
+                        case = f.cases[-1]
+                        if fact == 'prefix':
+                            f.views[(case['ledger'], 'BridgeRecoveryLedger', 'historicalOwnerAt', (64,), 'latest')] = [owner(999)]
+                        else:
+                            key = (case['reconciler'], 'BridgeFundingReconciler', 'jobProgress', (1,), 'latest')
+                            f.views[key][0]['isSealed'] = False
+                    return result
+                with patch.object(f.rpc, 'call', side_effect=call):
+                    with self.assertRaisesRegex(ValueError, 'post-replay'):
+                        f.run()
+
+
 class ResourceControls(unittest.TestCase):
     def metrics(self, physical=None, current=None, limit=None):
         files = {'/proc/meminfo': '' if physical is None else f'MemAvailable: {physical // 1024} kB\n',
@@ -833,7 +1150,7 @@ class BoundaryControls(unittest.TestCase):
             self.assertTrue((root / '.carry-funding-gas-ci/failure.json').exists())
             self.assertFalse((root / '.carry-funding-gas-ci/accepted.json').exists())
 
-    def test_actual_owned_node_argv_requires_step_tracing(self):
+    def test_owned_node_uses_selective_historical_driver_mode(self):
         source = Path(__file__).with_name('carry-funding-gas-ci.py').read_text()
         def check(text):
             assignments = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Assign)
@@ -844,11 +1161,16 @@ class BoundaryControls(unittest.TestCase):
             argv = assignments[0].value.args[1]
             self.assertIsInstance(argv, ast.List)
             literals = [item.value for item in argv.elts if isinstance(item, ast.Constant)]
-            self.assertEqual(literals.count('--steps-tracing'), 1)
+            self.assertNotIn('--steps-tracing', literals)
             self.assertEqual(literals[literals.index('--hardfork') + 1], 'prague')
+            driver = next(node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == 'driver' for target in node.targets)
+                          and isinstance(node.value, ast.Call))
+            arguments = [item.value for item in driver.value.args[1].elts if isinstance(item, ast.Constant)]
+            self.assertEqual(arguments[arguments.index('--trace-mode') + 1], 'historical-call')
         check(source)
         with self.assertRaises(AssertionError):
-            check(source.replace(", '--steps-tracing'", '', 1))
+            check(source.replace("'--trace-mode', 'historical-call'", "'--trace-mode', 'transaction'", 1))
 
     def test_failed_driver_trace_is_retained_before_rejection(self):
         driver_spec = importlib.util.spec_from_file_location('driver_trace_control', Path(__file__).with_name('carry-funding-gas.py'))

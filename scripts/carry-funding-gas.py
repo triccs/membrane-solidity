@@ -139,6 +139,7 @@ class RPC:
     def call(self, method, params=None):
         self.serial += 1
         body = json.dumps({'jsonrpc': '2.0', 'id': self.serial, 'method': method, 'params': params or []})
+        self.last_exchange = {'request': json.loads(body), 'response': None}
         self.conn.request('POST', '/', body, {'Content-Type': 'application/json'})
         response = self.conn.getresponse()
         need(response.status == 200, 'RPC HTTP status')
@@ -147,6 +148,7 @@ class RPC:
         raw = response.read(LIMIT + 1)
         need(len(raw) <= LIMIT, 'RPC response exceeds 16 MiB')
         result = json.loads(raw)
+        self.last_exchange['response'] = result
         need(result.get('id') == self.serial and result.get('jsonrpc') == '2.0', 'RPC identity mismatch')
         if 'error' in result:
             raise RpcError(result['error'])
@@ -217,9 +219,55 @@ def planned(n, z, k):
     return pre, post
 
 
+def historical_call_params(transaction, receipt, target, parent, ancestors):
+    """Supplementary execution only; primary mined facts establish validity.
+
+    Alloy1.1.1 BlockOverrides has no blob/beacon override. The guardian pins the
+    measured process/read call graph that does not use unsupported system state.
+    Zero blob excess also agrees with pinned revm's historical BlockEnv default.
+    """
+    q = lambda value: int(value, 16)
+    number = q(target['number'])
+    need(number > 0 and q(parent['number']) == number - 1 and target['parentHash'] == parent['hash'], 'replay parent identity')
+    need(target['transactions'] == [transaction['hash']] and q(transaction['transactionIndex']) == 0
+         and q(receipt['transactionIndex']) == 0, 'replay requires one transaction at index zero')
+    need(transaction['blockHash'] == receipt['blockHash'] == target['hash']
+         and transaction['blockNumber'] == receipt['blockNumber'] == target['number']
+         and receipt['transactionHash'] == transaction['hash'] and q(receipt['status']) == 1, 'replay mined identity')
+    need(transaction['from'].lower() == receipt['from'].lower() and transaction['to'].lower() == receipt['to'].lower()
+         and q(receipt['type']) == q(transaction['type']) and q(receipt['effectiveGasPrice']) == q(transaction['gasPrice']), 'replay receipt tuple')
+    need(q(transaction['type']) == 2 and q(transaction['chainId']) == 31337 and q(transaction['value']) == 0
+         and q(transaction['nonce']) == number - 1 and transaction.get('accessList') == [], 'replay ordinary type2 tuple')
+    for key in ('authorizationList', 'blobVersionedHashes', 'maxFeePerBlobGas', 'blobs', 'commitments', 'proofs'):
+        need(transaction.get(key) in (None, []), 'unsupported replay transaction field: ' + key)
+    for block in (parent, target):
+        need(q(block['blobGasUsed']) == q(block['excessBlobGas']) == q(block['difficulty']) == 0
+             and not block.get('withdrawals'), 'unsupported replay block context')
+    need([q(b['number']) for b in ancestors] == list(range(max(0, number - 256), number))
+         and ancestors[-1] == parent, 'replay exact BLOCKHASH window')
+    for left, right in zip(ancestors, ancestors[1:] + [target]):
+        need(right['parentHash'] == left['hash'], 'replay ancestor chain')
+    fee, tip, base = q(transaction['maxFeePerGas']), q(transaction['maxPriorityFeePerGas']), q(target['baseFeePerGas'])
+    need(base > 0 and tip <= fee and fee >= base and q(transaction['gasPrice']) == min(fee, base + tip), 'replay fee identity')
+    need(0 < q(receipt['gasUsed']) <= q(transaction['gas']) <= q(target['gasLimit']), 'replay gas bounds')
+    for key in ('number', 'timestamp', 'gasLimit', 'baseFeePerGas'):
+        need(0 <= q(target[key]) < 2**64, 'replay block field width')
+    need(len(unhex(target['miner'])) == 20 and len(unhex(target['mixHash'])) == 32, 'replay block address/random width')
+    fields = ('from', 'to', 'input', 'gas', 'value', 'nonce', 'maxFeePerGas', 'maxPriorityFeePerGas', 'type', 'chainId', 'accessList')
+    need(len(unhex(transaction['from'])) == len(unhex(transaction['to'])) == 20, 'replay direct address width')
+    request = {key: transaction[key] for key in fields}
+    overrides = {'number': target['number'], 'difficulty': target['difficulty'], 'time': target['timestamp'],
+                 'gasLimit': target['gasLimit'], 'coinbase': target['miner'], 'random': target['mixHash'],
+                 'baseFee': target['baseFeePerGas'], 'blockHash': {str(q(b['number'])): b['hash'] for b in ancestors}}
+    options = {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False,
+               'blockOverrides': overrides}
+    return [request, parent['number'], options]
+
+
 class Runner:
     def __init__(self, args):
         self.rpc = RPC(args.rpc_url)
+        self.trace_mode = args.trace_mode
         self.out = pathlib.Path(args.output)
         need(not self.out.exists(), 'output already exists; refusing clobber')
         self.out.mkdir(parents=True)
@@ -312,9 +360,46 @@ class Runner:
 
     def trace(self, receipt, matrix, job, cursor):
         options = {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False}
-        trace = self.rpc.call('debug_traceTransaction', [receipt['transactionHash'], options])
         name = 'trace-' + '-'.join(map(str, matrix)) + f'-job{job}-cursor{cursor}.json'
-        self.save(name, trace)
+        replay_file = None
+        if getattr(self, 'trace_mode', 'transaction') == 'historical-call':
+            txhash = receipt['transactionHash']
+            transaction = self.rpc.call('eth_getTransactionByHash', [txhash])
+            confirmed = self.rpc.call('eth_getTransactionReceipt', [txhash])
+            need(confirmed == receipt, 'replay receipt changed')
+            target = self.rpc.call('eth_getBlockByNumber', [receipt['blockNumber'], False])
+            parent = self.rpc.call('eth_getBlockByHash', [target['parentHash'], False])
+            ancestors = [self.rpc.call('eth_getBlockByNumber', [hex(i), False])
+                         for i in range(max(0, int(target['number'], 16) - 256), int(target['number'], 16))]
+            params = historical_call_params(transaction, confirmed, target, parent, ancestors)
+            before = {'latest': self.rpc.call('eth_getBlockByNumber', ['latest', False]),
+                      'pending_nonce': self.rpc.call('eth_getTransactionCount', [transaction['from'], 'pending'])}
+            need(before == {'latest': target, 'pending_nonce': hex(int(transaction['nonce'], 16) + 1)}, 'replay primary cutoff')
+            replay_file = name.removesuffix('.json') + '-replay.json'
+            bundle = {'schema': 'carry-funding-historical-call-v1', 'transaction': transaction,
+                'receipt': confirmed, 'target_block': target, 'parent_block': parent, 'ancestors': ancestors,
+                'primary_before': before, 'primary_after': None,
+                'scope': 'Supplementary cold-step execution; not full target prestate equivalence or transaction validity.'}
+            try:
+                trace = self.rpc.call('debug_traceCall', params)
+            except (RpcError, OSError, ValueError, http.client.HTTPException):
+                self.save(replay_file, dict(bundle, exchange=self.rpc.last_exchange))
+                raise
+            exchange = self.rpc.last_exchange
+            self.save(name, trace)  # Retain failed replay before any trace validation.
+            after = {'latest': self.rpc.call('eth_getBlockByNumber', ['latest', False]),
+                     'pending_nonce': self.rpc.call('eth_getTransactionCount', [transaction['from'], 'pending'])}
+            self.save(replay_file, dict(bundle, exchange=exchange, primary_after=after))
+            need(after == before and self.rpc.call('eth_getTransactionReceipt', [txhash]) == confirmed
+                 and self.rpc.call('eth_getBlockByNumber', [target['number'], False]) == target
+                 and self.rpc.call('eth_getBlockByNumber', [parent['number'], False]) == parent, 'replay changed primary history')
+            replay_gas = int(trace['gas'], 0) if isinstance(trace['gas'], str) else trace['gas']
+            need(replay_gas == int(receipt['gasUsed'], 16), 'replay receipt gas')
+            returned = trace['returnValue']
+            need(unhex(returned if returned.startswith('0x') else '0x' + returned) == word(cursor + 32), 'replay return value')
+        else:
+            trace = self.rpc.call('debug_traceTransaction', [receipt['transactionHash'], options])
+            self.save(name, trace)
         need(isinstance(trace, dict) and trace.get('failed') is False and isinstance(trace.get('structLogs'), list),
              'opcode trace unavailable')
         costs = collections.Counter()
@@ -327,7 +412,8 @@ class Runner:
         need(costs['2100'] > 0, 'trace lacks cold first-touch SLOAD evidence')
         self.traces.append({'file': name, 'transaction_hash': receipt['transactionHash'],
                             'case': list(matrix), 'job_id': job, 'cursor': cursor,
-                            'sload_costs': dict(sorted(costs.items()))})
+                            'sload_costs': dict(sorted(costs.items())),
+                            **({'replay_file': replay_file, 'mode': 'historical-call'} if replay_file else {})})
 
     def assert_sealed_snapshots(self, reconciler, jobs):
         for old in jobs:
@@ -500,6 +586,7 @@ class Runner:
         need(len(self.traces) == 6 and len({t['transaction_hash'] for t in self.traces}) == 6,
              'six unique initialized/catch-up opcode trace transactions required')
         report = {'schema': 'carry-funding-component-gas-v1', 'status': 'candidate-complete',
+                  'trace_mode': self.trace_mode,
                   'correctness': 'passed', 'context': self.context, 'cases': cases, 'traces': self.traces,
                   'deployment_receipts': [d['receipt'] for d in self.deployments],
                   'deployments': self.deployments,
@@ -578,6 +665,7 @@ def main():
     parser.add_argument('--rpc-url')
     parser.add_argument('--artifacts')
     parser.add_argument('--output')
+    parser.add_argument('--trace-mode', choices=('transaction', 'historical-call'), default='transaction')
     parser.add_argument('--self-test', action='store_true')
     args = parser.parse_args()
     if args.self_test:

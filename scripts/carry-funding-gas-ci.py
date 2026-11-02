@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hosted-CI guardian for the unchanged carry component driver.
+"""Hosted-CI guardian for the carry component driver.
 
 No native work is available outside --run on an exact GitHub-hosted workspace.
 Candidate evidence is retained on failure. Only independent live verification
@@ -24,7 +24,7 @@ MATRIX = ((32, 0, 2), (128, 0, 2), (512, 0, 2),
           (128, 112, 2), (128, 0, 32), (128, 112, 32))
 NAMES = ('BridgeRecoveryLedger', 'BridgeRecoveryFactory', 'BridgeRecoveryAuthority',
          'BridgeRecoveryVault', 'BridgeFundingReconciler', 'BridgeFundingGasFixture')
-PINS = {'scripts/carry-funding-gas.py': 'c2548458a56b8f2ce6e054c6b2dc5e1c75c974ebeacc64fbbbd884a1040f63ef',
+PINS = {'scripts/carry-funding-gas.py': '9a80cc251a88ccff6d5568a476b31991c8f43f9f575f1513e3c34ae3f5016aee',
         'test/harnesses/BridgeFundingGasFixture.sol': 'e0c66e1011db568fe1b30f5938b463f7c75ec53b9db0020fe5d91552e1fe9689'}
 FILE_LIMIT = 32 * 1024 * 1024
 DISK_LIMIT = 512 * 1024 * 1024
@@ -35,6 +35,10 @@ RELEASE_COMMIT = 'b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2'
 PREPROCESSED_TEST = 'test/BridgeRecoveryLedger.t.sol'
 PREPROCESSED_TEST_SHA256 = 'b241b74a995271b081e874e40152970ce4ccfa8663b854e82097437f455e5911'
 RESOURCE_RESERVE = 1024**3  # Experiment headroom, never a protocol/gas limit.
+REPLAY_SOURCE_PINS = {
+    'contracts/vaults/BridgeFundingReconciler.sol': '08ec9ddd3479f3ded3aa963761a94ed8e7f0ea7e909b2e25b818984bd1f80c56',
+    'contracts/vaults/BridgeRecoveryLedger.sol': 'd9c8f5ca1c23d620756b21d7c1b305a1b7a764c895e684b925f2d4812fe5bfa3',
+    'lib/openzeppelin-contracts/contracts/utils/math/Math.sol': 'bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457'}
 
 
 def require(value, message):
@@ -377,6 +381,54 @@ def quantity(value):
     return result
 
 
+def replay_parameters(tx, receipt, blocks):
+    """Independent builder for supplementary cold-step execution, not validity.
+
+    Alloy1.1.1 block overrides: rpc-types-eth/src/block.rs:635–706. Pinned
+    process→ledger-read/Math.mulDiv graph has no blob/beacon/system-state read.
+    This does not assert full target-block global-prestate equivalence.
+    """
+    n = quantity(tx['blockNumber'])
+    require(n > 0, 'replay genesis transaction')
+    target, parent = blocks[n], blocks[n - 1]
+    require(quantity(target['number']) == n and quantity(parent['number']) == n - 1
+            and target['parentHash'] == parent['hash'], 'replay parent/height mismatch')
+    require(target['transactions'] == [tx['hash']] and quantity(tx['transactionIndex']) == 0
+            and quantity(receipt['transactionIndex']) == 0, 'replay multi-transaction/index mismatch')
+    require(tx['blockHash'] == receipt['blockHash'] == target['hash']
+            and tx['blockNumber'] == receipt['blockNumber'] == target['number']
+            and receipt['transactionHash'] == tx['hash'] and quantity(receipt['status']) == 1, 'replay confirmed tuple mismatch')
+    require(receipt['from'].lower() == tx['from'].lower() and receipt['to'].lower() == tx['to'].lower()
+            and quantity(receipt['type']) == quantity(tx['type'])
+            and quantity(receipt['effectiveGasPrice']) == quantity(tx['gasPrice']), 'replay receipt address/type/fee mismatch')
+    require(quantity(tx['type']) == 2 and quantity(tx['chainId']) == 31337 and quantity(tx['value']) == 0
+            and quantity(tx['nonce']) == n - 1 and tx.get('accessList') == [], 'replay type2/chain/value/nonce/access mismatch')
+    require(all(tx.get(key) in (None, []) for key in
+                ('authorizationList', 'blobVersionedHashes', 'maxFeePerBlobGas', 'blobs', 'commitments', 'proofs')),
+            'replay authorizations/blob fields forbidden')
+    require(len(raw_hex(tx['from'])) == len(raw_hex(tx['to'])) == 20, 'replay address width')
+    for block in (parent, target):
+        require(quantity(block['blobGasUsed']) == quantity(block['excessBlobGas']) == quantity(block['difficulty']) == 0
+                and not block.get('withdrawals'), 'unsupported replay blob/difficulty/withdrawal context')
+    ancestors = [blocks[i] for i in range(max(0, n - 256), n)]
+    for expected, block in zip(range(max(0, n - 256), n), ancestors):
+        require(quantity(block['number']) == expected, 'replay BLOCKHASH height mismatch')
+    require(all(right['parentHash'] == left['hash'] for left, right in zip(ancestors, ancestors[1:] + [target])),
+            'replay BLOCKHASH chain mismatch')
+    base, cap, tip = map(quantity, (target['baseFeePerGas'], tx['maxFeePerGas'], tx['maxPriorityFeePerGas']))
+    require(base > 0 and cap >= base and cap >= tip and quantity(tx['gasPrice']) == min(cap, base + tip), 'replay fee mismatch')
+    require(0 < quantity(receipt['gasUsed']) <= quantity(tx['gas']) <= quantity(target['gasLimit']), 'replay gas bounds')
+    require(all(quantity(target[key]) < 2**64 for key in ('number', 'timestamp', 'gasLimit', 'baseFeePerGas'))
+            and len(raw_hex(target['miner'])) == 20 and len(raw_hex(target['mixHash'])) == 32, 'replay block environment width')
+    call = {key: tx[key] for key in ('from', 'to', 'input', 'gas', 'value', 'nonce',
+            'maxFeePerGas', 'maxPriorityFeePerGas', 'type', 'chainId', 'accessList')}
+    environment = dict(number=target['number'], difficulty=target['difficulty'], time=target['timestamp'],
+                       gasLimit=target['gasLimit'], coinbase=target['miner'], random=target['mixHash'],
+                       baseFee=target['baseFeePerGas'], blockHash={str(quantity(b['number'])): b['hash'] for b in ancestors})
+    return [call, parent['number'], {'disableStorage': True, 'disableStack': True, 'enableMemory': False,
+                                   'enableReturnData': False, 'blockOverrides': environment}]
+
+
 def address(value):
     raw = raw_hex(value)
     require(len(raw) == 20, 'invalid address')
@@ -560,6 +612,7 @@ class Verifier:
         self.root, self.rpc, self.art, self.genesis = evidence, rpc, artifacts, genesis
         self.report = read_json(evidence / 'report.json')
         self.envelopes, self.measured, self.trace_keys = {}, [], set()
+        self.blocks = {0: genesis}
         self.account = self.report['context']['account']
         self.cursor = 0
 
@@ -613,6 +666,7 @@ class Verifier:
                     and int(receipt['transactionIndex'], 16) == 0, 'transaction block/order mismatch')
             block = self.rpc.call('eth_getBlockByNumber', [receipt['blockNumber'], False])
             require(block['hash'] == receipt['blockHash'] and block['transactions'] == [h], 'canonical block mismatch')
+            self.blocks[nonce + 1] = block
             self.envelopes[path.name] = saved
         context = self.report['context']
         count = len(paths)
@@ -771,14 +825,35 @@ class Verifier:
             expected_file = f'trace-{n}-{z}-{k}-job{entry["job_id"]}-cursor{entry["cursor"]}.json'
             require(entry['file'] == expected_file, 'trace file identity mismatch')
             trace = read_json(self.root / expected_file)
-            options = {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False}
-            require(self.rpc.call('debug_traceTransaction', [entry['transaction_hash'], options]) == trace, 'live trace changed')
-            require(trace.get('failed') is False and isinstance(trace.get('structLogs'), list), 'missing/sick trace')
             tx = next(x for x in self.envelopes.values() if x['transaction']['hash'] == entry['transaction_hash'])
             receipt = tx['receipt']
-            # Anvil v1.5.1 mem/mod.rs geth_trace feeds receipt cumulative gas to
-            # geth_traces. One transaction per block was checked independently;
-            # this is NOT a sum of opcode costs or initial-minus-final call gas.
+            require(entry.get('mode') == 'historical-call' and entry.get('replay_file') == expected_file.removesuffix('.json') + '-replay.json',
+                    'fixed supplementary trace mode required')
+            bundle = read_json(self.root / entry['replay_file'])
+            transaction = tx['transaction']
+            params = replay_parameters(transaction, receipt, self.blocks)
+            number = quantity(transaction['blockNumber'])
+            require(bundle['schema'] == 'carry-funding-historical-call-v1' and bundle['transaction'] == transaction
+                    and bundle['receipt'] == receipt and bundle['target_block'] == self.blocks[number]
+                    and bundle['parent_block'] == self.blocks[number - 1]
+                    and bundle['ancestors'] == [self.blocks[i] for i in range(max(0, number - 256), number)],
+                    'supplementary replay provenance differs from primary history')
+            exchange = bundle['exchange']
+            require(exchange['request'] == {'jsonrpc': '2.0', 'id': exchange['request']['id'], 'method': 'debug_traceCall', 'params': params}
+                    and type(exchange['request']['id']) is int and exchange['response'] == {
+                        'jsonrpc': '2.0', 'id': exchange['request']['id'], 'result': trace}, 'replay request/response mismatch')
+            require(bundle['primary_before'] == bundle['primary_after'] == {
+                'latest': self.blocks[number], 'pending_nonce': hex(quantity(transaction['nonce']) + 1)}, 'driver replay changed primary cutoff')
+            before = self.live_anchor()
+            require(self.rpc.call('debug_traceCall', params) == trace, 'live replay trace changed')
+            require(self.live_anchor() == before and self.rpc.call('eth_getTransactionByHash', [transaction['hash']]) == transaction
+                    and self.rpc.call('eth_getTransactionReceipt', [transaction['hash']]) == receipt
+                    and self.rpc.call('eth_getBlockByNumber', [hex(number), False]) == self.blocks[number]
+                    and self.rpc.call('eth_getBlockByNumber', [hex(number - 1), False]) == self.blocks[number - 1],
+                    'supplementary replay changed primary history')
+            require(trace.get('failed') is False and isinstance(trace.get('structLogs'), list), 'missing/sick trace')
+            # debug_traceCall gets gas_used from temporary execution. Equality to
+            # actual receipt gas is required but does not establish tx validity.
             require(quantity(trace['gas']) == quantity(receipt['cumulativeGasUsed'])
                     == quantity(receipt['gasUsed']), 'trace/receipt total gas mismatch')
             steps = trace['structLogs']
@@ -804,10 +879,34 @@ class Verifier:
             require(costs.get('2100', 0) > 0 and entry['sload_costs'] == costs, 'cold SLOAD evidence mismatch')
         require(observed == self.trace_keys and len(observed) == 6, 'missing distinct cold trace')
 
+    def live_anchor(self):
+        return {'latest': self.rpc.call('eth_getBlockByNumber', ['latest', False]),
+                'pending_nonce': self.rpc.call('eth_getTransactionCount', [self.account, 'pending'])}
+
+    def final_persistence(self):
+        """Recheck complete primary owner prefixes and sealed facts after replays."""
+        for case in self.report['cases']:
+            n, s = case['N'], case['N'] - case['Z']
+            ledger, recon = case['ledger'], case['reconciler']
+            for method, args, expected in (('ownershipCheckpointCount', (), [n * case['K']]), ('ownershipEpoch', (), [1]),
+                    ('historicalOwnerCount', (), [n]), ('lotHistoricalOwnerCount', (1,), [n]), ('currentTotalShares', (), [s])):
+                require(self.view(ledger, 'BridgeRecoveryLedger', method, args) == expected, 'post-replay primary history mismatch')
+            require(self.view(recon, 'BridgeFundingReconciler', 'lotState', (1,)) == [2 * s, 0]
+                    and self.view(recon, 'BridgeFundingReconciler', 'activeJob', (1,)) == [0], 'post-replay sealed state mismatch')
+            for job in case['jobs']:
+                require(self.view(recon, 'BridgeFundingReconciler', 'jobProgress', (job['job_id'],)) == [job['sealed_progress']], 'post-replay job mutation')
+            for i in range(n):
+                owner, weight = '0x' + f'{0x100000 + i:040x}', int(i < s)
+                for method, args, expected in (('historicalOwnerAt', (i,), [owner]), ('currentOwnerShares', (owner,), [weight]),
+                        ('ownerSharesAtLot', (1, owner), [weight]), ('ownerFundedTarget', (1, owner), [2 * weight])):
+                    require(self.view(ledger, 'BridgeRecoveryLedger', method, args) == expected, 'post-replay owner history/target mutation')
+                for job in (1, 2):
+                    require(self.view(recon, 'BridgeFundingReconciler', 'ownerAllocation', (job, owner)) == [weight], 'post-replay owner allocation mutation')
+
     def run(self):
         r = self.report
         require(r['schema'] == 'carry-funding-component-gas-v1' and r['status'] == 'candidate-complete'
-                and r['correctness'] == 'passed', 'candidate incomplete')
+                and r['correctness'] == 'passed' and r.get('trace_mode') == 'historical-call', 'candidate incomplete/mode mismatch')
         require([(c['N'], c['Z'], c['K']) for c in r['cases']] == list(MATRIX), 'missing/duplicate/reordered matrix row')
         require(r['artifacts_sha256'] == self.art.hashes, 'source artifact identity changed')
         require(len(r['deployments']) == 36 and r['deployment_receipts'] == [d['receipt'] for d in r['deployments']], 'deployment coverage mismatch')
@@ -817,9 +916,13 @@ class Verifier:
             self.case(case)
         require(self.cursor == len(self.envelopes), 'unexpected unverified transaction')
         self.traces()
+        self.envelopes_live()
+        self.final_persistence()
         require(len(self.measured) == 12 and sum(j['transaction_count'] for j in self.measured) == 90, '90 measured transactions required')
         return {'schema': 'carry-funding-gas-ci-acceptance-v1', 'status': 'accepted',
                 'jobs': self.measured, 'measured_transactions': 90, 'cold_traces': 6,
+                'trace_mode': 'historical-call',
+                'cold_step_scope': 'Supplementary execution; not transaction validity or full target global-prestate equivalence.',
                 'scope': 'Component gas only; correctness precedes gas. No production or economic conclusion.'}
 
 
@@ -916,12 +1019,17 @@ def native_run():
         mark('compile-source-binding-start')
         budget()
         provenance = verify_build(workspace, artifacts, info, config)
+        require({path: provenance['source_sha256'].get(path) for path in REPLAY_SOURCE_PINS} == REPLAY_SOURCE_PINS,
+                'supplementary replay audited call-graph source changed')
         mark('compile-source-binding-complete')
         solc = Path.home() / '.svm/0.8.28/solc-0.8.28'
         identity['executables']['solc'] = tool_identity(solc.resolve())
         identity['solc'] = command([str(solc), '--version'], 'solc-version').strip()
         require('0.8.28' in identity['solc'], 'actual solc identity mismatch')
         identity['build'] = provenance
+        identity['supplementary_replay'] = {'source_sha256': REPLAY_SOURCE_PINS,
+            'call_graph': 'process -> _openJob/_validateSnapshot/_validateBinding -> ledger storage/binary-search reads; Math.mulDiv pure',
+            'scope': 'No blob/beacon/system-contract reads on pinned measured path. Not full target global prestate equivalence or transaction validity.'}
         identity['scoped_diff'] = command(['git', 'diff', '--', *provenance['source_sha256'],
                                             'foundry.toml', 'remappings.txt', *PINS], 'scoped-diff')
         write_json(evidence / 'provenance.json', identity)
@@ -935,7 +1043,7 @@ def native_run():
         mark('node-start')
         budget()
         node = OwnedChild(children, [anvil, '--host', '127.0.0.1', '--port', str(port), '--chain-id', '31337',
-                           '--hardfork', 'prague', '--steps-tracing'], logs / 'anvil.log', workspace, 1800)
+                           '--hardfork', 'prague'], logs / 'anvil.log', workspace, 1800)
         monitored['node'] = node
         def alive():
             budget()
@@ -962,7 +1070,7 @@ def native_run():
         mark('driver-start')
         budget()
         driver = OwnedChild(children, [sys.executable, 'scripts/carry-funding-gas.py', '--rpc-url', f'http://127.0.0.1:{port}',
-                             '--artifacts', str(artifacts), '--output', str(evidence / 'candidate')],
+                             '--artifacts', str(artifacts), '--output', str(evidence / 'candidate'), '--trace-mode', 'historical-call'],
                             logs / 'driver.log', workspace, 1200)
         monitored['driver'] = driver
         driver.finish(alive)
