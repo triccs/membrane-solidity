@@ -60,4 +60,5 @@ jobs:
           name: terminal-record-lean-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/terminal-record-lean-evidence
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 14

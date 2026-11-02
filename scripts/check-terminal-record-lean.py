@@ -27,8 +27,9 @@ MODEL = PROJECT / 'MembraneSpec/Keeper/ScheduledWorkBinding.lean'
 CONTROLS = MODEL.with_name('TerminalRecordControls.lean')
 PIN = 'leanprover/lean4:v4.13.0'
 ORIGINAL = '7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42'
-PATCHED = '95c28ae6e17fe7fe6022189b2efccede74148cfd87d09d205d82acf3cbcb2ec9'
-MANIFEST_SHA256 = 'aa79b7ef1ed8106dbfba1a5ea7052426fc227a84d7f47e8849646681518085c2'
+BASELINE = '768ddf1fc4d81fe59feb66be7a2e14aa87c00c35a1726a4181eabdf82f2c95ce'
+PATCHED = 'ea873b86b4637c5ad717b60cdf5ef6b843dccb99f09282ec3f1799cb39f9da85'
+MANIFEST_SHA256 = '9e133320031b7b4602b14ef7cda7b16ba35b17f4d6770b7052eefd587a945832'
 NS = 'MembraneSpec.Keeper.ScheduledWorkBinding'
 ALLOWED_AXIOMS = {'propext', 'Classical.choice', 'Quot.sound'}
 MAX_COMMAND_BYTES = 4 * 1024 * 1024
@@ -57,8 +58,9 @@ def semantic_negative(result):
     require(result['exit'] == 1 and result['reason'] == 'exited' and result.get('cleanup_complete', True),
             'negative was not a normal Lean failure with complete cleanup')
     output = result['stdout'] + result['stderr']
-    # Lean 4.13 reports exactly this decidable false proposition; no other error is allowed.
-    pattern = (re.escape(str(EXPORT)) + r'/TerminalRecordExpectedFailure\.lean:447:2: error: tactic \'decide\' proved that the proposition\s+'
+    # Exact location comes from the independently pinned repaired manifest, never an unpinned input.
+    line = semantic_negative_spec()['decide_line']
+    pattern = (re.escape(str(EXPORT)) + rf'/TerminalRecordExpectedFailure\.lean:{line}:2: error: tactic \'decide\' proved that the proposition\s+'
                r'startedStore 0 = some committedDemand\s+is false\s*')
     require(re.fullmatch(pattern, output.strip()) is not None,
             'negative was not the sole expected concrete false-decide diagnostic')
@@ -81,57 +83,76 @@ def published_manifest(data):
     return json.loads(data)
 
 
+def semantic_negative_spec():
+    spec = published_manifest((EXPORT / 'MANIFEST.json').read_bytes())['semantic_negative']
+    require(spec['file'] == 'TerminalRecordExpectedFailure.lean' and
+            type(spec['decide_line']) is int and spec['decide_line'] > 0 and
+            spec['proposition'] == 'startedStore 0 = some committedDemand', 'negative manifest specification mismatch')
+    return spec
+
+
+def regenerated_patch(before, after):
+    return ''.join(difflib.unified_diff(before.decode().splitlines(True), after.decode().splitlines(True),
+                  'a/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean',
+                  'b/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean')).replace(' \n', '\n')
+
+
+def theorem_statements(source):
+    """Static legacy statement preservation, modulo whitespace and bound next→successor spelling."""
+    statements = {}
+    for name, body in re.findall(r'^theorem (\w+)\b(.*?) :=', source.decode(), re.M | re.S):
+        normalized = re.sub(r'\bnext\b', 'successor', body)
+        statements[name] = re.sub(r'\s+', ' ', normalized).strip()
+    return statements
+
+
 def static_checks():
     manifest = published_manifest((EXPORT / 'MANIFEST.json').read_bytes())
-    expected = {'PROPOSED_TERMINAL_RECORD.patch', 'README.md', 'ScheduledWorkBinding.patched.lean',
-                'TerminalRecordControls.lean', 'TerminalRecordExpectedFailure.lean'}
+    expected = {'LEGACY_COMPATIBILITY.patch', 'PROPOSED_TERMINAL_RECORD.patch', 'README.md',
+                'ScheduledWorkBinding.original.lean', 'ScheduledWorkBinding.baseline.lean',
+                'ScheduledWorkBinding.patched.lean', 'TerminalRecordControls.lean', 'TerminalRecordExpectedFailure.lean'}
     require(set(manifest['files']) == expected, 'unexpected manifest payload set')
     identities = {}
     for name, identity in manifest['files'].items():
         data = (EXPORT / name).read_bytes()
         require(len(data) == identity['bytes'] and sha(data) == identity['sha256'], f'payload mismatch: {name}')
         identities[name] = {'bytes': len(data), 'sha256': sha(data)}
+    original = (EXPORT / 'ScheduledWorkBinding.original.lean').read_bytes()
+    baseline = (EXPORT / 'ScheduledWorkBinding.baseline.lean').read_bytes()
     patched = (EXPORT / 'ScheduledWorkBinding.patched.lean').read_bytes()
     controls = (EXPORT / 'TerminalRecordControls.lean').read_bytes()
     negative = (EXPORT / 'TerminalRecordExpectedFailure.lean').read_bytes()
-    require(sha(patched) == PATCHED and MODEL.read_bytes() == patched, 'canonical patched identity mismatch')
+    require(sha(original) == ORIGINAL and sha(baseline) == BASELINE and sha(patched) == PATCHED,
+            'original/corrected baseline/full-model identity mismatch')
+    require(MODEL.read_bytes() == patched, 'canonical patched identity mismatch')
     require(controls.startswith(patched) and negative.startswith(controls), 'embedded prefix mismatch')
     suffix = controls[len(patched):]
     require(CONTROLS.read_bytes() == b'import MembraneSpec.Keeper.ScheduledWorkBinding\n' + suffix,
             'imported companion suffix mismatch')
-    require(negative.splitlines()[446] == b'  decide', 'negative line moved')
+    location = semantic_negative_spec()
+    require(negative.splitlines()[location['decide_line'] - 1] == b'  decide', 'negative line moved')
     require(negative[len(controls):] == b'\nnamespace MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls\n-- EXPECTED SEMANTIC FAILURE: same concrete legal start used by semantic_negative_witness.\nexample : startedStore 0 = some committedDemand := by\n  decide\nend MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls\n', 'negative payload changed')
-    # Reverse the preserved addition-only unified patch, verify original, then regenerate it.
-    patch = (EXPORT / 'PROPOSED_TERMINAL_RECORD.patch').read_text()
-    lines = patched.decode().splitlines(keepends=True)
-    additions = []
-    for chunk in re.split(r'(?=^@@ )', patch, flags=re.M)[1:]:
-        header, *body = chunk.splitlines(keepends=True)
-        match = re.match(r'@@ -(\d+),\d+ \+(\d+),\d+ @@', header)
-        require(match is not None, 'invalid hunk')
-        index = int(match[2]) - 1
-        for line in body:
-            if line.startswith('+'):
-                require(lines[index] == line[1:], 'addition differs')
-                additions.append(index)
-                index += 1
-            else:
-                require(not line.startswith('-'), 'deletion/model alteration forbidden')
-                context = line[1:] if line.startswith(' ') else line
-                require(lines[index] == context, 'context differs')
-                index += 1
-    original = ''.join(line for i, line in enumerate(lines) if i not in set(additions)).encode()
-    require(len(additions) == 25 and sha(original) == ORIGINAL, 'original/addition count mismatch')
-    regenerated = ''.join(difflib.unified_diff(original.decode().splitlines(True), lines,
-                          'a/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean',
-                          'b/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean'))
-    require(regenerated.replace(' \n', '\n') == patch, 'preserved patch differs')
-    require(manifest['source']['original_sha256'] == ORIGINAL, 'manifest original mismatch')
+    compatibility = (EXPORT / 'LEGACY_COMPATIBILITY.patch').read_text()
+    property_patch = (EXPORT / 'PROPOSED_TERMINAL_RECORD.patch').read_text()
+    require(regenerated_patch(original, baseline) == compatibility, 'compatibility patch differs')
+    require(regenerated_patch(baseline, patched) == property_patch, 'preservation patch differs')
+    additions = [line for line in property_patch.splitlines() if line.startswith('+') and not line.startswith('+++')]
+    deletions = [line for line in property_patch.splitlines() if line.startswith('-') and not line.startswith('---')]
+    require(len(additions) == 25 and not deletions, 'property patch must contain only the preserved 25 additions')
+    legacy, corrected, full = map(theorem_statements, (original, baseline, patched))
+    require(len(legacy) == 12 and legacy == corrected, 'legacy theorem statement lost/changed')
+    require(len(full) == 14 and {name: full[name] for name in legacy if name in full} == legacy and
+            set(full) - set(legacy) == {'store_step_preserves_terminal_record', 'run_preserves_terminal_record'},
+            'full model must preserve legacy statements and add only two terminal-record lemmas')
+    require(manifest['source']['original_sha256'] == ORIGINAL and
+            manifest['source']['corrected_baseline_sha256'] == BASELINE and
+            manifest['source']['full_patched_sha256'] == PATCHED and
+            manifest['source']['original_commit'] == 'ea0e97ebc9039e055b596ad2c1e01bf624e30af4',
+            'manifest source lineage mismatch')
     require((PROJECT / 'lean-toolchain').read_text().strip() == PIN, 'toolchain pin changed')
     require('globs := #[.andSubmodules `MembraneSpec]' in (PROJECT / 'lakefile.lean').read_text(),
             'project no longer includes controls')
-    # Payload hashes above are the primary bypass defense; this scan makes prohibited constructs explicit.
-    for source in [patched, suffix]:
+    for source in [baseline, patched, suffix]:
         code = re.sub(r'/\-.*?\-/', '', source.decode(), flags=re.S)
         code = re.sub(r'--[^\n]*', '', code)
         require(not re.search(r'\b(sorry|axiom|unsafe|native_decide|implemented_by|extern)\b', code),
@@ -407,7 +428,7 @@ def execute(evidence):
         require(Path(prefix['stdout'].strip()).resolve() == lean.parent.parent, 'unexpected compiler prefix')
         tools_before = tool_identity(binaries)
         write_json(evidence / 'tool-identities-start.json', tools_before)
-        for name in ('ScheduledWorkBinding.patched.lean', 'TerminalRecordControls.lean'):
+        for name in ('ScheduledWorkBinding.baseline.lean', 'ScheduledWorkBinding.patched.lean', 'TerminalRecordControls.lean'):
             positive(runner.run('standalone-' + name[:-5], [lean, EXPORT / name], cwd=EXPORT))
         model = MODEL.read_text()
         suffix = (EXPORT / 'TerminalRecordControls.lean').read_text()[len(model):]
@@ -416,7 +437,7 @@ def execute(evidence):
         report.write_text((EXPORT / 'TerminalRecordControls.lean').read_text() + '\n' +
                           '\n'.join('#print axioms ' + name for name in names) + '\n')
         axiom_reports(runner.run('standalone-axioms', [lean, report], cwd=EXPORT), names)
-        # Exact exported file retains private constants and the original negative line 447.
+        # Exact exported file retains private constants and the pinned repaired negative location.
         semantic_negative(runner.run('semantic-negative', [lean, EXPORT / 'TerminalRecordExpectedFailure.lean'], cwd=EXPORT))
         clean_project_build(evidence)
         build_attempted = True
@@ -433,7 +454,7 @@ def execute(evidence):
         report.write_text('import MembraneSpec.Keeper.TerminalRecordControls\n' +
                           '\n'.join('#print axioms ' + name for name in names) + '\n')
         axiom_reports(runner.run('project-axioms', [lake, 'env', 'lean', report], cwd=PROJECT), names)
-        summary['status'] = 'PASS: pinned standalone positives, semantic negative, and full current project'
+        summary['status'] = 'PASS: pinned corrected legacy baseline, full-model positives, semantic negative, and full current project'
     except BaseException as exc:
         summary['failure'] = repr(exc)
         raise
@@ -558,10 +579,11 @@ def lifecycle_self_test():
 def self_test():
     """Pure synthetic classifier/provenance/lifecycle tests; no Lean execution or acceptance."""
     lifecycle_self_test()
-    good = {'exit': 1, 'reason': 'exited', 'stdout': str(EXPORT) + "/TerminalRecordExpectedFailure.lean:447:2: error: tactic 'decide' proved that the proposition\n  startedStore 0 = some committedDemand\nis false\n", 'stderr': ''}
+    line = semantic_negative_spec()['decide_line']
+    good = {'exit': 1, 'reason': 'exited', 'stdout': str(EXPORT) + f"/TerminalRecordExpectedFailure.lean:{line}:2: error: tactic 'decide' proved that the proposition\n  startedStore 0 = some committedDemand\nis false\n", 'stderr': ''}
     semantic_negative(good)
     for change in ({'exit': 0}, {'exit': 124}, {'reason': 'timeout'}, {'reason': 'evidence-limit'},
-                   {'stdout': good['stdout'].replace('447:2', '448:2')},
+                   {'stdout': good['stdout'].replace(f'{line}:2', f'{line + 1}:2')},
                    {'stdout': good['stdout'] + 'error: unknown identifier\n'},
                    {'stdout': "error: unknown module prefix 'Std'\n"},
                    {'stdout': good['stdout'].replace('startedStore', 'otherStore')}):

@@ -1,6 +1,6 @@
 import MembraneSpec.Keeper.ScheduledWorkBinding
 
--- Companion controls: UNVERIFIED; exact patched abstraction is embedded above.
+-- Companion controls: UNVERIFIED until accepted by the pinned Lean compiler.
 namespace MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls
 
 private def trust : Trust := ⟨fun _ => True, True⟩
@@ -108,10 +108,38 @@ theorem observed_terminal_run_preserved :
   run_preserves_terminal_record trust native observedStore _ 0 observedDemand rfl
     observed_is_terminal (Run.tail (Run.refl observedStore) observed_terminal_reconcile_step)
 
+theorem observed_terminal_retry_step :
+    StoreStep trust native observedStore (put observedStore 0 (some observedDemand)) := by
+  apply StoreStep.atDemand
+  change LocalStep trust native (some observedDemand) (some observedDemand)
+  exact LocalStep.admit c (some observedDemand) observedDemand
+    (Admission.retry observedDemand trivial (by decide) rfl)
+
+theorem observed_different_key_admission_step :
+    StoreStep trust native observedStore (put observedStore 1 (some committedOther)) := by
+  apply StoreStep.atDemand
+  change LocalStep trust native none (some committedOther)
+  exact LocalStep.admit cOther none committedOther (Admission.first trivial (by decide))
+
+theorem observed_different_key_preserved :
+    put observedStore 1 (some committedOther) 0 = some observedDemand :=
+  store_step_preserves_terminal_record trust native _ _ 0 observedDemand rfl
+    observed_is_terminal observed_different_key_admission_step
+
+theorem observed_multi_key_run_preserved :
+    put (put observedStore 0 (some observedDemand)) 1 (some committedOther) 0 =
+      some observedDemand := by
+  apply run_preserves_terminal_record trust native observedStore _ 0 observedDemand rfl
+    observed_is_terminal
+  apply Run.tail (Run.tail (Run.refl observedStore) observed_terminal_retry_step)
+  apply StoreStep.atDemand
+  change LocalStep trust native none (some committedOther)
+  exact LocalStep.admit cOther none committedOther (Admission.first trivial (by decide))
+
 -- Independent counterexample: no use of either new preservation theorem.
 def UnconditionalPreservation : Prop :=
-  ∀ (s next : Store) (id : DemandId) (d : Demand),
-    s id = some d → StoreStep trust native s next → next id = some d
+  ∀ (s successor : Store) (id : DemandId) (d : Demand),
+    s id = some d → StoreStep trust native s successor → successor id = some d
 
 theorem start_changes_record : startedDemand ≠ committedDemand := by
   intro h

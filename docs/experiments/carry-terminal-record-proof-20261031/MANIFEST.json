@@ -1,39 +1,68 @@
 {
-  "status": "UNVERIFIED; unapplied export proposal; no compiler acceptance",
+  "status": "UNVERIFIED repaired packet; original patched input failed real Lean 4.13.0; repaired compiler acceptance NOT RUN",
   "source": {
     "repository": "membrane-solidity",
     "head": "7a569683d4c4c65cdabb03fc435ed1d9e35e031e",
     "branch": "test/carry-funding-pagination-gas",
     "path": "specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
-    "original_sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42"
+    "original_sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42",
+    "original_commit": "ea0e97ebc9039e055b596ad2c1e01bf624e30af4",
+    "corrected_baseline_sha256": "768ddf1fc4d81fe59feb66be7a2e14aa87c00c35a1726a4181eabdf82f2c95ce",
+    "full_patched_sha256": "ea873b86b4637c5ad717b60cdf5ef6b843dccb99f09282ec3f1799cb39f9da85"
   },
   "static_review": {
-    "scope": "source consistency and patch applicability only",
-    "parent_record_sha256": "7df5d61e1deb497884edd4e7093b716fe6a1c4fb41f2bb1e250fb3db8becb6c4",
-    "compiler": "NOT RUN",
-    "semantic_negative": "NOT RUN",
-    "full_project_with_patch": "NOT RUN"
+    "scope": "payload/source consistency, exact compatibility and addition-only patch regeneration, legacy theorem-statement preservation only",
+    "compiler": "NOT RUN for repaired packet",
+    "semantic_negative": "NOT RUN for repaired packet",
+    "full_project_with_patch": "NOT RUN for repaired packet"
   },
   "files": {
+    "LEGACY_COMPATIBILITY.patch": {
+      "sha256": "8a69de098d92cc8ea9a7279fd4acd0c2acef036e458725a9e0de5de366a65d12",
+      "bytes": 3572
+    },
     "PROPOSED_TERMINAL_RECORD.patch": {
-      "sha256": "a0aeba4906649587018eb94a9ec8a3bb4ef2ffa8607a0bd321901e26dab07791",
-      "bytes": 1873
+      "sha256": "009e8e512d98746a352852ab47a011b7c9c5bc4c46f14caca11a8bce0ba7ae8d",
+      "bytes": 1908
     },
     "README.md": {
-      "sha256": "3f955774774ae320aa67f87c75aa916e1c1096cfda72352691bb79bf2ae5f04c",
-      "bytes": 5236
+      "sha256": "327872d77ab550392fb54dbe46ae71d7c4bf6fde2c81f6462fe037b1a9429127",
+      "bytes": 8221
+    },
+    "ScheduledWorkBinding.baseline.lean": {
+      "sha256": "768ddf1fc4d81fe59feb66be7a2e14aa87c00c35a1726a4181eabdf82f2c95ce",
+      "bytes": 12078
+    },
+    "ScheduledWorkBinding.original.lean": {
+      "sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42",
+      "bytes": 12021
     },
     "ScheduledWorkBinding.patched.lean": {
-      "sha256": "95c28ae6e17fe7fe6022189b2efccede74148cfd87d09d205d82acf3cbcb2ec9",
-      "bytes": 13216
+      "sha256": "ea873b86b4637c5ad717b60cdf5ef6b843dccb99f09282ec3f1799cb39f9da85",
+      "bytes": 13303
     },
     "TerminalRecordControls.lean": {
-      "sha256": "2aa8b2b2df2566c157277bf5814ec159014a568200925fac4e144ac49a50c324",
-      "bytes": 20005
+      "sha256": "556d152d31cdd855e4325eb31e25b5427478e25f699c154c6771bce1d0586fe5",
+      "bytes": 21561
     },
     "TerminalRecordExpectedFailure.lean": {
-      "sha256": "f495f364ba64ec5da020e7edec3f5064d78965e88f240cec144fdae391d5c015",
-      "bytes": 20302
+      "sha256": "146a89818a0f2316cacde671c577ee528ebe8122daf1ea4d58fb4633ed2467a0",
+      "bytes": 21858
     }
+  },
+  "version": 2,
+  "previous_attempt": {
+    "pr_head": "af228ba81d7b891d0fc3cdcbbcc7b89607f1d753",
+    "tested_merge_sha": "b3cb73bf8090f6233d7ffe00855ae6f52220f6d0",
+    "workflow_run_id": 41453537747,
+    "job_id": 125304416062,
+    "artifact_id": 13145556911,
+    "artifact_sha256": "b31890b0ffb88d7a8436da1dc2d60d851416966ea4d7e3a38413adba60364d45",
+    "result": "FAIL: standalone patched-model compilation; later controls and full project NOT RUN"
+  },
+  "semantic_negative": {
+    "file": "TerminalRecordExpectedFailure.lean",
+    "decide_line": 476,
+    "proposition": "startedStore 0 = some committedDemand"
   }
 }

@@ -110,7 +110,9 @@ def evidence (d : Demand) (kind : Kind) (ticket : Ticket)
     if kind = .externalSettlementObserved then 0 else caller⟩
 
 def started (d : Demand) (ticket : Ticket) (caller : Nat) : Demand :=
-  { d with phase := .started, ticket := some ticket,
+  { d with
+    phase := .started
+    ticket := some ticket
     startEvidence := some (evidence d .startExecuted ticket ⟨0, 0, 0⟩ caller) }
 
 def settled (d : Demand) (ticket : Ticket) (receipt : Receipt)
@@ -187,12 +189,11 @@ theorem different_raw_input_conflicts (trust : Trust) (digest : DigestFn)
 
 theorem admission_facts_never_overwritten (trust : Trust) (native : NativeChecks)
     (d : Demand) (after : Option Demand) (h : LocalStep trust native (some d) after) :
-    ∃ next, after = some next ∧ next.admitted = d.admitted := by
+    ∃ successor, after = some successor ∧ successor.admitted = d.admitted := by
   cases h with
-  | admit c next hAdmission =>
-      have hEq := admission_existing_unchanged trust c d next hAdmission
-      subst next
-      exact ⟨d, rfl, rfl⟩
+  | admit c _ hAdmission =>
+      exact ⟨d, congrArg some
+        (admission_existing_unchanged trust c d _ hAdmission), rfl⟩
   | start => exact ⟨_, rfl, rfl⟩
   | finalize => exact ⟨_, rfl, rfl⟩
   | observe => exact ⟨_, rfl, rfl⟩
@@ -215,8 +216,8 @@ theorem terminal_phase_cannot_reopen (trust : Trust) (native : NativeChecks)
     (d : Demand) (after : Option Demand) (hTerminal : Terminal d.phase)
     (h : LocalStep trust native (some d) after) : after = some d := by
   cases h with
-  | admit c next hAdmission =>
-      rw [admission_existing_unchanged trust c d next hAdmission]
+  | admit c _ hAdmission =>
+      exact congrArg some (admission_existing_unchanged trust c d _ hAdmission)
   | start => simp_all [Terminal]
   | finalize => simp_all [Terminal]
   | observe => simp_all [Terminal]
@@ -247,9 +248,9 @@ theorem later_different_demand_preserves_earlier_record
 
 /-- Every field of an already terminal record survives a successful store step. -/
 theorem store_step_preserves_terminal_record (trust : Trust) (native : NativeChecks)
-    (s next : Store) (id : DemandId) (d : Demand)
+    (s successor : Store) (id : DemandId) (d : Demand)
     (hExisting : s id = some d) (hTerminal : Terminal d.phase)
-    (h : StoreStep trust native s next) : next id = some d := by
+    (h : StoreStep trust native s successor) : successor id = some d := by
   cases h with
   | atDemand key after hLocal =>
       by_cases hKey : id = key
@@ -262,9 +263,9 @@ theorem store_step_preserves_terminal_record (trust : Trust) (native : NativeChe
 
 /-- Repeated admissions/operations cannot overwrite admitted facts at any key. -/
 theorem store_step_preserves_admission (trust : Trust) (native : NativeChecks)
-    (s next : Store) (id : DemandId) (d : Demand)
-    (hExisting : s id = some d) (h : StoreStep trust native s next) :
-    ∃ nextDemand, next id = some nextDemand ∧ nextDemand.admitted = d.admitted := by
+    (s successor : Store) (id : DemandId) (d : Demand)
+    (hExisting : s id = some d) (h : StoreStep trust native s successor) :
+    ∃ nextDemand, successor id = some nextDemand ∧ nextDemand.admitted = d.admitted := by
   cases h with
   | atDemand key after hLocal =>
       by_cases hKey : id = key
@@ -277,13 +278,13 @@ theorem store_step_preserves_admission (trust : Trust) (native : NativeChecks)
 
 inductive Run (trust : Trust) (native : NativeChecks) : Store → Store → Prop
   | refl (s : Store) : Run trust native s s
-  | tail {s middle next : Store} (prefix : Run trust native s middle)
-      (step : StoreStep trust native middle next) : Run trust native s next
+  | tail {s middle successor : Store} (history : Run trust native s middle)
+      (step : StoreStep trust native middle successor) : Run trust native s successor
 
 theorem run_preserves_admission (trust : Trust) (native : NativeChecks)
-    (s next : Store) (id : DemandId) (d : Demand)
-    (hExisting : s id = some d) (h : Run trust native s next) :
-    ∃ nextDemand, next id = some nextDemand ∧ nextDemand.admitted = d.admitted := by
+    (s successor : Store) (id : DemandId) (d : Demand)
+    (hExisting : s id = some d) (h : Run trust native s successor) :
+    ∃ nextDemand, successor id = some nextDemand ∧ nextDemand.admitted = d.admitted := by
   induction h with
   | refl => exact ⟨d, hExisting, rfl⟩
   | tail _ step ih =>
@@ -294,9 +295,9 @@ theorem run_preserves_admission (trust : Trust) (native : NativeChecks)
 
 /-- Every field of an already terminal record survives any finite successful run. -/
 theorem run_preserves_terminal_record (trust : Trust) (native : NativeChecks)
-    (s next : Store) (id : DemandId) (d : Demand)
+    (s successor : Store) (id : DemandId) (d : Demand)
     (hExisting : s id = some d) (hTerminal : Terminal d.phase)
-    (h : Run trust native s next) : next id = some d := by
+    (h : Run trust native s successor) : successor id = some d := by
   induction h with
   | refl => exact hExisting
   | tail _ step ih =>
@@ -304,7 +305,7 @@ theorem run_preserves_terminal_record (trust : Trust) (native : NativeChecks)
 
 end MembraneSpec.Keeper.ScheduledWorkBinding
 
--- Companion controls: UNVERIFIED; exact patched abstraction is embedded above.
+-- Companion controls: UNVERIFIED until accepted by the pinned Lean compiler.
 namespace MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls
 
 private def trust : Trust := ⟨fun _ => True, True⟩
@@ -412,10 +413,38 @@ theorem observed_terminal_run_preserved :
   run_preserves_terminal_record trust native observedStore _ 0 observedDemand rfl
     observed_is_terminal (Run.tail (Run.refl observedStore) observed_terminal_reconcile_step)
 
+theorem observed_terminal_retry_step :
+    StoreStep trust native observedStore (put observedStore 0 (some observedDemand)) := by
+  apply StoreStep.atDemand
+  change LocalStep trust native (some observedDemand) (some observedDemand)
+  exact LocalStep.admit c (some observedDemand) observedDemand
+    (Admission.retry observedDemand trivial (by decide) rfl)
+
+theorem observed_different_key_admission_step :
+    StoreStep trust native observedStore (put observedStore 1 (some committedOther)) := by
+  apply StoreStep.atDemand
+  change LocalStep trust native none (some committedOther)
+  exact LocalStep.admit cOther none committedOther (Admission.first trivial (by decide))
+
+theorem observed_different_key_preserved :
+    put observedStore 1 (some committedOther) 0 = some observedDemand :=
+  store_step_preserves_terminal_record trust native _ _ 0 observedDemand rfl
+    observed_is_terminal observed_different_key_admission_step
+
+theorem observed_multi_key_run_preserved :
+    put (put observedStore 0 (some observedDemand)) 1 (some committedOther) 0 =
+      some observedDemand := by
+  apply run_preserves_terminal_record trust native observedStore _ 0 observedDemand rfl
+    observed_is_terminal
+  apply Run.tail (Run.tail (Run.refl observedStore) observed_terminal_retry_step)
+  apply StoreStep.atDemand
+  change LocalStep trust native none (some committedOther)
+  exact LocalStep.admit cOther none committedOther (Admission.first trivial (by decide))
+
 -- Independent counterexample: no use of either new preservation theorem.
 def UnconditionalPreservation : Prop :=
-  ∀ (s next : Store) (id : DemandId) (d : Demand),
-    s id = some d → StoreStep trust native s next → next id = some d
+  ∀ (s successor : Store) (id : DemandId) (d : Demand),
+    s id = some d → StoreStep trust native s successor → successor id = some d
 
 theorem start_changes_record : startedDemand ≠ committedDemand := by
   intro h

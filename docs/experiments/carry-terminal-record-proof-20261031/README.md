@@ -1,85 +1,135 @@
-# Terminal-record preservation proposal — UNVERIFIED (2026-10-31)
+# Terminal-record preservation packet — UNVERIFIED (2026-11-02)
 
-Export only; canonical Lean source is unchanged. The unapplied patch adds exactly
-`store_step_preserves_terminal_record` and `run_preserves_terminal_record`
-(`ScheduledWorkBinding.patched.lean:249,296`). Given `s id = some d`, `Terminal d.phase`
-and a successful StoreStep/Run, the conclusion is `next id = some d`: the complete
-abstract Demand, including evidence, survives. All existing definitions,
-assumptions, transitions and theorems are preserved.
+This version repairs the owner's existing Lean model for the pinned Lean 4.13
+check and keeps its complete legacy property set. It separates the compatibility
+repair from the two proposed full-record preservation lemmas. No compiler
+acceptance is claimed for the repaired files. The current project source contains
+the full repaired model; this packet is an auditable replay of that source.
 
+```text
+EA0 original legacy model
+  └─ LEGACY_COMPATIBILITY.patch → corrected legacy baseline (compile FIRST)
+       └─ PROPOSED_TERMINAL_RECORD.patch → full model (+ exactly two lemmas)
+            ├─ positive controls: executed / observed; same / different key
+            └─ negative: legal committed → started changes the complete record
 ```
-terminal LocalStep → same-key identity / different-key frame → Run induction
-executed and observed terminal → positive StoreStep / Run companion controls
-legal committed → started → changed record: counterexample without Terminal
-```
 
-Source: membrane-solidity HEAD `7a569683d4c4c65cdabb03fc435ed1d9e35e031e`, branch
-`test/carry-funding-pagination-gas`; canonical path
-`specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean`; original SHA256
+## Initial compiler failure and evidence limits
+
+The first real Linux Lean 4.13 check failed in
+[run 41453537747, job 125304416062](https://github.com/triccs/membrane-solidity/actions/runs/41453537747/job/125304416062).
+The first standalone patched-model compilation failed. Its retained diagnostics
+report a record-update parse error at old line 113:52; unknown `next` identifiers
+at 193, 194 and 219; failed start-evidence reductions at 205 and 212; and a reserved
+`prefix` parse error at 280 followed by `Run` elaboration failures. These are
+observed diagnostics for the original patched model, not acceptance or rejection
+of the new compatibility repair. The reduction and `Run` errors may be downstream
+of earlier parsing errors; that diagnosis remains provisional until recompilation.
+The original legacy baseline was not independently typechecked in that run.
+
+Immutable initial artifact retained by the parent:
+`/private/tmp/carry-terminal-ci-run41453537747-20261102/artifact.zip`, SHA256
+`b31890b0ffb88d7a8436da1dc2d60d851416966ea4d7e3a38413adba60364d45`.
+Within it, `standalone-ScheduledWorkBinding.patched.stdout` has SHA256
+`aceb867d8e622490602e4e2d535b3061a18d9e3673580c2aa24d63e95af30d11`.
+The initial artifact is unchanged. Positive controls, the semantic negative,
+project compilation and axiom reports were not established after that first
+failure. A nonzero compiler exit on syntax or an unresolved name never counts
+as the intended semantic negative.
+
+## Source lineage and compatibility scope
+
+The original legacy source is copied byte-for-byte from proposal commit
+`ea0e97ebc9039e055b596ad2c1e01bf624e30af4` at
+`specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean`; SHA256
 `7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42`.
-The manifest hashes the five payload files using relative names. It intentionally
-does not hash itself. No original-source duplicate, executable runner or native
-history bundle is included.
-
-Companion controls are self-contained with the exact patched module prefix.
-`TerminalRecordControls.lean:313,370,381` uses a distinct key-1 commitment with
-matching demandId; `:394,405,410` adds observed-terminal StoreStep/Run controls;
-`:426,433` independently refutes unconditional preservation with a legal-start
-witness. `TerminalRecordExpectedFailure.lean:446-447` is the false equality for
-that same concrete start. V1 was superseded for control fidelity and unqualified
-runner claims, without identifying a theorem bug.
-
-Static evidence only: parent read the actual patch, control delta and README;
-independent review found no static blocker. Parent rehashed V1/V2, regenerated
-the canonical unified diff (25 additions, no deletions), checked exact embedded
-prefixes and ran `git apply --check --whitespace=error` successfully (exit 0).
-Retained parent verification metadata is outside this portable export at
-`/private/tmp/carry-terminal-record-proof-draft-20261031/v2/PARENT_STATIC_VERIFICATION.json`,
-SHA256 `7df5d61e1deb497884edd4e7093b716fe6a1c4fb41f2bb1e250fb3db8becb6c4`.
-
-The portable patch normalizes two empty context markers from a single space to
-an empty line for the documentation whitespace gate. Parent isolated replay
-checked and applied that transport patch only to a source copy, reconstructing
-the exact patched-model SHA256
+That proposal preserved source provenance HEAD
+`7a569683d4c4c65cdabb03fc435ed1d9e35e031e`, branch
+`test/carry-funding-pagination-gas`. The original exported packet, including its
+README and manifest, remains available in Git at the full EA0 commit above.
+The old patched-model SHA256 was
 `95c28ae6e17fe7fe6022189b2efccede74148cfd87d09d205d82acf3cbcb2ec9`.
-Canonical source was never patched. Retained replay metadata:
-`/private/tmp/carry-terminal-record-transport-replay-20261031/PARENT_REPLAY_RESULT.json`,
-SHA256 `b7ecbce0205e086e404a3cc9e6683aa7644324ae21dd51763d8269c06450e107`.
+This directory versions the repaired packet on `test/carry-terminal-record-preservation`.
 
-These checks establish source/patch consistency, not Lean acceptance. Fresh
-review means a separate agent review of agent-authored artifacts, not an external
-audit. No proof, concrete refinement, full Carry, production or policy claim is made.
+`LEGACY_COMPATIBILITY.patch` changes only structure-update field layout, bound
+identifier spelling (`next` to `successor`, `prefix` to `history`), and two admission
+proof branches. Those branches infer the constructor result from its Admission
+proof and lift its existing equality through `some`, avoiding a fragile branch
+binder reference. It changes no
+legacy theorem statement modulo alpha-renaming, assumptions, definitions' values,
+Trust or NativeChecks obligations, or successful transitions. In particular, it
+retains all admission, conflict, start-evidence, terminal-identity, observed-caller,
+frame and StoreStep/Run admission-preservation properties. The baseline contains
+no new terminal-record lemma. Its compiler status is UNVERIFIED.
 
-| Required acceptance | Status |
+`PROPOSED_TERMINAL_RECORD.patch` applies to that corrected baseline and adds only
+`store_step_preserves_terminal_record` and `run_preserves_terminal_record`.
+Given `s id = some d`, `Terminal d.phase` and a successful StoreStep/Run, each
+concludes `successor id = some d`. This preserves the complete abstract Demand,
+including evidence. It does not narrow the property to selected fields or add an
+assumption to make the proof succeed. The source still models successful local
+transitions only and retains all original applicability limits. No economic,
+production-policy, EVM-refinement, native rollback or complete Carry claim follows.
+
+## Portable payload and controls
+
+The packet has exactly eight payloads plus `MANIFEST.json` (nine files):
+
+| Payload | Role |
 | --- | --- |
-| Static review and patch applicability | PASS only in the scope above |
-| Actual pinned Lean/Std positive checks | NOT RUN |
-| Exact semantic negative compiler diagnostic | NOT RUN |
-| Full current lake project with proposal applied | NOT RUN |
+| `ScheduledWorkBinding.original.lean` | Immutable original legacy source from EA0 |
+| `ScheduledWorkBinding.baseline.lean` | Compatibility-corrected legacy model; must compile first |
+| `LEGACY_COMPATIBILITY.patch` | Original → corrected baseline |
+| `PROPOSED_TERMINAL_RECORD.patch` | Corrected baseline → full model; two additive lemmas |
+| `ScheduledWorkBinding.patched.lean` | Exact full project model |
+| `TerminalRecordControls.lean` | Exact full-model prefix plus positive suffix |
+| `TerminalRecordExpectedFailure.lean` | Exact positive prefix plus same-file false equality |
+| `README.md` | Provenance, failure scope and acceptance procedure |
 
-Future acceptance procedure:
+The manifest hashes those eight relative payload names and excludes itself.
+It records the negative control's actual `decide` line and fixed proposition.
+The positive suffix is also the exact project companion after its model import.
+Standalone negative controls embed that suffix in the same file, so they do not
+rely on importing private declarations from another module.
 
-1. Verify every manifest payload hash and source provenance; verify the exact
-   patched-module prefix of controls and the exact positive-controls prefix of
-   the negative file. Inspect for no new axioms, sorry, admitted proofs or other
-   proof bypasses, with compiler axiom reports retained when available.
-2. Independently establish a real pinned Lean 4.13 binary and bundled Std,
-   including exact version, hashes and provenance. Availability is UNESTABLISHED;
-   known Homebrew lean/lake are elan proxies. Retain exact inputs, commands,
-   diagnostics and exits. Run the patched module and positive controls first;
-   all must compile successfully before evaluating the negative control.
-3. The negative file must fail specifically because its concrete legal-start
-   equality at line 447 is false. Require the actual semantic diagnostic; text
-   formatting is UNVERIFIED. Syntax/import/tool errors or arbitrary nonzero exits
-   never count. No fake/Python/static pass substitutes for Lean acceptance.
-4. After standalone checks, create an isolated task branch with matching canonical
-   source (verify original hash), check and apply this patch there, and record the
-   actual current input identity/diff. Once the pinned Mathlib dependencies are
-   available, run the full CURRENT lake build including the patched module and
-   required repository gates. The library's `.andSubmodules` glob includes this
-   module (`specs/lean/lakefile.lean:22`). An unmodified-project build does not
-   validate this proposal. No adoption or acceptance is implied before these gates.
+Both terminal phases have same-key reconciliation and retry, different-key
+admission and multi-key Run controls. The distinct key-1 commitment has
+`input.demandId = 1`; key 0 uses `input.demandId = 0`. The independent legal-start
+counterexample uses neither new preservation lemma: it proves unconditional
+full-record preservation false and supplies the concrete changed record used by
+the negative control. The negative proposition remains exactly
+`startedStore 0 = some committedDemand`.
 
-No compiler, solver, proxy, toolchain download/installation or native verification
-was run for this proposal. Canonical Lean source and protocol contracts remain
-unchanged; the patch is unapplied.
+## Acceptance procedure and current status
+
+| Required check | Status for repaired packet |
+| --- | --- |
+| Original hash, exact prefixes and two patch replays | Structural checks only; not compiler acceptance |
+| Corrected legacy baseline with pinned Lean 4.13/Std | NOT RUN |
+| Full patched standalone model and positive controls | NOT RUN |
+| Exact semantic negative at manifest line | NOT RUN |
+| Current project modules, full lake build and axiom reports | NOT RUN |
+
+1. Verify original Git provenance, every manifest hash, exact file inventory,
+   project-source equality and the embedded prefix/suffix identities. Replay the
+   compatibility patch, then the additive proposal patch in an isolated source
+   copy. Check that every original legacy theorem remains in the baseline and
+   that only the two full-record lemmas are added to the full model.
+2. Use the real pinned Linux Lean 4.13 toolchain and its Std. Retain binary/input
+   identity, exact commands, diagnostics and exits. Compile the corrected legacy
+   baseline first; then the full standalone model and positive controls. A failed
+   earlier stage blocks all later acceptance claims.
+3. Require the negative control to fail specifically because `decide` rejects its
+   fixed concrete false equality at the actual manifest line. Retain that actual
+   semantic diagnostic; arbitrary errors and nonzero exits are insufficient.
+4. Compile the actual current project model and imported companion, then run the
+   full current `lake build` with pinned dependencies. Retain axiom reports and
+   check that there are no new axioms, sorry, admitted proofs, native-decide
+   bypasses or weakened assumptions. The companion is an import plus the same
+   corrected positive suffix; the standalone negative stays separate from the
+   project build.
+
+Only pure source/patch/diff checks were run locally for this repair. No local
+Lean/compiler, proxy, installation, download or native verification was invoked.
+The initial failing CI remains the only real compiler observation until a fresh
+reviewed revision is run. No adoption, proof acceptance or merge is implied.
