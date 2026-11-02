@@ -60,7 +60,8 @@ theorem roundtrip_le
   -- Step 3: (vaultSupply * baseAmount) / vaultSupply = baseAmount.
   have h4 : (vaultSupply * baseAmount) / vaultSupply = baseAmount :=
     Nat.mul_div_cancel_left baseAmount hSupply
-  exact h4 ▸ h3
+  rw [h4] at h3
+  exact h3
 
 /-- Identity round-trip when staked = supply (each base unit corresponds
     to exactly one VT, modulo floor rounding). -/
