@@ -27,6 +27,16 @@ contract KeeperScheduledWorkExecutionHarness {
     error OnlyTestAuthorizer();
     error InstrumentedPostCheck();
 
+    struct LocalFrame {
+        bool configured;
+        bool entered;
+        bool hasActiveDemand;
+        bytes32 activeDemandId;
+        bytes32 bindingHash;
+        Binding.Pins pins;
+        Binding.Flight flight;
+    }
+
     constructor(address factory_, address venue_, address asset_) {
         authorizer = msg.sender;
         factory = factory_;
@@ -96,6 +106,14 @@ contract KeeperScheduledWorkExecutionHarness {
 
     function hasActiveDemand() external view returns (bool) {
         return _state.hasActiveDemand;
+    }
+
+    /// @dev Read-only visibility into the transient frame; no split begin/complete entrypoints.
+    function localFrame() external view returns (LocalFrame memory) {
+        return LocalFrame(
+            _state.configured, _state.entered, _state.hasActiveDemand, _state.activeDemandId,
+            _state.bindingHash, _state.pins, _state.flight
+        );
     }
 
     /// @dev Instrumented outer-controller fault; not a reachable honest-family poststate mismatch.
