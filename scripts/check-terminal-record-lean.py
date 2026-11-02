@@ -55,13 +55,18 @@ def positive(result):
 
 def semantic_negative(result):
     """Only the pinned false-decide diagnostic at the preserved line is success."""
-    require(result['exit'] == 1 and result['reason'] == 'exited' and result.get('cleanup_complete', True),
+    require(result['exit'] == 1 and result['reason'] == 'exited' and result.get('cleanup_complete') is True,
             'negative was not a normal Lean failure with complete cleanup')
     output = result['stdout'] + result['stderr']
     # Exact location comes from the independently pinned repaired manifest, never an unpinned input.
     line = semantic_negative_spec()['decide_line']
+    # Lean 4.13's observed rendering qualifies BOTH private names and wraps after '='.
+    # Accept only the two complete spellings of this same concrete proposition.
+    qualified = re.escape(NS + '.TerminalRecordControls.')
+    propositions = (r'startedStore\s+0\s+=\s+some\s+committedDemand',
+                    qualified + r'startedStore\s+0\s+=\s+some\s+' + qualified + r'committedDemand')
     pattern = (re.escape(str(EXPORT)) + rf'/TerminalRecordExpectedFailure\.lean:{line}:2: error: tactic \'decide\' proved that the proposition\s+'
-               r'startedStore 0 = some committedDemand\s+is false\s*')
+               + '(?:' + '|'.join(propositions) + ')' + r'\s+is false\s*')
     require(re.fullmatch(pattern, output.strip()) is not None,
             'negative was not the sole expected concrete false-decide diagnostic')
 
@@ -580,19 +585,43 @@ def self_test():
     """Pure synthetic classifier/provenance/lifecycle tests; no Lean execution or acceptance."""
     lifecycle_self_test()
     line = semantic_negative_spec()['decide_line']
-    good = {'exit': 1, 'reason': 'exited', 'stdout': str(EXPORT) + f"/TerminalRecordExpectedFailure.lean:{line}:2: error: tactic 'decide' proved that the proposition\n  startedStore 0 = some committedDemand\nis false\n", 'stderr': ''}
-    semantic_negative(good)
-    for change in ({'exit': 0}, {'exit': 124}, {'reason': 'timeout'}, {'reason': 'evidence-limit'},
-                   {'stdout': good['stdout'].replace(f'{line}:2', f'{line + 1}:2')},
-                   {'stdout': good['stdout'] + 'error: unknown identifier\n'},
-                   {'stdout': "error: unknown module prefix 'Std'\n"},
-                   {'stdout': good['stdout'].replace('startedStore', 'otherStore')}):
+    good = {'exit': 1, 'reason': 'exited', 'cleanup_complete': True,
+            'stdout': str(EXPORT) + f"/TerminalRecordExpectedFailure.lean:{line}:2: error: tactic 'decide' proved that the proposition\n  startedStore 0 = some committedDemand\nis false\n", 'stderr': ''}
+    # Actual third-CI Lean 4.13 proposition rendering; only the checkout path is parameterized.
+    qualified = good | {'stdout': good['stdout'].replace(
+        '  startedStore 0 = some committedDemand',
+        '  MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls.startedStore 0 =\n'
+        '    some MembraneSpec.Keeper.ScheduledWorkBinding.TerminalRecordControls.committedDemand')}
+    for accepted in (good, qualified):
+        semantic_negative(accepted)
+        for change in ({'exit': 0}, {'exit': 124}, {'reason': 'timeout'}, {'reason': 'evidence-limit'},
+                       {'cleanup_complete': False}, {'cleanup_complete': None},
+                       {'stdout': accepted['stdout'].replace(f'{line}:2', f'{line + 1}:2')},
+                       {'stdout': accepted['stdout'] + 'error: unknown identifier\n'},
+                       {'stdout': "error: unknown module prefix 'Std'\n"},
+                       {'stdout': "error: unexpected token; expected term\n"},
+                       {'stdout': accepted['stdout'].replace('startedStore', 'otherStore')},
+                       {'stdout': accepted['stdout'].replace('committedDemand', 'otherDemand')}):
+            try:
+                semantic_negative(accepted | change)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f'accepted invalid negative: {change}')
+    for namespace in ('Other.TerminalRecordControls', NS + '.OtherControls'):
         try:
-            semantic_negative(good | change)
+            semantic_negative(qualified | {'stdout': qualified['stdout'].replace(
+                NS + '.TerminalRecordControls', namespace)})
         except ValueError:
             pass
         else:
-            raise AssertionError(f'accepted invalid negative: {change}')
+            raise AssertionError('accepted wrong qualified namespace')
+    try:
+        semantic_negative({key: value for key, value in qualified.items() if key != 'cleanup_complete'})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('accepted absent cleanup evidence')
     clean = {'exit': 0, 'reason': 'exited', 'stdout': "'N.t' depends on axioms: [propext, Classical.choice, Quot.sound]\n", 'stderr': ''}
     axiom_reports(clean, ['N.t'])
     for change in ({'stdout': clean['stdout'].replace('propext', 'sorryAx')},
