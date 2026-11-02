@@ -191,7 +191,7 @@ theorem admission_facts_never_overwritten (trust : Trust) (native : NativeChecks
     (d : Demand) (after : Option Demand) (h : LocalStep trust native (some d) after) :
     ∃ successor, after = some successor ∧ successor.admitted = d.admitted := by
   cases h with
-  | admit c _ hAdmission =>
+  | admit c _ _ hAdmission =>
       exact ⟨d, congrArg some
         (admission_existing_unchanged trust c d _ hAdmission), rfl⟩
   | start => exact ⟨_, rfl, rfl⟩
@@ -216,7 +216,7 @@ theorem terminal_phase_cannot_reopen (trust : Trust) (native : NativeChecks)
     (d : Demand) (after : Option Demand) (hTerminal : Terminal d.phase)
     (h : LocalStep trust native (some d) after) : after = some d := by
   cases h with
-  | admit c _ hAdmission =>
+  | admit c _ _ hAdmission =>
       exact congrArg some (admission_existing_unchanged trust c d _ hAdmission)
   | start => simp_all [Terminal]
   | finalize => simp_all [Terminal]

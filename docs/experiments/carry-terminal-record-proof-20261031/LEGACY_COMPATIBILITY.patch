@@ -22,7 +22,7 @@
 -      have hEq := admission_existing_unchanged trust c d next hAdmission
 -      subst next
 -      exact ⟨d, rfl, rfl⟩
-+  | admit c _ hAdmission =>
++  | admit c _ _ hAdmission =>
 +      exact ⟨d, congrArg some
 +        (admission_existing_unchanged trust c d _ hAdmission), rfl⟩
    | start => exact ⟨_, rfl, rfl⟩
@@ -34,7 +34,7 @@
    cases h with
 -  | admit c next hAdmission =>
 -      rw [admission_existing_unchanged trust c d next hAdmission]
-+  | admit c _ hAdmission =>
++  | admit c _ _ hAdmission =>
 +      exact congrArg some (admission_existing_unchanged trust c d _ hAdmission)
    | start => simp_all [Terminal]
    | finalize => simp_all [Terminal]

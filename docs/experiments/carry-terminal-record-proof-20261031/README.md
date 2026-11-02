@@ -37,6 +37,29 @@ project compilation and axiom reports were not established after that first
 failure. A nonzero compiler exit on syntax or an unresolved name never counts
 as the intended semantic negative.
 
+## Second compiler failure and minimal binder repair
+
+[Run 41458755223, job 125322083628](https://github.com/triccs/membrane-solidity/actions/runs/41458755223/job/125322083628)
+checked revision `fa7719d58af1052557d276957e455d1cfe9ae051` and failed first on
+the corrected legacy baseline, SHA256
+`768ddf1fc4d81fe59feb66be7a2e14aa87c00c35a1726a4181eabdf82f2c95ce`.
+Actual Lean 4.13 diagnostics at 196:50 and 220:68 say the three-name `admit`
+pattern bound `hAdmission` to a `Demand`, rather than the fourth constructor
+field's `Admission` proof. This revision changes only those two case patterns to
+`admit c _ _ hAdmission`; theorem statements and proof terms are unchanged.
+Full model, controls, semantic negative and project compilation were not reached
+in the second run. This new binder repair has not been compiled.
+
+The immutable second artifact is
+`/private/tmp/carry-terminal-ci-run41458755223-20261102-triage/artifact.zip`, SHA256
+`8438931dbd4671c9d4970c9744eacad767279bd955c6afd9bb8c3a91d9ff6285`;
+`standalone-ScheduledWorkBinding.baseline.stdout` has SHA256
+`10263e7f3a170fdc75f3c8e971559e83a1dbec0f99258c980cef838e5fd95241`.
+The parent independently verified all 89 artifact entries and retained its record
+at `/private/tmp/carry-terminal-ci-run41458755223-parent-20261102/PARENT_FAILURE_VERIFICATION.json`,
+SHA256 `7756c4a3d31c171aace915e13b17a3843f37d75495bee278bc1ba2418d3ac461`.
+Neither failure artifact is modified by this repair.
+
 ## Source lineage and compatibility scope
 
 The original legacy source is copied byte-for-byte from proposal commit
@@ -131,5 +154,5 @@ the negative control. The negative proposition remains exactly
 
 Only pure source/patch/diff checks were run locally for this repair. No local
 Lean/compiler, proxy, installation, download or native verification was invoked.
-The initial failing CI remains the only real compiler observation until a fresh
+The two failing CI runs remain the real compiler observations until this fresh
 reviewed revision is run. No adoption, proof acceptance or merge is implied.
