@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {KeeperScheduledWorkBinding as Binding} from "../../contracts/lib/KeeperScheduledWorkBinding.sol";
 import {IScheduledOneShot4626} from "../../contracts/interfaces/IScheduledOneShot4626.sol";
+import {IAsyncExitLedger} from "../../contracts/interfaces/IAsyncExitLedger.sol";
 import {ScheduledOneShot4626Factory} from "../../contracts/vaults/ScheduledOneShot4626Factory.sol";
 import {KeeperWorkRootLedger} from "../../contracts/vaults/KeeperWorkRootLedger.sol";
 
@@ -114,6 +115,24 @@ contract KeeperScheduledWorkExecutionHarness {
             _state.configured, _state.entered, _state.hasActiveDemand, _state.activeDemandId,
             _state.bindingHash, _state.pins, _state.flight
         );
+    }
+
+    /// @dev Bounded read-only observer. Matches the test's independent slow ABI/hash shape.
+    function observedBindingDigest(
+        bytes32 target, bytes32[5] calldata unrelated, uint256[2] calldata ticketIds, bytes32[2] calldata oldKeys
+    ) external view returns (bytes32) {
+        IAsyncExitLedger ledger = IAsyncExitLedger(IScheduledOneShot4626(child).asyncExitLedger());
+        bytes32 unrelatedHash = keccak256(abi.encode(
+            _state.demands[unrelated[0]], _state.demands[unrelated[1]], _state.demands[unrelated[2]],
+            _state.demands[unrelated[3]], _state.demands[unrelated[4]], ledger.ticket(ticketIds[0]),
+            ledger.ticket(ticketIds[1]), ledger.externalKeyUsed(venue, oldKeys[0]),
+            ledger.externalKeyUsed(venue, oldKeys[1])
+        ));
+        LocalFrame memory frame = LocalFrame(
+            _state.configured, _state.entered, _state.hasActiveDemand, _state.activeDemandId,
+            _state.bindingHash, _state.pins, _state.flight
+        );
+        return keccak256(abi.encode(frame, _state.demands[target], unrelatedHash));
     }
 
     /// @dev Instrumented outer-controller fault; not a reachable honest-family poststate mismatch.

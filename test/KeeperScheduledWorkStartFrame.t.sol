@@ -151,14 +151,14 @@ contract KeeperScheduledWorkStartFrameTest is Test {
     function observeStartFrame() external {
         assertEq(msg.sender, address(venue));
         // Includes every fixture-known demand and both prior tickets at the callback boundary.
-        bytes32 observedBinding = _bindingStateHash();
+        bytes32 observedBinding = _fastBindingStateHash();
         assertEq(observedBinding, expectedCallbackBinding);
         observations++;
         if (attemptMutation) {
             (bool ok, bytes memory reason) = address(controller).call(abi.encodeCall(Harness.start, (QUEUED)));
             assertFalse(ok);
             assertEq(reason, abi.encodeWithSelector(Binding.ReentrantWork.selector));
-            assertEq(_bindingStateHash(), observedBinding, "blocked nested call restores the entire known binding frame");
+            assertEq(_fastBindingStateHash(), observedBinding, "blocked nested call restores the entire known binding frame");
             blockedMutations++;
         }
     }
@@ -186,6 +186,7 @@ contract KeeperScheduledWorkStartFrameTest is Test {
         assertEq(uint256(committed.phase), uint256(Binding.Phase.COMMITTED));
         // Capture and warm the bounded unrelated-demand/ticket read set before the native call.
         expectedCallbackBinding = keccak256(abi.encode(expected, committed, _unrelatedHash()));
+        assertEq(_fastBindingStateHash(), _bindingStateHash(), "pre-START aggregate observer matches slow reads");
         venue.arm(address(this), abi.encodeCall(this.observeStartFrame, ()));
     }
 
@@ -258,6 +259,7 @@ contract KeeperScheduledWorkStartFrameTest is Test {
         assertEq(venue.unlock(address(child)), block.timestamp + venue.DELAY());
         assertEq(venue.requestCalls(), callsBefore + 1);
         assertEq(_assetHash(), assetsBefore);
+        assertEq(_fastBindingStateHash(), _bindingStateHash(), "post-START aggregate observer matches slow reads");
     }
 
     function _assertRestored(bytes32 beforeHash) private {
@@ -283,6 +285,13 @@ contract KeeperScheduledWorkStartFrameTest is Test {
 
     function _bindingStateHash() private view returns (bytes32) {
         return keccak256(abi.encode(controller.localFrame(), controller.demand(D), _unrelatedHash()));
+    }
+
+    function _fastBindingStateHash() private view returns (bytes32) {
+        bytes32[5] memory ids = [EXECUTED, OBSERVED, QUEUED, bytes32(0), ABSENT];
+        uint256[2] memory tickets = [uint256(1), uint256(2)];
+        bytes32[2] memory keys = [_nextKey(1), _nextKey(2)];
+        return controller.observedBindingDigest(D, ids, tickets, keys);
     }
 
     function _immutableHash() private view returns (bytes32) {
