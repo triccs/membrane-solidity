@@ -60,7 +60,8 @@ theorem roundtrip_le
   -- Step 3: (vaultSupply * baseAmount) / vaultSupply = baseAmount.
   have h4 : (vaultSupply * baseAmount) / vaultSupply = baseAmount :=
     Nat.mul_div_cancel_left baseAmount hSupply
-  linarith
+  rw [h4] at h3
+  exact h3
 
 /-- Identity round-trip when staked = supply (each base unit corresponds
     to exactly one VT, modulo floor rounding). -/
@@ -73,9 +74,6 @@ theorem roundtrip_identity_at_unit_rate
   unfold calculateBaseTokens calculateVaultTokens
   have hs : staked ≠ 0 := Nat.pos_iff_ne_zero.mp h
   simp [hs]
-  -- Goal: (staked * ((staked * baseAmount) / staked)) / staked = baseAmount
-  rw [Nat.mul_div_cancel_left baseAmount h]
-  rw [Nat.mul_div_cancel_left baseAmount h]
 
 /-- Empty-pool initialization: first depositor gets DEFAULT_VT_PER_BASE
     VTs per base unit. -/

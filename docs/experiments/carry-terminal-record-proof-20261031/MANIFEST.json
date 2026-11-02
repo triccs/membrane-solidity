@@ -1,39 +1,78 @@
 {
-  "status": "UNVERIFIED; unapplied export proposal; no compiler acceptance",
+  "status": "UNVERIFIED repaired packet; prior inputs failed real Lean 4.13.0; latest two admission-pattern binder repairs NOT RUN",
   "source": {
     "repository": "membrane-solidity",
     "head": "7a569683d4c4c65cdabb03fc435ed1d9e35e031e",
     "branch": "test/carry-funding-pagination-gas",
     "path": "specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
-    "original_sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42"
+    "original_sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42",
+    "original_commit": "ea0e97ebc9039e055b596ad2c1e01bf624e30af4",
+    "corrected_baseline_sha256": "090fa17e6cc2fc4a6140498e80c75b5c95eb263a33fc94f4346ae799b1f229eb",
+    "full_patched_sha256": "1a75850c4eba41c6c3d3639e239853b7b6bcb4c536b93ac03fa2b1cf997529e7"
   },
   "static_review": {
-    "scope": "source consistency and patch applicability only",
-    "parent_record_sha256": "7df5d61e1deb497884edd4e7093b716fe6a1c4fb41f2bb1e250fb3db8becb6c4",
-    "compiler": "NOT RUN",
-    "semantic_negative": "NOT RUN",
-    "full_project_with_patch": "NOT RUN"
+    "scope": "payload/source consistency, exact compatibility and addition-only patch regeneration, legacy theorem-statement preservation only",
+    "compiler": "NOT RUN for repaired packet",
+    "semantic_negative": "NOT RUN for repaired packet",
+    "full_project_with_patch": "NOT RUN for repaired packet"
   },
   "files": {
+    "LEGACY_COMPATIBILITY.patch": {
+      "sha256": "468edcc88fb1df4de6143bc670b280f322304ce6f977bca40f24be779a71f2c8",
+      "bytes": 3576
+    },
     "PROPOSED_TERMINAL_RECORD.patch": {
-      "sha256": "a0aeba4906649587018eb94a9ec8a3bb4ef2ffa8607a0bd321901e26dab07791",
-      "bytes": 1873
+      "sha256": "009e8e512d98746a352852ab47a011b7c9c5bc4c46f14caca11a8bce0ba7ae8d",
+      "bytes": 1908
     },
     "README.md": {
-      "sha256": "3f955774774ae320aa67f87c75aa916e1c1096cfda72352691bb79bf2ae5f04c",
-      "bytes": 5236
+      "sha256": "41ca1fd9ce0c0bfc4d2d41ca4e8aa9356ac1bdc8b57abb5195db38d570752692",
+      "bytes": 9668
+    },
+    "ScheduledWorkBinding.baseline.lean": {
+      "sha256": "090fa17e6cc2fc4a6140498e80c75b5c95eb263a33fc94f4346ae799b1f229eb",
+      "bytes": 12082
+    },
+    "ScheduledWorkBinding.original.lean": {
+      "sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42",
+      "bytes": 12021
     },
     "ScheduledWorkBinding.patched.lean": {
-      "sha256": "95c28ae6e17fe7fe6022189b2efccede74148cfd87d09d205d82acf3cbcb2ec9",
-      "bytes": 13216
+      "sha256": "1a75850c4eba41c6c3d3639e239853b7b6bcb4c536b93ac03fa2b1cf997529e7",
+      "bytes": 13307
     },
     "TerminalRecordControls.lean": {
-      "sha256": "2aa8b2b2df2566c157277bf5814ec159014a568200925fac4e144ac49a50c324",
-      "bytes": 20005
+      "sha256": "a8d2583d2de8a63238e8b9fa09767ca1b51600d0ded2979afd7b589023c1f943",
+      "bytes": 21565
     },
     "TerminalRecordExpectedFailure.lean": {
-      "sha256": "f495f364ba64ec5da020e7edec3f5064d78965e88f240cec144fdae391d5c015",
-      "bytes": 20302
+      "sha256": "5718a90b9fae278f368f08fb64d1179172443f1a8cadde336febfabf40ea00ef",
+      "bytes": 21862
     }
-  }
+  },
+  "version": 3,
+  "previous_attempt": {
+    "pr_head": "fa7719d58af1052557d276957e455d1cfe9ae051",
+    "workflow_run_id": 41458755223,
+    "job_id": 125322083628,
+    "artifact_id": 13147428167,
+    "artifact_sha256": "8438931dbd4671c9d4970c9744eacad767279bd955c6afd9bb8c3a91d9ff6285",
+    "result": "FAIL: corrected legacy baseline compilation; two admission-branch proof binder type mismatches at lines 196 and 220; later positives, semantic negative and full project NOT RUN"
+  },
+  "semantic_negative": {
+    "file": "TerminalRecordExpectedFailure.lean",
+    "decide_line": 476,
+    "proposition": "startedStore 0 = some committedDemand"
+  },
+  "prior_attempts": [
+    {
+      "pr_head": "af228ba81d7b891d0fc3cdcbbcc7b89607f1d753",
+      "tested_merge_sha": "b3cb73bf8090f6233d7ffe00855ae6f52220f6d0",
+      "workflow_run_id": 41453537747,
+      "job_id": 125304416062,
+      "artifact_id": 13145556911,
+      "artifact_sha256": "b31890b0ffb88d7a8436da1dc2d60d851416966ea4d7e3a38413adba60364d45",
+      "result": "FAIL: standalone patched-model compilation; later controls and full project NOT RUN"
+    }
+  ]
 }
