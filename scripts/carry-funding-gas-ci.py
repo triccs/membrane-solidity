@@ -32,6 +32,8 @@ STREAM_LIMIT = 8 * 1024 * 1024
 RPC_LIMIT = 16 * 1024 * 1024
 ACTION_COMMIT = 'dba66c27052e63476d886f22216e119ba7e615bf'
 RELEASE_COMMIT = 'b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2'
+PREPROCESSED_TEST = 'test/BridgeRecoveryLedger.t.sol'
+PREPROCESSED_TEST_SHA256 = 'b241b74a995271b081e874e40152970ce4ccfa8663b854e82097437f455e5911'
 
 
 def require(value, message):
@@ -390,6 +392,44 @@ class Artifacts:
         return actual
 
 
+def verify_compiler_source(name, raw, content, config):
+    """Bind the exact test-only rewrite observed in hosted run 41472525702.
+
+    This is a reconstruction, never normalization: changing any other byte,
+    source path, VM address, artifact target or helper interface must fail.
+    """
+    if name == PREPROCESSED_TEST:
+        require(digest(raw) == PREPROCESSED_TEST_SHA256, 'pinned original preprocessed test changed')
+    if raw.decode() == content:
+        return None
+    require(name == PREPROCESSED_TEST and config.get('dynamic_test_linking') is True,
+            'build input differs from checkout outside pinned dynamic-test preprocessing')
+    identifiers = re.findall(r'VmContractHelper([0-9]+)', content)
+    require(len(identifiers) == 2 and identifiers[0] == identifiers[1]
+            and re.fullmatch(r'0|[1-9][0-9]*', identifiers[0]), 'preprocessing helper identity mismatch')
+    helper = 'VmContractHelper' + identifiers[0]
+    old = '        implementation = new BridgeRecoveryLedger();'
+    new = ('        implementation = BridgeRecoveryLedger(payable(' + helper
+           + '(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D).deployCode({_artifact: '
+           + '"contracts/vaults/BridgeRecoveryLedger.sol:BridgeRecoveryLedger"})));')
+    appended = ('\n\n\ninterface ' + helper + ' {\n'
+                '    function deployCode(string memory _artifact) external returns (address);\n'
+                '    function deployCode(string memory _artifact, bytes32 _salt) external returns (address);\n'
+                '    function deployCode(string memory _artifact, bytes memory _args) external returns (address);\n'
+                '    function deployCode(string memory _artifact, bytes memory _args, bytes32 _salt) external returns (address);\n'
+                '    function deployCode(string memory _artifact, uint256 _value) external returns (address);\n'
+                '    function deployCode(string memory _artifact, uint256 _value, bytes32 _salt) external returns (address);\n'
+                '    function deployCode(string memory _artifact, bytes memory _args, uint256 _value) external returns (address);\n'
+                '    function deployCode(string memory _artifact, bytes memory _args, uint256 _value, bytes32 _salt) external returns (address);\n'
+                '    function getCode(string memory _artifact) external returns (bytes memory);\n'
+                '}')
+    original = raw.decode()
+    require(original.count(old) == 1 and content == original.replace(old, new, 1) + appended,
+            'compiler preprocessing differs from exact pinned reconstruction')
+    return {'identity': 'foundry-v1.5.1-dynamic-test-linking-ledger-setUp-v1',
+            'foundry_release_commit': RELEASE_COMMIT, 'source': name, 'helper': helper}
+
+
 def verify_build(workspace, artifacts, build_info, config):
     """Bind fresh artifacts/ABI/runtime to full compiler input and source closure."""
     require(config['solc'] == '0.8.28' and config['optimizer'] is True
@@ -405,13 +445,16 @@ def verify_build(workspace, artifacts, build_info, config):
     evm = settings.get('evmVersion')
     require(isinstance(evm, str) and evm and evm == config['evm_version'], 'effective compiler EVM version missing/mismatch')
     require(not any(e['severity'] == 'error' for e in out.get('errors', [])), 'compiler errors')
-    sources = {}
+    sources, compiler_sources, preprocessing = {}, {}, []
     for name, source in inp['sources'].items():
         path = (workspace / name).resolve()
         require(path.is_relative_to(workspace) and path.is_file(), 'source escaped checkout')
         raw = path.read_bytes()
-        require(raw.decode() == source['content'], 'build input differs from checkout')
+        rewrite = verify_compiler_source(name, raw, source['content'], config)
+        if rewrite:
+            preprocessing.append(rewrite)
         sources[name] = digest(raw)
+        compiler_sources[name] = digest(source['content'].encode())
     require('test/harnesses/BridgeFundingGasFixture.sol' in sources, 'fixture absent from compile closure')
     for name in NAMES:
         paths = list(artifacts.rglob(name + '.json'))
@@ -431,9 +474,15 @@ def verify_build(workspace, artifacts, build_info, config):
             artifact_code, compiled_code = item[artifact_key], compiled['evm'][compiler_key]
             require(raw_hex(artifact_code['object']) == bytes.fromhex(compiled_code['object']), 'artifact bytecode changed')
             require(artifact_code.get('immutableReferences', {}) == compiled_code.get('immutableReferences', {}), 'immutable references changed')
-        require(item['methodIdentifiers'] == compiled['evm']['methodIdentifiers'], 'artifact selectors changed')
+        if 'methodIdentifiers' not in compiled['evm']:
+            # solc omits the selector map for the actual empty vault contract.
+            require(not any(entry['type'] == 'function' for entry in item['abi'])
+                    and item['methodIdentifiers'] == {}, 'compiler selectors missing for nonempty ABI/map')
+        else:
+            require(item['methodIdentifiers'] == compiled['evm']['methodIdentifiers'], 'artifact selectors changed')
     return {'solc': packet['solcVersion'], 'compiler_evm_version': evm,
-            'settings': settings, 'source_sha256': sources, 'build_info_sha256': digest(packets[0].read_bytes())}
+            'settings': settings, 'source_sha256': sources, 'compiler_input_sha256': compiler_sources,
+            'preprocessing': preprocessing, 'build_info_sha256': digest(packets[0].read_bytes())}
 
 
 class Verifier:
