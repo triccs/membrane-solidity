@@ -31,7 +31,7 @@ def self_test():
                         inventory = START_NAMES if stem.endswith("StartFrame") else expected
                         (root / f"test/{stem}.t.sol").write_text("\n".join(
                             f"function {name}() public {{}}" for name in inventory))
-                    handlers, labels = {}, []
+                    handlers, labels, commands = {}, [], []
                     original_digest, original_replace = runner.digest, Path.replace
                     original_write = Path.write_text
                     fired = []
@@ -40,6 +40,7 @@ def self_test():
                         def __init__(self, registry, args):
                             self.reaped = False
                             registry.append(self)
+                            commands.append(args)
 
                         def capture(self, out, label, timeout, checkpoint):
                             labels.append(label)
@@ -96,8 +97,26 @@ def self_test():
                         runner.main()
                     self.assertEqual(fired, [True])
                     self.assertEqual(labels[-1], "after-inventory")
+                    self.assertIn([str(root / "forge"), "test", "--match-path",
+                                   "test/KeeperScheduledWorkBinding.t.sol", "--json"], commands)
+                    self.assertIn([str(root / "forge"), "test", "--match-path",
+                                   "test/KeeperScheduledWorkStartFrame.t.sol", "--json", "-vvv"], commands)
                     verdict = json.loads((root / "carry-start-frame-evidence-1-1/verdict.json").read_text())
                     self.assertEqual(verdict["status"], "FAIL")
+
+        def test_diagnostic_requires_all_original_tests(self):
+            original = {"testFuzz_StartFrameObservedAndConsumedWithExactSuccessFrame",
+                        "test_MalformedNativeResponseRestoresCompleteStartFrame",
+                        "test_BlockedCallbackMutationRestoresNestedStartFrame",
+                        "test_OuterPostCheckFailureRestoresCompleteStartFrame"}
+            diagnostic = {"test_StartFrameDiagnosticWitnessAtReportedCounterexample"}
+            self.assertEqual(START_NAMES, original | diagnostic)
+            self.assertEqual(SUITES["KeeperScheduledWorkStartFrame"][1], 5)
+            for inventory in (original, diagnostic):
+                payload = {"p:C": {"test_results": {name + "()": {"status": "Success"}
+                                                    for name in inventory}}}
+                with self.subTest(inventory=inventory), self.assertRaises(RuntimeError):
+                    results(json.dumps(payload), "p", "C", START_NAMES)
 
         def child(self):
             child = object.__new__(OwnedChild)

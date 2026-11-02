@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {KeeperScheduledWorkBinding as Binding} from "../contracts/lib/KeeperScheduledWorkBinding.sol";
 import {IAsyncExitLedger} from "../contracts/interfaces/IAsyncExitLedger.sol";
 import {IKeeperWorkRootLedger} from "../contracts/interfaces/IKeeperWorkRootLedger.sol";
@@ -28,10 +29,14 @@ contract KeeperScheduledWorkStartFrameTest is Test {
     ScheduledOneShot4626 private child;
     IAsyncExitLedger private ledger;
     bytes32 private expectedCallbackBinding;
-    // Packed observation counters keep the callback inside the native request's existing gas bound.
+    // Packed observation counters reduce storage cost inside the bounded native request callback.
     uint64 private observations;
     uint64 private blockedMutations;
     bool private attemptMutation;
+
+    event StartFrameDiagnosticWitness(
+        address caller, bytes32 observedDigest, bytes32 expectedDigest, uint256 gasEntry, uint256 gasAfterDigest
+    );
 
     function setUp() public {
         vm.warp(1_000_000);
@@ -107,6 +112,39 @@ contract KeeperScheduledWorkStartFrameTest is Test {
         _assertRestored(beforeHash);
         controller.setPostCheckFaults(false, false);
         _assertSuccessfulStart();
+    }
+
+    /// @dev Diagnostic only; this does not replace the four original correctness checks.
+    function test_StartFrameDiagnosticWitnessAtReportedCounterexample() public {
+        _prepare(2099277836416294521, 1);
+        venue.arm(address(this), abi.encodeCall(this.observeStartFrameDiagnostic, ()));
+        vm.recordLogs();
+        _assertSuccessfulStart();
+        Vm.Log[] memory recorded = vm.getRecordedLogs();
+        bytes32 signature = keccak256("StartFrameDiagnosticWitness(address,bytes32,bytes32,uint256,uint256)");
+        uint256 witnesses;
+        for (uint256 i; i < recorded.length; ++i) {
+            if (recorded[i].topics.length == 0 || recorded[i].topics[0] != signature) continue;
+            assertEq(recorded[i].emitter, address(this));
+            assertEq(recorded[i].topics.length, 1);
+            (address caller, bytes32 observed, bytes32 expected, uint256 gasEntry, uint256 gasAfterDigest) =
+                abi.decode(recorded[i].data, (address, bytes32, bytes32, uint256, uint256));
+            assertEq(caller, address(venue));
+            assertEq(observed, expectedCallbackBinding);
+            assertEq(expected, expectedCallbackBinding);
+            assertGt(gasEntry, gasAfterDigest);
+            assertGt(gasAfterDigest, 0);
+            witnesses++;
+        }
+        assertEq(witnesses, 1, "exactly one completed diagnostic callback witness");
+        assertFalse(venue.blocked());
+    }
+
+    function observeStartFrameDiagnostic() external {
+        uint256 gasEntry = gasleft();
+        bytes32 observed = _bindingStateHash();
+        uint256 gasAfterDigest = gasleft();
+        emit StartFrameDiagnosticWitness(msg.sender, observed, expectedCallbackBinding, gasEntry, gasAfterDigest);
     }
 
     /// @dev Called by the existing venue's burn hook inside the real request(uint256).

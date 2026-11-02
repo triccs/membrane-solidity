@@ -18,13 +18,14 @@ PROTECTED = ["contracts", "specs/lean", "lib", "foundry.toml", "foundry.lock",
              "remappings.txt", ".gitmodules"]
 SUITES = {
     "KeeperScheduledWorkBinding": ("KeeperScheduledWorkBindingTest", 18),
-    "KeeperScheduledWorkStartFrame": ("KeeperScheduledWorkStartFrameTest", 4),
+    "KeeperScheduledWorkStartFrame": ("KeeperScheduledWorkStartFrameTest", 5),
 }
 START_NAMES = {
     "testFuzz_StartFrameObservedAndConsumedWithExactSuccessFrame",
     "test_MalformedNativeResponseRestoresCompleteStartFrame",
     "test_BlockedCallbackMutationRestoresNestedStartFrame",
     "test_OuterPostCheckFailureRestoresCompleteStartFrame",
+    "test_StartFrameDiagnosticWitnessAtReportedCounterexample",
 }
 
 
@@ -297,7 +298,10 @@ def main():
                 require(expected == START_NAMES, "start-frame acceptance names")
             save(stem + "-expected.json", sorted(expected))
             verdict["native_tests"] = "INCOMPLETE"
-            raw = run(stem, [str(forge), "test", "--match-path", path, "--json"], 850)
+            command = [str(forge), "test", "--match-path", path, "--json"]
+            if stem.endswith("StartFrame"):
+                command.append("-vvv")
+            raw = run(stem, command, 850)
             save(stem + "-results.json", results(raw, path, contract, expected))
         verdict.update(native_tests="PASS")
         require(action_tool() == forge and digest(forge) == tool_hash, "tool changed")
