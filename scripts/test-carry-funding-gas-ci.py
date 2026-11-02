@@ -635,12 +635,19 @@ class BoundaryControls(unittest.TestCase):
                 g.action_tool('forge', home)
 
     def test_release_identity_requires_exact_version_commit_and_profile(self):
-        version = 'forge Version: 1.5.1-stable\nCommit SHA: ' + g.RELEASE_COMMIT + '\nBuild Profile: dist\n'
-        g.release_identity('forge', version)
-        for bad in (version.replace('1.5.1-stable', '11.5.1-fake'), version.replace(g.RELEASE_COMMIT, '0' * 40),
-                    version.replace('dist', 'debug')):
-            with self.assertRaises(ValueError):
-                g.release_identity('forge', bad)
+        # Exact raw version logs retained from actual hosted run 41470997573.
+        # The forge/anvil records differ only in the tool name.
+        for name in ('forge', 'anvil'):
+            version = (name + ' Version: 1.5.1-v1.5.1\n'
+                       'Commit SHA: b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2\n'
+                       'Build Timestamp: 2025-12-19T14:07:55.455914129Z (1766153275)\n'
+                       'Build Profile: maxperf\n')
+            g.release_identity(name, version)
+            for bad in (version.replace('1.5.1-v1.5.1', '11.5.1-fake'),
+                        version.replace('1.5.1-v1.5.1', '1.5.1-stable'),
+                        version.replace(g.RELEASE_COMMIT, '0' * 40), version.replace('maxperf', 'dist')):
+                with self.assertRaises(ValueError):
+                    g.release_identity(name, bad)
 
     def test_native_guard_precedes_every_native_or_write_boundary(self):
         with patch.dict(os.environ, {}, clear=True), \

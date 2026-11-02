@@ -112,9 +112,9 @@ def action_tool(name, home=None):
 
 def release_identity(name, output):
     lines = output.strip().splitlines()
-    require(lines and lines[0] == name + ' Version: 1.5.1-stable', 'exact Foundry release mismatch')
+    require(lines and lines[0] == name + ' Version: 1.5.1-v1.5.1', 'exact Foundry release mismatch')
     require(lines.count('Commit SHA: ' + RELEASE_COMMIT) == 1
-            and lines.count('Build Profile: dist') == 1, 'exact Foundry release commit/profile mismatch')
+            and lines.count('Build Profile: maxperf') == 1, 'exact Foundry release commit/profile mismatch')
 
 
 def unchanged_tools(tools):
