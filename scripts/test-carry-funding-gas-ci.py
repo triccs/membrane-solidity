@@ -5,6 +5,7 @@ Synthetic RPC/artifact doubles test the acceptance instrument; they are not
 contract execution evidence. Native acceptance is deliberately CI-only.
 """
 import copy
+import ast
 import hashlib
 import importlib.util
 import json
@@ -661,6 +662,46 @@ class BuildControls(unittest.TestCase):
 
 
 class BoundaryControls(unittest.TestCase):
+    def test_actual_owned_node_argv_requires_step_tracing(self):
+        source = Path(__file__).with_name('carry-funding-gas-ci.py').read_text()
+        def check(text):
+            assignments = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Assign)
+                           and any(isinstance(target, ast.Name) and target.id == 'node' for target in node.targets)
+                           and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                           and node.value.func.id == 'OwnedChild']
+            self.assertEqual(len(assignments), 1)
+            argv = assignments[0].value.args[1]
+            self.assertIsInstance(argv, ast.List)
+            literals = [item.value for item in argv.elts if isinstance(item, ast.Constant)]
+            self.assertEqual(literals.count('--steps-tracing'), 1)
+            self.assertEqual(literals[literals.index('--hardfork') + 1], 'prague')
+        check(source)
+        with self.assertRaises(AssertionError):
+            check(source.replace(", '--steps-tracing'", '', 1))
+
+    def test_failed_driver_trace_is_retained_before_rejection(self):
+        driver_spec = importlib.util.spec_from_file_location('driver_trace_control', Path(__file__).with_name('carry-funding-gas.py'))
+        driver = importlib.util.module_from_spec(driver_spec)
+        driver_spec.loader.exec_module(driver)
+        receipt = {'transactionHash': '0x' + '12' * 32}
+        for trace, error in (({'failed': False, 'structLogs': [{'op': 'SLOAD', 'gasCost': 100}]}, 'cold first-touch'),
+                             ({'failed': True, 'structLogs': [], 'returnValue': '0x'}, 'opcode trace unavailable')):
+            with self.subTest(trace=trace), tempfile.TemporaryDirectory() as directory:
+                runner = object.__new__(driver.Runner)
+                runner.out, runner.traces = Path(directory), []
+                calls = []
+                def rpc(method, params):
+                    calls.append((method, params))
+                    return copy.deepcopy(trace)
+                runner.rpc = types.SimpleNamespace(call=rpc)
+                with self.assertRaisesRegex(ValueError, error):
+                    runner.trace(receipt, (32, 0, 2), 1, 0)
+                self.assertEqual(g.read_json(runner.out / 'trace-32-0-2-job1-cursor0.json'), trace)
+                self.assertEqual(calls, [('debug_traceTransaction', [receipt['transactionHash'], {
+                    'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False}])])
+                self.assertEqual(runner.traces, [])
+                self.assertFalse((runner.out / 'report.json').exists())
+
     def test_upload_ownership_collision_never_emits_flag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -24,7 +24,7 @@ MATRIX = ((32, 0, 2), (128, 0, 2), (512, 0, 2),
           (128, 112, 2), (128, 0, 32), (128, 112, 32))
 NAMES = ('BridgeRecoveryLedger', 'BridgeRecoveryFactory', 'BridgeRecoveryAuthority',
          'BridgeRecoveryVault', 'BridgeFundingReconciler', 'BridgeFundingGasFixture')
-PINS = {'scripts/carry-funding-gas.py': 'f91f6a662e32aaa0649cf53af3e9118614f8eb3213da940a40fc48be5889047d',
+PINS = {'scripts/carry-funding-gas.py': 'c2548458a56b8f2ce6e054c6b2dc5e1c75c974ebeacc64fbbbd884a1040f63ef',
         'test/harnesses/BridgeFundingGasFixture.sol': 'e0c66e1011db568fe1b30f5938b463f7c75ec53b9db0020fe5d91552e1fe9689'}
 FILE_LIMIT = 32 * 1024 * 1024
 DISK_LIMIT = 512 * 1024 * 1024
@@ -836,7 +836,7 @@ def native_run():
             port = sock.getsockname()[1]
         unchanged_tools(tools)
         node = OwnedChild(children, [anvil, '--host', '127.0.0.1', '--port', str(port), '--chain-id', '31337',
-                           '--hardfork', 'prague'], logs / 'anvil.log', workspace, 1800)
+                           '--hardfork', 'prague', '--steps-tracing'], logs / 'anvil.log', workspace, 1800)
         def alive():
             budget()
             node.health(running=True)

@@ -313,6 +313,8 @@ class Runner:
     def trace(self, receipt, matrix, job, cursor):
         options = {'disableStorage': True, 'disableStack': True, 'enableMemory': False, 'enableReturnData': False}
         trace = self.rpc.call('debug_traceTransaction', [receipt['transactionHash'], options])
+        name = 'trace-' + '-'.join(map(str, matrix)) + f'-job{job}-cursor{cursor}.json'
+        self.save(name, trace)
         need(isinstance(trace, dict) and trace.get('failed') is False and isinstance(trace.get('structLogs'), list),
              'opcode trace unavailable')
         costs = collections.Counter()
@@ -323,8 +325,6 @@ class Runner:
                 cost = int(cost, 0) if isinstance(cost, str) else cost
                 costs[str(cost)] += 1
         need(costs['2100'] > 0, 'trace lacks cold first-touch SLOAD evidence')
-        name = 'trace-' + '-'.join(map(str, matrix)) + f'-job{job}-cursor{cursor}.json'
-        self.save(name, trace)
         self.traces.append({'file': name, 'transaction_hash': receipt['transactionHash'],
                             'case': list(matrix), 'job_id': job, 'cursor': cursor,
                             'sload_costs': dict(sorted(costs.items()))})
