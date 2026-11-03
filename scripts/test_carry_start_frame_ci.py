@@ -18,7 +18,7 @@ def self_test():
     from types import SimpleNamespace
 
     class Controls(unittest.TestCase):
-        def finalize_case(self, case, include_finalize=True):
+        def finalize_case(self, case, include_finalize=True, terminal_only=False):
             """Real orchestration with every native child replaced by deterministic data."""
             with TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
@@ -27,18 +27,23 @@ def self_test():
                 (root / "output").touch()
                 (root / "test").mkdir()
                 final_names = {"test_FinalizeControl" + str(i) for i in range(5)}
+                terminal_names = {"test_TerminalControl" + str(i) for i in range(13)}
                 binding_names = {"test_BindingControl" + str(i) for i in range(18)}
                 manifest = dict(SUITES, KeeperScheduledWorkFinalizeFrame=("KeeperScheduledWorkFinalizeFrameTest", 5))
+                manifest["KeeperScheduledWorkBindingMultiDemand"] = ("KeeperScheduledWorkBindingMultiDemandTest", 13)
                 inventories = {stem: (START_NAMES if stem.endswith("StartFrame") else
-                                     final_names if stem.endswith("FinalizeFrame") else binding_names)
+                                     final_names if stem.endswith("FinalizeFrame") else
+                                     terminal_names if stem.endswith("MultiDemand") else binding_names)
                                for stem in manifest}
                 for stem, inventory in inventories.items():
                     (root / f"test/{stem}.t.sol").write_text("\n".join(
                         f"function {name}() public {{}}" for name in inventory))
-                commands, labels = [], []
+                commands, labels, handlers, fired = [], [], {}, []
                 target = "KeeperScheduledWorkBinding" if case == "binding-failure" else "KeeperScheduledWorkStartFrame"
                 if case == "finalize-failure":
                     target = "KeeperScheduledWorkFinalizeFrame"
+                if terminal_only:
+                    target = "KeeperScheduledWorkBindingMultiDemand"
 
                 class PureChild:
                     def __init__(self, registry, args):
@@ -58,6 +63,7 @@ def self_test():
                         elif label == "forge-config":
                             raw = json.dumps(dict(solc="0.8.28", optimizer=True, optimizer_runs=200, via_ir=True))
                         elif label == "inherited-source" and case == "inherited-mismatch": code = 1
+                        elif label == "terminal-inherited-source" and case == "terminal-inherited-mismatch": code = 1
                         elif label == "protected-baseline" and case == "protected-mismatch": code = 1
                         elif label in manifest:
                             tests = {name + "()": {"status": "Success"} for name in inventories[label]}
@@ -67,10 +73,14 @@ def self_test():
                                     code = 0 if case == "failure-zero" else 1
                                 elif case == "skip": tests[next(iter(tests))]["status"] = "Skipped"
                                 elif case == "missing": tests.pop(next(iter(tests)))
+                                elif case == "empty": tests.clear()
                                 elif case == "unexpected": tests["test_Unexpected()"] = {"status": "Success"}
                                 elif case == "source-change": (root / "input.txt").write_text("changed")
                                 elif case in ("ownership", "resource", "timeout", "cancellation"):
                                     raise RuntimeError("controlled fatal " + case)
+                                elif case == "live-cancellation":
+                                    handlers[signal.SIGTERM](signal.SIGTERM, None)
+                                    checkpoint()
                                 elif case == "exit-two": code = 2
                                 elif case == "success-one": code = 1
                             raw = json.dumps({f"test/{label}.t.sol:{manifest[label][0]}": {"test_results": tests}})
@@ -82,11 +92,33 @@ def self_test():
                     def close(self): self.reaped = True
 
                 original_digest = runner.digest
+                original_replace, original_write = Path.replace, Path.write_text
 
                 def hashing(path):
+                    if case == "final-hash-cancel" and labels[-1:] == ["after-inventory"] and not fired:
+                        fired.append(True)
+                        handlers[signal.SIGTERM](signal.SIGTERM, None)
                     if case == "tool-change" and path == root / "forge" and target in labels:
                         return "changed"
                     return original_digest(path)
+
+                def publication(path, target_path):
+                    if case in ("publication-cancel", "post-publication-cancel") and path.name == "verdict.json.tmp" \
+                            and json.loads(path.read_text())["status"] == "PASS" and not fired:
+                        if case == "post-publication-cancel":
+                            original_replace(path, target_path)
+                        fired.append(True)
+                        handlers[signal.SIGTERM](signal.SIGTERM, None)
+                    return original_replace(path, target_path)
+
+                def buffered_write(path, text, *args, **kwargs):
+                    if case == "buffered-write-cancel" and path.name == "verdict.json.tmp" \
+                            and json.loads(text)["status"] == "PASS" and not fired:
+                        with path.open("w") as handle:
+                            handle.write(text)
+                            fired.append(True)
+                            handlers[signal.SIGTERM](signal.SIGTERM, None)
+                    return original_write(path, text, *args, **kwargs)
 
                 env = dict(GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(root / "output"),
                            GITHUB_SHA="merge", PR_BASE_SHA="base", PR_HEAD_SHA="head", FOUNDRY_PROFILE="default")
@@ -94,28 +126,108 @@ def self_test():
                 with patch.object(Path, "cwd", return_value=root), patch.object(runner, "hosted"), \
                         patch.dict(os.environ, env), patch.object(runner, "OwnedChild", PureChild), \
                         patch.object(runner, "action_tool", return_value=root / "forge"), \
-                        patch.object(signal, "signal"), patch.object(runner, "FINALIZE_NAMES", final_names), \
+                        patch.object(signal, "signal", side_effect=lambda sig, handler: handlers.update({sig: handler})), \
+                        patch.object(runner, "FINALIZE_NAMES", final_names), \
+                        patch.object(runner, "TERMINAL_NAMES", terminal_names), \
+                        patch.object(Path, "replace", publication), patch.object(Path, "write_text", buffered_write), \
                         patch.object(runner, "digest", side_effect=hashing):
                     try:
-                        runner.main(include_finalize=include_finalize)
+                        runner.main(include_finalize=include_finalize, terminal_only=terminal_only)
                     except (RuntimeError, ValueError) as exc:
                         error = exc
                 lane = "carry-finalize-frame" if include_finalize else "carry-start-frame"
+                if terminal_only:
+                    lane = "carry-terminal-frame"
                 evidence = root / (lane + "-evidence-1-1")
                 verdict = json.loads((evidence / "verdict.json").read_text())
                 native = [label for label in labels if label in manifest]
+                expected_forge = []
+                for stem in native:
+                    command = [str(root / "forge"), "test", "--match-path", f"test/{stem}.t.sol", "--json"]
+                    if stem.endswith("StartFrame") or stem.endswith("FinalizeFrame") or terminal_only:
+                        command.append("-vvv")
+                    expected_forge.append(command)
+                self.assertEqual([command for command in commands if command[:2] == [str(root / "forge"), "test"]],
+                                 expected_forge)
                 inventory_command = ["git", "ls-files", "--recurse-submodules", "--", *PROTECTED, "test",
                                      "scripts/carry-start-frame-ci.py", "scripts/test_carry_start_frame_ci.py",
                                      ".github/workflows/carry-start-frame.yml"]
-                if include_finalize:
+                if include_finalize or terminal_only:
                     inventory_command.append(".github/workflows/carry-finalize-frame.yml")
+                if terminal_only:
+                    inventory_command.append(".github/workflows/carry-terminal-frame.yml")
                 inventory_commands = [command for command in commands if command[:2] == ["git", "ls-files"]]
-                if case in ("inherited-mismatch", "protected-mismatch"):
+                if case in ("inherited-mismatch", "terminal-inherited-mismatch", "protected-mismatch"):
                     self.assertFalse(inventory_commands)
                 else:
                     self.assertTrue(inventory_commands)
                 self.assertTrue(all(command == inventory_command for command in inventory_commands))
+                if case.endswith("-cancel"):
+                    self.assertEqual(fired, [True])
+                    self.assertEqual(labels[-1], "after-inventory")
                 return verdict, native, commands, error
+
+        def test_terminal_only_success_and_exact_commands(self):
+            verdict, native, commands, error = self.finalize_case("success", False, True)
+            self.assertEqual(verdict["status"], "PASS")
+            self.assertEqual(native, ["KeeperScheduledWorkBindingMultiDemand"])
+            self.assertIsNone(error)
+            forge_commands = [args for args in commands if len(args) > 1 and args[1] == "test"]
+            self.assertEqual(len(forge_commands), 1)
+            self.assertEqual(forge_commands[0][1:], ["test", "--match-path",
+                             "test/KeeperScheduledWorkBindingMultiDemand.t.sol", "--json", "-vvv"])
+            self.assertIn(["git", "diff", "--exit-code", TERMINAL_SOURCE, "HEAD", "--", *TERMINAL_INHERITED_PATHS], commands)
+
+        def test_terminal_only_result_and_fatal_rejections(self):
+            for case in ("ordinary-failure", "failure-zero", "skip", "empty", "missing", "unexpected",
+                         "invalid-json", "compilation", "exit-two", "success-one", "ownership", "resource",
+                         "timeout", "live-cancellation", "source-change", "tool-change",
+                         "terminal-inherited-mismatch", "protected-mismatch"):
+                with self.subTest(case=case):
+                    verdict, native, _, error = self.finalize_case(case, False, True)
+                    self.assertEqual(verdict["status"], "FAIL")
+                    self.assertLessEqual(len(native), 1)
+                    self.assertIsNotNone(error)
+
+        def test_terminal_real_cancellation_through_final_publication(self):
+            for case in ("final-hash-cancel", "publication-cancel", "buffered-write-cancel", "post-publication-cancel"):
+                with self.subTest(case=case):
+                    verdict, native, _, error = self.finalize_case(case, False, True)
+                    self.assertEqual(verdict["status"], "FAIL")
+                    self.assertEqual(native, ["KeeperScheduledWorkBindingMultiDemand"])
+                    self.assertIsNotNone(error)
+
+        def test_finite_lane_arguments_reject_combinations(self):
+            self.assertEqual(lane_arguments([]), (False, False))
+            self.assertEqual(lane_arguments(["--include-finalize"]), (True, False))
+            self.assertEqual(lane_arguments(["--terminal-only"]), (False, True))
+            for args in (["--terminal-only", "--include-finalize"], ["--include-finalize", "--terminal-only"],
+                         ["--terminal-only", "--terminal-only"], ["--match-path", "arbitrary"], ["--unknown"]):
+                with self.subTest(args=args), patch.object(runner, "OwnedChild") as child, self.assertRaises(RuntimeError):
+                    lane_arguments(args)
+                child.assert_not_called()
+            with patch.object(runner, "OwnedChild") as child, self.assertRaises(RuntimeError):
+                suite_manifest(True, True)
+            child.assert_not_called()
+            with patch.object(runner, "hosted"), patch.dict(os.environ, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1"), \
+                    patch.object(Path, "mkdir") as mkdir, patch.object(runner, "OwnedChild") as child, \
+                    self.assertRaises(RuntimeError):
+                runner.main(include_finalize=True, terminal_only=True)
+            child.assert_not_called()
+            mkdir.assert_not_called()
+
+        def test_terminal_frozen_manifest_and_inherited_pins(self):
+            self.assertEqual(len(TERMINAL_NAMES), 13)
+            self.assertEqual(suite_manifest(False, True), {
+                "KeeperScheduledWorkBindingMultiDemand": ("KeeperScheduledWorkBindingMultiDemandTest", 13)})
+            with patch.object(runner, "TERMINAL_NAMES", set()), self.assertRaises(RuntimeError):
+                suite_manifest(False, True)
+            self.assertEqual(TERMINAL_SOURCE, "1c30b5a5b0ecdbb6a358da8b97fcf7e0c7c7686f")
+            self.assertEqual(TERMINAL_INHERITED_PATHS, [
+                "test/KeeperScheduledWorkBinding.t.sol", "test/KeeperScheduledWorkStartFrame.t.sol",
+                "test/KeeperScheduledWorkFinalizeFrame.t.sol", "test/KeeperScheduledWorkBindingProperties.t.sol",
+                "test/helpers", ".github/workflows/carry-start-frame.yml", ".github/workflows/carry-finalize-frame.yml"])
+            self.assertNotIn("test/KeeperScheduledWorkBindingMultiDemand.t.sol", TERMINAL_INHERITED_PATHS)
 
         def test_opt_in_complete_failures_collect_all_three_and_fail(self):
             for case in ("ordinary-failure", "binding-failure", "finalize-failure"):
