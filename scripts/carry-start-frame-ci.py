@@ -13,6 +13,9 @@ import subprocess
 import sys
 
 BASE = "d61d6b1863f524a56a633476f982b14b5b8fc467"
+INHERITED_SOURCE = "12347b323915754e90a1ec11e3b39969739fd3c6"
+INHERITED_PATHS = ["test/KeeperScheduledWorkBinding.t.sol", "test/KeeperScheduledWorkStartFrame.t.sol",
+                   "test/helpers/KeeperScheduledWorkExecutionHarness.sol", ".github/workflows/carry-start-frame.yml"]
 FOUNDRY = "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2"
 PROTECTED = ["contracts", "specs/lean", "lib", "foundry.toml", "foundry.lock",
              "remappings.txt", ".gitmodules"]
@@ -27,6 +30,21 @@ START_NAMES = {
     "test_OuterPostCheckFailureRestoresCompleteStartFrame",
     "test_StartFrameDiagnosticWitnessAtReportedCounterexample",
 }
+FINALIZE_NAMES = {
+    "testFuzz_FinalizeFrameObservedAndConsumedWithExactSettlement",
+    "test_BlockedClaimCallbackMutationRestoresNestedFinalizeFrame",
+    "test_ZeroTerminalReceiptPreservesExactFinalizeFrame",
+    "test_MalformedNativeClaimRestoresCompleteFinalizeFrame",
+    "test_OuterFinalizePostCheckFailureRestoresCompleteFinalizeFrame",
+}
+
+
+def suite_manifest(include_finalize):
+    manifest = dict(SUITES)
+    if include_finalize:
+        require(len(FINALIZE_NAMES) == 5, "finalize acceptance names not frozen")
+        manifest["KeeperScheduledWorkFinalizeFrame"] = ("KeeperScheduledWorkFinalizeFrameTest", 5)
+    return manifest
 
 
 def require(condition, message):
@@ -50,15 +68,29 @@ def names(source):
     return set(re.findall(r"function\s+(test\w*)\s*\(", source))
 
 
-def results(raw, path, contract, expected):
+def validated_tests(raw, path, contract, expected):
     suites = json.loads(raw)
     require(isinstance(suites, dict) and set(suites) == {f"{path}:{contract}"}, "suite identity")
     tests = suites[f"{path}:{contract}"]["test_results"]
     require(isinstance(tests, dict) and len(tests) == len(expected) > 0, "nonzero test count")
     actual = {name.split("(", 1)[0] for name in tests}
     require(actual == expected, "named test coverage")
+    return tests
+
+
+def results(raw, path, contract, expected):
+    tests = validated_tests(raw, path, contract, expected)
     require(all(test["status"] == "Success" for test in tests.values()), "test failure or skip")
     return sorted(tests)
+
+
+def collected_results(raw, path, contract, expected, exit_code):
+    tests = validated_tests(raw, path, contract, expected)
+    statuses = [test["status"] for test in tests.values()]
+    require(all(status in ("Success", "Failure") for status in statuses), "failure collection rejects skips")
+    failed = "Failure" in statuses
+    require(exit_code == (1 if failed else 0), "test result/exit status mismatch")
+    return sorted(tests), failed
 
 
 STREAM_LIMIT = 16 * 1024 * 1024
@@ -192,12 +224,14 @@ class OwnedChild:
                     return state.si_status
 
 
-def main():
+def main(include_finalize=False):
     root = Path.cwd().resolve()
     hosted(os.environ, root, platform.system())  # Before any subprocess or output creation.
     require(all(re.fullmatch(r"[0-9]+", os.environ.get(key, ""))
                 for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")), "run identity")
-    out = root / ("carry-start-frame-evidence-" + os.environ["GITHUB_RUN_ID"]
+    manifest = suite_manifest(include_finalize)
+    lane = "carry-finalize-frame" if include_finalize else "carry-start-frame"
+    out = root / (lane + "-evidence-" + os.environ["GITHUB_RUN_ID"]
                   + "-" + os.environ["GITHUB_RUN_ATTEMPT"])
     out.mkdir(exist_ok=False)  # Never claim/upload a pre-existing directory.
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -234,7 +268,7 @@ def main():
             if not child.reaped:
                 child.close()
 
-    def run(label, args, timeout=60):
+    def run(label, args, timeout=60, accepted_exit_codes=(0,)):
         record = {"command": args, "label": label, "timeout_seconds": timeout}
         records.append(record)
         save("commands.json", records)
@@ -243,7 +277,7 @@ def main():
             child = OwnedChild(registry, args)
             checkpoint()
             record["exit_code"] = child.capture(out, label, timeout, checkpoint)
-            require(record["exit_code"] == 0, f"{label} failed")
+            require(record["exit_code"] in accepted_exit_codes, f"{label} failed")
             return bounded_read(out / (label + ".log"))
         except BaseException as error:
             record["error"] = f"{type(error).__name__}: {error}"
@@ -255,10 +289,13 @@ def main():
                 save("commands.json", records)
 
     def snapshot(label):
-        paths = run(label + "-inventory", ["git", "ls-files", "--recurse-submodules",
+        command = ["git", "ls-files", "--recurse-submodules",
                     "--", *PROTECTED, "test", "scripts/carry-start-frame-ci.py",
                     "scripts/test_carry_start_frame_ci.py",
-                    ".github/workflows/carry-start-frame.yml"]).splitlines()
+                    ".github/workflows/carry-start-frame.yml"]
+        if include_finalize:
+            command.append(".github/workflows/carry-finalize-frame.yml")
+        paths = run(label + "-inventory", command).splitlines()
         require(paths and len(paths) <= 30000 and len(paths) == len(set(paths)), "source inventory")
         hashes = {p: digest(root / p) for p in paths}
         save(label + "-hashes.json", hashes)
@@ -270,11 +307,16 @@ def main():
             "GITHUB_SHA", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
             "PR_HEAD_SHA", "PR_BASE_SHA", "RUNNER_OS", "RUNNER_ENVIRONMENT",
             "FOUNDRY_PROFILE")})
+        if include_finalize:
+            save("lane.json", {"lane": lane, "inherited_source": INHERITED_SOURCE,
+                               "inherited_paths": INHERITED_PATHS, "suites": manifest})
         head = run("head", ["git", "rev-parse", "HEAD"]).strip()
         require(head == os.environ["GITHUB_SHA"], "tested merge SHA")
         parents = run("parents", ["git", "show", "-s", "--format=%P", "HEAD"]).split()
         require(parents == [os.environ["PR_BASE_SHA"], os.environ["PR_HEAD_SHA"]], "PR merge parents")
         run("protected-baseline", ["git", "diff", "--exit-code", BASE, "HEAD", "--", *PROTECTED])
+        if include_finalize:
+            run("inherited-source", ["git", "diff", "--exit-code", INHERITED_SOURCE, "HEAD", "--", *INHERITED_PATHS])
         require(not run("clean-source", ["git", "status", "--porcelain", "--untracked-files=no"]).strip(), "dirty source")
         run("dependencies", ["git", "submodule", "status", "--recursive"])
         dependency_lines = bounded_read(out / "dependencies.log").splitlines()
@@ -290,21 +332,36 @@ def main():
                 and config.get("solc") == "0.8.28" and config.get("optimizer") is True
                 and config.get("optimizer_runs") == 200 and config.get("via_ir") is True,
                 "normal compiler profile")
-        for stem, (contract, minimum) in SUITES.items():
+        suite_failures = []
+        for stem, (contract, minimum) in manifest.items():
             path = f"test/{stem}.t.sol"
             expected = names(bounded_read(root / path))
             require(len(expected) >= minimum, "source test inventory")
             if stem.endswith("StartFrame"):
                 require(expected == START_NAMES, "start-frame acceptance names")
+            if stem.endswith("FinalizeFrame"):
+                require(expected == FINALIZE_NAMES, "finalize-frame acceptance names")
             save(stem + "-expected.json", sorted(expected))
             verdict["native_tests"] = "INCOMPLETE"
             command = [str(forge), "test", "--match-path", path, "--json"]
-            if stem.endswith("StartFrame"):
+            if stem.endswith("StartFrame") or stem.endswith("FinalizeFrame"):
                 command.append("-vvv")
-            raw = run(stem, command, 850)
-            save(stem + "-results.json", results(raw, path, contract, expected))
-        verdict.update(native_tests="PASS")
+            raw = run(stem, command, 850, (0, 1) if include_finalize else (0,))
+            if include_finalize:
+                named, failed = collected_results(raw, path, contract, expected, records[-1]["exit_code"])
+                if failed:
+                    suite_failures.append(stem)
+                save(stem + "-results.json", {"tests": named, "status": "FAIL" if failed else "PASS"})
+                require(action_tool() == forge and digest(forge) == tool_hash, "tool changed between suites")
+                require(snapshot(stem + "-source") == before, "source changed between suites")
+            else:
+                save(stem + "-results.json", results(raw, path, contract, expected))
+        if include_finalize:
+            verdict.update(native_tests="FAIL" if suite_failures else "PASS", suite_failures=suite_failures)
+        else:
+            verdict.update(native_tests="PASS")
         require(action_tool() == forge and digest(forge) == tool_hash, "tool changed")
+        require(not suite_failures, "complete ordinary test failures collected")
     except BaseException as error:
         verdict.update(status="FAIL", error=f"{type(error).__name__}: {error}")
         raise
@@ -340,5 +397,5 @@ if __name__ == "__main__":
         import runpy
         runpy.run_path(str(Path(__file__).with_name("test_carry_start_frame_ci.py")), run_name="__main__")
     else:
-        require(len(sys.argv) == 1, "unsupported arguments")
-        main()
+        require(sys.argv[1:] in ([], ["--include-finalize"]), "unsupported arguments")
+        main(include_finalize=sys.argv[1:] == ["--include-finalize"])
