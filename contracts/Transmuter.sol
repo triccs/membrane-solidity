@@ -150,7 +150,7 @@ interface ILqVirtualBid {
 ///
 ///         Implements:
 ///           • Per-asset junior/senior tranche vault (Quint:155-210).
-///           • The 1:1 CDT↔paired swap with `usage_fee` (Rust:937-1094).
+///           • The 1:1 CDT↔paired swap with T27's fixed public fee (Rust:937-1094).
 ///           • `addRevenue` rate-rise mechanism (Rust:724-767).
 ///           • `distributeSwapFees` proportional fee distribution (Rust:771-823).
 ///           • Switching-intent flow gated on `exitVault` per Quint
@@ -237,6 +237,8 @@ contract Transmuter is
         address revenue_distributor;
         bytes32 cdt_denom;
         bytes32 paired_asset_denom;
+        /// @dev Legacy stored constructor/admin field; does not set the fixed public fee.
+        ///      Existing validation and the config getter remain compatible.
         uint256 usage_fee;
         uint256 affiliate_fee;
         bool send_swap_fee;
@@ -477,7 +479,7 @@ contract Transmuter is
     /// @dev    Rust state.rs:25 UNDISTRIBUTED_FEES.
     uint256 public undistributedFees;
 
-    /// @notice Allowlisted callers exempt from `usage_fee` on transmute.
+    /// @notice Allowlisted callers exempt from the fixed public fee on transmute.
     ///         The CDP contract is implicitly allowlisted in Rust:1683.
     mapping(address => bool) public swapAllowlist;
 
@@ -1794,10 +1796,11 @@ contract Transmuter is
     // =================================================================
 
     /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Applies
-    ///         `config.usage_fee` to non-allowlisted callers. Allowlisted
+    ///         a fixed 5 bp fee to non-exempt public swaps (T27). Allowlisted
     ///         callers (governance-set + CDP) pay no fee. CDT→paired_asset
     ///         direction is restricted to the contract itself or the CDP.
     /// @dev    Rust source: `contract.rs:937-1094` `execute_transmute`.
+    ///         T27 supersedes the legacy configurable/curved public fee.
     ///         Volume window + transmute history append per Rust:1026-1043.
     ///         Fee distribution branch on `send_swap_fee`:
     ///           true  → route to RevenueDistributor (we transfer the fee
@@ -1818,8 +1821,8 @@ contract Transmuter is
         stressCheckpointed
         returns (uint256 received, uint256 fee)
     {
-        // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
-        // curve + the STEP-2b monotone floor + accumulator increment ON.
+        // Public path: STEP-1 gate ON, fixed T27 fee for non-exempt callers,
+        // STEP-2b monotone floor + accumulator increment ON.
         return _transmuteCore(cdtIn, amount, recipient, true, false, true);
     }
 
@@ -1831,8 +1834,8 @@ contract Transmuter is
     ///                     (HP-12: vaults reach CDT→USDC ONLY via drawForVault).
     /// @param  feeExempt   force zero fee (vault draw/retire; matches the CDP
     ///                     fee-exemption on the existing self/CDP path).
-    /// @param  publicPath  true ⇒ this is the end-user swap: apply the HP-13
-    ///                     utilization-curve fee on !cdtIn, enforce the STEP-2b
+    /// @param  publicPath  true ⇒ this is the end-user swap: apply T27's fixed
+    ///                     public fee, enforce the STEP-2b
     ///                     monotone LP floor, and increment the accumulator.
     ///                     false ⇒ vault-internal flow: the retire path is
     ///                     EXEMPT from both the floor and the accumulator
@@ -1856,19 +1859,17 @@ contract Transmuter is
         }
         // [/STEP 1]
 
-        // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
-        //          contract itself, and fee-exempt vault flows bypass the fee.
-        //          For the public USDC→CDT path the flat `usage_fee` is
-        //          REPLACED by the HP-13 utilization curve (=usage_fee at u=0,
-        //          so existing flat-fee behaviour is preserved when no USDC LP
-        //          has been swapped in). usage_fee==0 or ≥1.0 are both
-        //          error-cases for non-exempt callers (Rust's strict policy).]
+        // [STEP 2: T27 fixes the public rate at 5 bp. Allowlisted callers,
+        //          the contract itself, and fee-exempt vault flows bypass it.
+        //          The legacy stored usage_fee remains the fallback for a
+        //          non-public, non-exempt internal call. All current internal
+        //          vault entrypoints explicitly select feeExempt=true.]
         bool exempt =
             feeExempt || swapAllowlist[msg.sender] || msg.sender == config.cdp_contract || msg.sender == address(this);
 
         uint256 effectiveOffered = amount;
         if (!exempt) {
-            uint256 uf = (!cdtIn && publicPath) ? _currentUtilizationFeeWad() : config.usage_fee;
+            uint256 uf = publicPath ? _currentUtilizationFeeWad() : config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
             fee = Math.mulDiv(amount, uf, MembraneConstants.DECIMAL_FRACTIONAL);
@@ -2534,26 +2535,11 @@ contract Transmuter is
         return _currentUtilizationFeeWad();
     }
 
-    /// @notice HP-13 congestion curve. Utilization `u = swappedIn / deposited`
-    ///         (WAD, ∈ [0,1] by the STEP-2b floor). Fee scales convexly:
-    ///         `fee = baseFee + (MAX_USAGE_FEE − baseFee)·u²`, computed with
-    ///         floor `mulDiv` (u² = u·u/1e18). Monotone in u, equals
-    ///         `baseFee` at u=0 (reduces to the flat fee, preserving legacy
-    ///         behaviour and existing fixtures) and `MAX_USAGE_FEE` at u=1;
-    ///         never exceeds the cap. Curve params are code constants
-    ///         (`config.usage_fee` as the floor, `MAX_USAGE_FEE` as the
-    ///         ceiling). Cites HP-13 / CAPITAL_LOSS_SURFACE HP-A5.
-    function _currentUtilizationFeeWad() internal view returns (uint256) {
-        uint256 baseFee = config.usage_fee;
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 deposited = cumulativePairedDeposited;
-        if (deposited == 0) return baseFee; // u = 0
-        uint256 wad = MembraneConstants.DECIMAL_FRACTIONAL;
-        uint256 u = MembraneMath.mulRatio(cumulativePairedSwappedIn, wad, deposited);
-        if (u > wad) u = wad; // defensive clamp (floor guarantees u ≤ 1e18)
-        uint256 uSq = MembraneMath.mulRatio(u, u, wad); // u²/1e18, WAD
-        if (maxFee <= baseFee) return baseFee; // usage_fee is capped at MAX_USAGE_FEE
-        return baseFee + MembraneMath.mulRatio(maxFee - baseFee, uSq, wad);
+    /// @notice T27's fixed public swap fee: 5 bp, expressed in WAD.
+    /// @dev Legacy helper/getter naming is retained. Utilization and the stored
+    ///      config.usage_fee do not change this public rate.
+    function _currentUtilizationFeeWad() internal pure returns (uint256) {
+        return 5e14;
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.
@@ -3606,6 +3592,7 @@ contract Transmuter is
     // =================================================================
 
     /// @notice Owner-only operational config update.
+    /// @param newUsageFee Legacy stored value; does not change the fixed public fee.
     function updateOperationalConfig(
         uint256 newUsageFee,
         uint256 newAffiliateFee,

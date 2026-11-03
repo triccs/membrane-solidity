@@ -303,6 +303,97 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         assertEq(registry.totalPayments(address(vault)), 0, "no payment recorded without gain");
     }
 
+    struct NonCdtPaymentBefore {
+        uint256 vaultPaired;
+        uint256 vaultCdt;
+        uint256 tmPaired;
+        uint256 tmCdt;
+        uint256 rdPaired;
+        uint256 rdCdt;
+        uint256 idle;
+        uint256 assets;
+        uint256 pot;
+        uint256 payments;
+        uint256 epochRevenue;
+        uint256 attributedRevenue;
+    }
+
+    /// @notice A real non-CDT curator settlement uses the public swap, then
+    ///         transfers and records only the CDT actually received after its fee.
+    function test_AprAllowance_NonCdtPositiveGainPaysNetFlatFeeToRealRevenueDistributor() public {
+        _seedTranche(BOB, WETH, true, 100e18);
+        _listAndBond(1000e18);
+        AprAllowanceVenue venue = new AprAllowanceVenue(IERC20(address(usdc)));
+        vm.prank(CURATOR);
+        vault.submitCap(address(venue), 900e18);
+        skip(1 days);
+        vault.acceptCap(address(venue));
+        address[] memory queue = new address[](1);
+        queue[0] = address(venue);
+        vm.prank(CURATOR);
+        vault.setSupplyQueue(queue);
+
+        vm.prank(OWNER);
+        usdc.mint(ALICE, 1000e18);
+        vm.startPrank(ALICE);
+        usdc.approve(address(allocator), 1000e18);
+        allocator.allocate(address(vault), 1000e18);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.declareProtocolRate(1e16);
+        skip(365 days);
+        vm.prank(OWNER);
+        usdc.mint(address(this), 100e18);
+        usdc.approve(address(venue), 100e18);
+        venue.accrueYield(100e18);
+
+        // 1,000 tracked AUM * 1% * one year = 10 native payment tokens.
+        // The paired fixture has 18 decimals, so canonical net equals native net.
+        uint256 payment = 10e18;
+        uint256 expectedFee = payment / 2000;
+        uint256 expectedCdt = payment - expectedFee;
+        assertEq(vault.asset(), address(usdc));
+        assertFalse(transmuter.swapAllowlist(address(vault)), "vault pays the public fee");
+        assertEq(registry.aprAllowance(address(vault)), payment, "independent APR obligation");
+        assertEq(vault.totalAssets() - vault.lastSettledAssets(), 100e18, "real venue gain");
+        assertEq(vaultLens.pendingProtocolPayment(address(vault)), payment);
+        assertEq(vault.owedProtocol(), 0);
+        NonCdtPaymentBefore memory b = NonCdtPaymentBefore({
+            vaultPaired: usdc.balanceOf(address(vault)), vaultCdt: cdt.balanceOf(address(vault)),
+            tmPaired: usdc.balanceOf(address(transmuter)), tmCdt: cdt.balanceOf(address(transmuter)),
+            rdPaired: usdc.balanceOf(address(revdist)), rdCdt: cdt.balanceOf(address(revdist)),
+            idle: vault.idleLedger(), assets: vault.totalAssets(), pot: transmuter.pendingPairedRevenue(),
+            payments: registry.totalPayments(address(vault)),
+            epochRevenue: revdist.epochRevenueAccumulation(USDC_ASSET),
+            attributedRevenue: revdist.perAssetRevenueAttribution(USDC_ASSET)
+        });
+        assertGe(b.idle, payment, "existing idle liquidity covers settlement");
+        vm.prank(ALICE);
+        uint256 paid = vault.settleProtocolPayment();
+
+        assertEq(paid, expectedCdt, "settlement returns actual net CDT");
+        assertEq(b.vaultPaired - usdc.balanceOf(address(vault)), payment, "actual native vault payment");
+        assertEq(cdt.balanceOf(address(vault)), b.vaultCdt, "converted CDT was fully forwarded");
+        assertEq(usdc.balanceOf(address(transmuter)) - b.tmPaired, payment, "TM received net plus retained fee");
+        assertEq(b.tmCdt - cdt.balanceOf(address(transmuter)), expectedCdt, "actual CDT swap output");
+        assertEq(cdt.balanceOf(address(revdist)) - b.rdCdt, expectedCdt, "real RevDist received net CDT");
+        assertEq(usdc.balanceOf(address(revdist)), b.rdPaired, "send_swap_fee false retains paired fee");
+        assertEq(transmuter.pendingPairedRevenue() - b.pot, expectedFee, "native five-basis-point fee");
+        assertEq(transmuter.undistributedFees(), 0, "no CDT fee accrued");
+        assertEq(registry.totalPayments(address(vault)) - b.payments, expectedCdt, "registry records net CDT");
+        assertEq(revdist.epochRevenueAccumulation(USDC_ASSET) - b.epochRevenue, expectedCdt);
+        assertEq(revdist.perAssetRevenueAttribution(USDC_ASSET) - b.attributedRevenue, expectedCdt);
+        assertEq(registry.aprAllowance(address(vault)), 0, "full native obligation consumed");
+        assertEq(registry.accruedAprAllowance(address(vault)), 0, "no unused allowance remains");
+        assertEq(vault.owedProtocol(), 0, "conversion fee is not unpaid native principal");
+        assertEq(vault.idleLedger(), b.idle - payment, "idle obligation ledger consumed actual native pull");
+        assertEq(vault.totalAssets(), b.assets - payment, "only protocol leg leaves shareholder backing");
+        assertEq(vault.lastSettledAssets(), vault.totalAssets(), "positive gain baseline rebased");
+        assertEq(registry.trackedAum(address(vault)), 1000e18, "protocol payment does not debit deposit principal");
+        assertEq(vault.depositPrincipal(ALICE), 1000e18);
+        assertEq(usdc.allowance(address(vault), address(transmuter)), 0, "temporary swap approval cleared");
+    }
+
     function test_AprAllowance_UnboundedAprCapsAtGainAndCarriesUnused() public {
         (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1000e18);
         _allocateCdt(aprVault, 1000e18);

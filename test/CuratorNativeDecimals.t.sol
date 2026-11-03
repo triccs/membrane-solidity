@@ -6,6 +6,7 @@ import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
+import {VaultLens} from "../contracts/lens/VaultLens.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
@@ -245,6 +246,23 @@ contract CuratorNativeDecimalsTest is Test {
         assertEq(vault.cdtBufferLedger(), 20e18 + 7, "sub-scale dust remains in the buffer ledger");
         assertEq(vault.totalAssets(), 100e6);
         assertEq(cdt.allowance(address(vault), address(tracker)), 0, "draw approval cleared");
+    }
+
+    function test_LensAprPreviewUsesNativeSixDecimalAllowance() public {
+        paired.mint(address(venue), 100e6);
+        registry.setAprAllowance(address(vault), 10e18, 0);
+
+        VaultLens lens = new VaultLens();
+        assertEq(lens.pendingProtocolPayment(address(vault)), 10e6);
+        assertEq(vault.assetDecimals(), 6);
+
+        uint256 revenueBefore = cdt.balanceOf(REVENUE);
+        vault.settleProtocolPayment();
+
+        assertEq(registry.totalConsumed(), 10e18);
+        assertEq(registry.totalRecorded(address(vault)), 10e18);
+        assertEq(cdt.balanceOf(REVENUE) - revenueBefore, 10e18, "actual CDT recipient delta");
+        assertEq(vault.owedProtocol(), 0);
     }
 
     function test_AprAllowanceIsConsumedCanonicallyWhileArrearsStayNative() public {

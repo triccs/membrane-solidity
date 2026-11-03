@@ -1504,10 +1504,9 @@ contract TransmuterTest is Test {
         cdt.mint(address(tr), amount);
     }
 
-    /// @notice paired→CDT direction by a non-allowlisted user with usage_fee
-    ///         applied. Fee accumulates in undistributedFees (send_swap_fee=false).
+    /// @notice Public paired→CDT charges five basis points in paired units.
     function test_transmute_pairedToCdt_chargesUsageFee() public {
-        // Default usage_fee = 1e16 (1%). send_swap_fee = false. Seed CDT.
+        // Legacy usage_fee remains 1e16; public fee is independently fixed at five basis points.
         _seedCdt(1000e18);
 
         vm.startPrank(ALICE);
@@ -1515,15 +1514,14 @@ contract TransmuterTest is Test {
         (uint256 received, uint256 fee) = tr.transmute(false, 100e18, ALICE);
         vm.stopPrank();
 
-        assertEq(fee, 1e18);
-        assertEq(received, 99e18);
-        // Paired came in (no usage fee on the paired side, so contract holds
-        // the full 100e18 of paired).
+        assertEq(fee, 5e16);
+        assertEq(received, 9995e16);
+        // The full 100e18 of paired arrived, including the retained paired fee.
         assertEq(paired.balanceOf(address(tr)), 100e18);
-        // CDT went out: 99 to ALICE (the contract's 1_000 seed minus 99).
-        assertEq(cdt.balanceOf(address(tr)), 1000e18 - 99e18);
+        // CDT went out: 99.95 to ALICE.
+        assertEq(cdt.balanceOf(address(tr)), 1000e18 - 9995e16);
         // Fee accumulated in pendingPairedRevenue (fee was charged in paired).
-        assertEq(tr.pendingPairedRevenue(), 1e18);
+        assertEq(tr.pendingPairedRevenue(), 5e16);
     }
 
     /// @notice CDT→paired direction is restricted to CDP or self.
