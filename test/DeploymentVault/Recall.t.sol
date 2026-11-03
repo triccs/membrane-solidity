@@ -110,20 +110,73 @@ contract DeploymentVaultRecallTest is DVFixture {
         assertApproxEqRel(vaultCdt.convertToAssets(vaultCdt.balanceOf(BOB)), 90_000e18, 1e15);
     }
 
+    struct RecallConversionBefore {
+        uint256 leCdt;
+        uint256 tmCdt;
+        uint256 tmPaired;
+        uint256 vaultCdt;
+        uint256 vaultPaired;
+        uint256 venuePaired;
+        uint256 idle;
+        uint256 assets;
+        uint256 feePot;
+        uint256 swapped;
+        uint256 principal;
+    }
+
     function test_repay_usdcVault_convertsThroughTransmuter() public {
         _seedTransmuterCdt(200_000e18);
         _seedTransmuterPaired(200_000e18);
         _deposit(vaultUsdc, ALICE, 100_000e18);
         uint256 r = vaultUsdc.retrievableCdt(ALICE);
         assertGt(r, 0);
-        uint256 preLE = cdt.balanceOf(LE);
+        assertEq(vaultUsdc.cdtBufferLedger(), 0, "fixture has no preconverted CDT buffer");
+        {
+            // The quote uses the existing conservative 5% MAX_USAGE_FEE,
+            // independently of the five-basis-point fee on the actual swap.
+            uint256 liquid = vaultUsdc.idleLedger() + venueUsdc.maxWithdraw(address(vaultUsdc));
+            uint256 room = transmuter.cumulativePairedDeposited() - transmuter.cumulativePairedSwappedIn();
+            uint256 convertible = liquid < room ? liquid : room;
+            uint256 quote = convertible - convertible / 20;
+            uint256 available = cdt.balanceOf(address(transmuter)) - transmuter.seniorRefillEscrow();
+            if (quote > available) quote = available;
+            uint256 claim = vaultUsdc.convertToAssets(vaultUsdc.balanceOf(ALICE));
+            if (quote > claim) quote = claim;
+            assertEq(r, quote, "request follows conservative quote capped by user claim");
+            assertGe(liquid, r, "healthy venue can supply the full native request");
+        }
+        RecallConversionBefore memory pre = RecallConversionBefore({
+            leCdt: cdt.balanceOf(LE), tmCdt: cdt.balanceOf(address(transmuter)),
+            tmPaired: usdc.balanceOf(address(transmuter)), vaultCdt: cdt.balanceOf(address(vaultUsdc)),
+            vaultPaired: usdc.balanceOf(address(vaultUsdc)), venuePaired: usdc.balanceOf(address(venueUsdc)),
+            idle: vaultUsdc.idleLedger(), assets: vaultUsdc.totalAssets(),
+            feePot: transmuter.pendingPairedRevenue(), swapped: transmuter.cumulativePairedSwappedIn(),
+            principal: vaultUsdc.depositPrincipal(ALICE)
+        });
+        // This implementation gathers the request itself, without grossing up
+        // for fees. With no CDT buffer, all gathered native units are swapped.
+        uint256 expectedFee = r / 2000;
+        uint256 expectedOutput = r - expectedFee; // paired token has 18 decimals
         vm.prank(LE);
         uint256 sent = vaultUsdc.repayUserDebt(ALICE, r);
-        assertEq(cdt.balanceOf(LE) - preLE, sent);
-        // Delivered ≥ the promised retrievable is not required (fee is
-        // conservative-estimated), but it must be nonzero and ≥ 90% of r.
+        assertEq(cdt.balanceOf(LE) - pre.leCdt, sent);
+        assertEq(sent, expectedOutput, "LE receives the full actual swap output");
+        assertEq(pre.tmCdt - cdt.balanceOf(address(transmuter)), expectedOutput);
+        assertEq(usdc.balanceOf(address(transmuter)) - pre.tmPaired, r, "actual native pull");
+        assertEq(transmuter.pendingPairedRevenue() - pre.feePot, expectedFee, "native five-basis-point fee");
+        assertEq(transmuter.undistributedFees(), 0);
+        assertEq(transmuter.cumulativePairedSwappedIn() - pre.swapped, expectedOutput, "net native floor consumption");
+        uint256 venueDelivered = pre.venuePaired - usdc.balanceOf(address(venueUsdc));
+        assertEq(pre.vaultPaired + venueDelivered - usdc.balanceOf(address(vaultUsdc)), r, "vault paid actual gathered native amount");
+        assertEq(vaultUsdc.idleLedger(), pre.idle + venueDelivered - r);
+        assertEq(cdt.balanceOf(address(vaultUsdc)), pre.vaultCdt, "no excess CDT retained by this implementation");
+        assertEq(vaultUsdc.cdtBufferLedger(), 0, "recall does not create a CDT buffer");
+        assertEq(vaultUsdc.totalAssets(), pre.assets - r, "fee is included in consumed position value");
+        assertEq(vaultUsdc.depositPrincipal(ALICE), pre.principal - r, "principal decreases by gross value spent");
+        // Preserve the original liveness protection alongside the exact checks.
         assertGt(sent, (r * 9) / 10);
-        // No DEX involved anywhere: the only conversion was the Transmuter.
+        // No DEX involved. DVFixture uses an EOA-pranked LE/CDP and a
+        // MockCollateral gate; this pins real DV/TM conversion, not liquidation.
     }
 
     function test_repay_zeroRetrievable_returnsZeroNotRevert() public {

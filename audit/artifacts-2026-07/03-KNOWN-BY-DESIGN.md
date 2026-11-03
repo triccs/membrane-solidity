@@ -230,13 +230,19 @@ shape.
   donations and venue-deployed capital. A drain that bypasses the ledger trips these immediately. Do NOT
   flag the strict guards as over-restrictive. → Source: owner requirement (state-vs-balance).
 
+- **T27 supersedes the HP-13 public utilization curve (owner-approved isolated component, 2026-11-03).** The non-exempt public swap rate is fixed at **5 bp** (`5e14` WAD), independent of utilization and the retained `config.usage_fee`. The compatibility getter `currentUtilizationFeeWad()` reports that fixed public rate. Legacy constructor/admin ABI, stored field and `MAX_USAGE_FEE` validation remain; do not treat their 5% config cap as the actual public rate. Existing exemptions, wallet CDT→paired access restriction, LP floor, accumulator and accounting remain unchanged. Paid public reverse remains unreachable and has no paid reverse receipt coverage. This supersedes only HP-13's rate formula, not the surrounding rails or full T27/G6/T54 acceptance. Native compilation/execution is **UNVERIFIED** under the account-service and laptop resource limits. → Source: `contracts/Transmuter.sol:_transmuteCore` (fee selection), `currentUtilizationFeeWad`, `_currentUtilizationFeeWad`; `specs/verbose/02-tranche-disco-revenue.md` §9.4. UI handoff: show the actual public-rate getter, not the legacy config field; no frontend change is included.
+
 - **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
-  `transmute()` path (paying the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
+  `transmute()` path (paying the public fee; HP-13 rate superseded by T27 above) rather than a fee-exempt vault rail.** → OWNER
   RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
   cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
-  penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a
-  fee-exempt conversion rail (the fee is the mechanism). → Source: owner ruling; supersedes the M2 W4-defer
-  NatSpec note.
+  penalty. A CDT vault (`asset()==cdt`) records directly. This explains the historical July 21
+  force-CDT ruling and current legacy implementation; the public fee-rate update above does not
+  establish full T51 acceptance. **Dated qualifier (2026-11-03):** later owner T51 requires native
+  paired carry-fee revenue; that migration is outside this T27 patch. The old conversion-cost
+  rationale must not be used to reject that later requirement. → Source: historical owner ruling;
+  supersedes the M2 W4-defer NatSpec note; current T51 scope in shared
+  `knowledge/transmuter-design-point.md`.
 
 - **`LqProfileRegistry` is a standalone, unconsumed contract with an `ILqPot` seam that may be
   `address(0)`.** → PORT-ONLY LQ cross-asset profile infrastructure (HP-50/51/52/52b/53), a faithful port

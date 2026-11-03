@@ -13,8 +13,8 @@ pragma solidity ^0.8.24;
 ///           `drawn` — external-USDC deposits create NO retirement budget
 ///           (anti-laundering past the issuance guard). Vault-originated
 ///           retirement within budget is exempt from the global monotone
-///           accumulator; the public path keeps the guard + the HP-13
-///           utilization-curve fee.
+///           accumulator; the public path keeps the guard + T27's fixed
+///           5 bp fee for non-exempt callers.
 ///         - Draws are capacity-checked at flow time against the registry
 ///           cap (HP-14: capacity follows borrower routing; nothing
 ///           reservable).
@@ -38,7 +38,7 @@ interface ITransmuterDrawTracker {
     function retiredOf(address vault) external view returns (uint256);
     function liveVaultExposure(address vault) external view returns (uint256);
 
-    /// @notice Public-path USDC→CDT fee at current recall-budget utilization
-    ///         (HP-13 congestion curve), WAD.
+    /// @notice Fixed public swap fee in WAD: 5e14 (5 bp, T27).
+    /// @dev Legacy selector retained; utilization and stored usage_fee do not set this rate.
     function currentUtilizationFeeWad() external view returns (uint256);
 }

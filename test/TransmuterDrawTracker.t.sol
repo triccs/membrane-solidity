@@ -501,12 +501,10 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedSwappedIn(), 1000e18);
         assertEq(tr.cumulativePairedDeposited(), 1000e18);
 
-        // Public non-allowlisted paired→CDT now reverts on the floor. At u=1
-        // the public fee is the curve max (5%), so effectiveOffered = 9.5 and
-        // requested = 1000 + 9.5 = 1009.5. (Floor check precedes the pull, so
-        // LP needs no allowance to hit it.)
+        // Five-basis-point fee = 10e18 / 2000. The floor checks
+        // 1000e18 + (10e18 - fee) before pulling funds; no approval is needed.
         vm.prank(LP);
-        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10_095e17, 1000e18));
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 1000e18 + 10e18 - 10e18 / 2000, 1000e18));
         tr.transmute(false, 10e18, LP);
 
         // Vault retire (within budget) succeeds — EXEMPT from the floor, and
@@ -520,7 +518,7 @@ contract TransmuterDrawTrackerTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // HP-13 utilization-curve fee
+    // Flat public fee, independent of utilization
     // -----------------------------------------------------------------
 
     /// @notice Drives `cumulativePairedSwappedIn` to an EXACT value using a
@@ -537,41 +535,37 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedDeposited(), deposited);
     }
 
-    function test_utilizationFee_atZeroEqualsBase() public {
-        // No LP deposited: u = 0 ⇒ base.
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+    function test_publicFee_atZeroIsFiveBasisPoints() public {
+        // No LP deposited: the public rate is fixed.
+        assertEq(tr.currentUtilizationFeeWad(), 5e14);
         // With LP but no swaps: still u = 0.
         _depositPairedLP(LP, 1000e18);
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 5e14);
     }
 
-    function test_utilizationFee_atHalfEqualsBasePlusQuarterGap() public {
+    function test_publicFee_atHalfIsFiveBasisPoints() public {
         _driveUtilization(1000e18, 500e18); // u = 0.5
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 expected = BASE_FEE + (maxFee - BASE_FEE) / 4; // u^2 = 0.25
-        assertEq(tr.currentUtilizationFeeWad(), expected);
+        assertEq(tr.currentUtilizationFeeWad(), 5e14);
     }
 
-    function test_utilizationFee_atOneEqualsMax() public {
+    function test_publicFee_atOneIsFiveBasisPoints() public {
         _driveUtilization(1000e18, 1000e18); // u = 1.0
-        assertEq(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 5e14);
     }
 
-    /// @notice The curve is applied on the PUBLIC swap only: a non-allowlisted
-    ///         paired→CDT swap at u=0.5 pays the curve rate (2%), higher than
-    ///         the flat 1% base; vault draw/retire pay nothing.
-    function test_utilizationFee_appliedOnPublicSwapOnly() public {
-        _driveUtilization(1000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
-        uint256 curveRate = tr.currentUtilizationFeeWad();
-        assertEq(curveRate, 2e16);
+    /// @notice Public swaps pay five basis points; vault draw/retire remain exempt.
+    function test_publicFee_appliedOnPublicSwapOnly() public {
+        _driveUtilization(1000e18, 500e18); // u = 0.5 does not change the fee
+        uint256 publicRate = tr.currentUtilizationFeeWad();
+        assertEq(publicRate, 5e14);
 
-        // Public swap of 10 paired pays fee = 10 * 2% = 0.2 (not the flat 1%).
+        // Public swap of 10 paired pays fee = 10 / 2000 = 0.005.
         // (Re-approve: _driveUtilization's LP deposit consumed LP's allowance.)
         vm.startPrank(LP);
         paired.approve(address(tr), 10e18);
         (uint256 received, uint256 fee) = tr.transmute(false, 10e18, LP);
         vm.stopPrank();
-        assertEq(fee, 10e18 * curveRate / 1e18); // 0.2e18
+        assertEq(fee, 10e18 / 2000);
         assertEq(received, 10e18 - fee);
 
         // Vault flows remain fee-exempt.
