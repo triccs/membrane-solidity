@@ -626,6 +626,11 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
     // ERC-4626 identity: virtual-shares defense, non-transferable shares
     // =================================================================
 
+    /// @notice Constructor-cached deposit-asset precision used by settlement.
+    function assetDecimals() external view returns (uint8) {
+        return _pairedDecimals();
+    }
+
     function _decimalsOffset() internal view override returns (uint8) {
         // A virtual-share multiplier is safe for ordinary <=18-decimal assets,
         // but applying it to a high-decimal native amount can overflow the
