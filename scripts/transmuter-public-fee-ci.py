@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed EF15 public-fee verification; native execution requires hosted Linux.
+"""Fixed EF15 public-fee/native-preview integration verification; native execution requires hosted Linux.
 
 Only process/evidence primitives are ported from the published provenance below.
 No O11 modes, tests, production code or baseline are imported.
@@ -17,18 +17,18 @@ import subprocess
 import sys
 
 BASE = 'ef15d946774860e74f378b1a501abcd4c57a2dfb'
-APPROVED_PATCH_RECEIPT_SHA256 = "971ee8aad783d3c64e38025d577309186a31f7a3a085f4524f1372fab4ca21df"
+APPROVED_PATCH_RECEIPT_SHA256 = '7cf9a5f23671b49b7e4a29a1efcf18504f235e83494eb6346e27f215852d71e4'
 FOUNDRY = 'b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2'
 STREAM_LIMIT = 16777216
 EVIDENCE_LIMIT = 134217728
 PROVENANCE = {'commit': '16b8c6a730182e7c34dc9d61eaf4d037492135fb', 'path': 'scripts/carry-start-frame-ci.py', 'file_sha256': '2fb2ca50acfe7a98014dd8f4d3e48337cdd969453969db453a591e5386ba459f', 'top_level_ast_sha256': {'require': '3556eb1cffa77b59708effb35bbbb8700a070e559f026d4a2e1d42d33d8d42dc', 'hosted': '3e58ee6e5af13b624ab112f5e8019f5241045a063ad83f0a455aca32f866d026', 'validated_tests': '08ea0646c973cc3f59715fb3200e67217b1379cdfeada7acd96d8e08bed504c3', 'results': 'bb78107066d064633ef7bd9531be0366fc50477a3c1201726e86b81d6bf302f7', 'collected_results': '7d355afb96567d2b1cd16e548454f75af5f8db1f9f23ce43e126125afe6d52e1', 'bounded_read': 'bfff545d58b4b4faf139a765ce004263433b618527ebe664b2761578ed07555c', 'digest': '8b3ca6b2a5d94762a1d7392c51e66a6b929417a378560c35a456c2d9d38422d2', 'budget': 'd2b58bd55ee7ba227f5362dec563ba0f46d100c82658a2b66689d08bd8810096', 'action_tool': '071ee1f4e4e414de53a88a47a6158623bcb82b3182102f91cee1876cd42c762e', 'release_identity': 'f6c43b12ab674443d31ce2169eaaa25258af3030dc5800d5b8e0bb62590d3ff5', 'OwnedChild': '6c1379fc27b5415595116422d67829a33be1f945f09665a3bace353b3796e83f'}, 'main_helpers_ast_sha256': {'save': '446c41e063b28a3b18656a8acb11e7db5b22234b0750a5f86d4f4ce252f93188', 'cancellation': 'a267cd6ffd4bcccf68b0626f66ff952c4b7d0abf5d74675124e2d2be8371075c', 'stop': '365d08d8a582db67c7c502a6c4183e50e4dd7c0e282bfb5855fd89f8b7664b6d', 'checkpoint': '11b572b8c8f5fc4f0f76d30a705bc3b83241c042b33f862885348291d1067b13', 'run': '911174cda40c43aacd64d30d132a384e0e1a6eb134ea71099758872d2048f94d'}, 'signal_registration_ast_sha256': '4abef620c43d046b83d5717277ecb521adc3aa2e9a38e531e502f276ce3059f5', 'finalization_ast_sha256': '96124b7dc7fa39e919e1fef1ac829488803441d3266fc2e996df38bd46c3186b'}
-PRODUCTION_PATHS = ['contracts/Transmuter.sol', 'contracts/interfaces/ITransmuterDrawTracker.sol']
-PRODUCTION_DIFF_SHA256 = 'e13ce5ca8ae6b5b49736b56713837eb2192f349b26d2143995c30b5977f6802e'
-PRODUCTION_SOURCE_HASHES = {'contracts/Transmuter.sol': '666c1a6d196540cf628230ffe7b7cb3f181daa58188ca713068db7bb6efc858c', 'contracts/interfaces/ITransmuterDrawTracker.sol': '13ec0ff24535a5fe53e7c3ac1755a387f3245ad78a48ed4dafb901d2471c6387'}
+PRODUCTION_PATHS = ['contracts/Transmuter.sol', 'contracts/interfaces/ITransmuterDrawTracker.sol', 'contracts/lens/VaultLens.sol', 'contracts/vaults/CuratorVault.sol']
+PRODUCTION_DIFF_SHA256 = 'b7cd0b86b340534a4d276dee0fc9973c3ff1f2c892b5dc5287d2980244652c84'
+PRODUCTION_SOURCE_HASHES = {'contracts/Transmuter.sol': '666c1a6d196540cf628230ffe7b7cb3f181daa58188ca713068db7bb6efc858c', 'contracts/interfaces/ITransmuterDrawTracker.sol': '13ec0ff24535a5fe53e7c3ac1755a387f3245ad78a48ed4dafb901d2471c6387', 'contracts/lens/VaultLens.sol': 'd92c7a5b40099e79514bd8a1b82ba9062c1c0fed2b7ef065ada83d2d8a116f97', 'contracts/vaults/CuratorVault.sol': '90e8ff2622f73f313f1cba2ec0458d68f37e745087ded49633aa00209a2e0755'}
 PRODUCTION_DIFF_ARGUMENTS = ['-c', 'core.quotePath=true', '-c', 'core.autocrlf=false', 'diff', '--no-ext-diff', '--no-textconv', '--binary', '--full-index', '--no-renames', '--diff-algorithm=myers', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--unified=3', '-O/dev/null', 'ef15d946774860e74f378b1a501abcd4c57a2dfb', 'HEAD', '--', 'contracts', 'script']
 PROTECTED = ['lib', 'specs/lean', 'foundry.toml', 'foundry.lock', 'remappings.txt', '.gitmodules', '.gitignore', '.github/workflows', 'scripts', 'test']
-PROTECTED_EXCLUSIONS = [':(exclude)scripts/transmuter-public-fee-ci.py', ':(exclude)scripts/test_transmuter_public_fee_ci.py', ':(exclude).github/workflows/transmuter-public-fee.yml', ':(exclude)test/TransmuterFlatPublicFee.t.sol', ':(exclude)test/Transmuter.t.sol', ':(exclude)test/TransmuterDrawTracker.t.sol', ':(exclude)test/CuratorRecallRetirement.t.sol', ':(exclude)test/RealCuratorRevenueWiring.t.sol', ':(exclude)test/DeploymentVault/Recall.t.sol']
-TEST_SOURCE_HASHES = {'test/TransmuterFlatPublicFee.t.sol': 'b7ec5b262ae79d7dae136228bfb0900fd8264a752eed27251959106d327ad2ad', 'test/Transmuter.t.sol': '6b43bbab5846e0b0c255fda55b1d6666d663fee2c48fd79fcf5841bbfc98244c', 'test/TransmuterDrawTracker.t.sol': '4608a90890365133d8adb905879aa6a82e1526d8a1eb6732f8c9fec21dd94acf', 'test/CuratorRecallRetirement.t.sol': '79e90a48aea27f4b742b8fc4ffae7b56041e7c827f30cca273b725b856ade6ad', 'test/RealRevenuePathWiring.t.sol': 'cbb445d1d5316e64b7c43181b0f93fa64e4426202c54780a2c807beb3588cde0', 'test/RealCuratorRevenueWiring.t.sol': '6551e52f32f159e45f4ecb66355edf277c23df37ce61afceea63eabaf72f6443', 'test/DeploymentVault/Recall.t.sol': 'aaaa9b2eb60d0b3cec05f9c5c0d978682f20a271ab02e549cfa648730c88b34a'}
+PROTECTED_EXCLUSIONS = [':(exclude)scripts/transmuter-public-fee-ci.py', ':(exclude)scripts/test_transmuter_public_fee_ci.py', ':(exclude).github/workflows/transmuter-public-fee.yml', ':(exclude)test/TransmuterFlatPublicFee.t.sol', ':(exclude)test/Transmuter.t.sol', ':(exclude)test/TransmuterDrawTracker.t.sol', ':(exclude)test/CuratorRecallRetirement.t.sol', ':(exclude)test/RealCuratorRevenueWiring.t.sol', ':(exclude)test/DeploymentVault/Recall.t.sol', ':(exclude)test/CuratorNativeDecimals.t.sol', ':(exclude)test/VaultLensNativeApr.t.sol']
+TEST_SOURCE_HASHES = {'test/TransmuterFlatPublicFee.t.sol': 'b7ec5b262ae79d7dae136228bfb0900fd8264a752eed27251959106d327ad2ad', 'test/Transmuter.t.sol': '6b43bbab5846e0b0c255fda55b1d6666d663fee2c48fd79fcf5841bbfc98244c', 'test/TransmuterDrawTracker.t.sol': '4608a90890365133d8adb905879aa6a82e1526d8a1eb6732f8c9fec21dd94acf', 'test/CuratorRecallRetirement.t.sol': '79e90a48aea27f4b742b8fc4ffae7b56041e7c827f30cca273b725b856ade6ad', 'test/RealRevenuePathWiring.t.sol': 'cbb445d1d5316e64b7c43181b0f93fa64e4426202c54780a2c807beb3588cde0', 'test/RealCuratorRevenueWiring.t.sol': '6551e52f32f159e45f4ecb66355edf277c23df37ce61afceea63eabaf72f6443', 'test/DeploymentVault/Recall.t.sol': 'aaaa9b2eb60d0b3cec05f9c5c0d978682f20a271ab02e549cfa648730c88b34a', 'test/CuratorNativeDecimals.t.sol': '318356c49a89dd27c1879ecab1088ab4d93c3f2b994237334471b9cda1dddb15', 'test/VaultLensNativeApr.t.sol': '3fa5d075f9f833a606d60bda60fef3768c37b2fd66f6a4fa0ba1d823b843e453'}
 MANIFEST = {
     'test/TransmuterFlatPublicFee.t.sol': {
         'TransmuterFlatPublicFeeZeroDecimalTest': set("""
@@ -307,6 +307,34 @@ MANIFEST = {
             test_retrievable_usdcVault_respectsLpFloor
         """.split()),
     },
+    'test/CuratorNativeDecimals.t.sol': {
+        'CuratorNativeDecimalsTest': set("""
+            test_AllocatorPrincipalAumAndVaultNavUseTheirDeclaredUnits
+            test_RedemptionAndBufferRebalancePreserveNativeNavAndBaseline
+            test_LensAprPreviewUsesNativeSixDecimalAllowance
+            test_AprAllowanceIsConsumedCanonicallyWhileArrearsStayNative
+            test_RetrievableAndRepayConvertClaimGatherAndSpendExactlyOnce
+            test_RetrievableScalesNativeLpFloorOnlyAfterApplyingTheFloor
+            test_SubNativeRecallDoesNotOverpayAndRetainsConversionDust
+            test_AllocatorAcceptsEverySupportedPairedDecimalBoundary
+            test_AllocatorAcceptsHighDecimalsThroughSeventySevenAndRejectsSeventyEight
+        """.split()),
+    },
+    'test/VaultLensNativeApr.t.sol': {
+        'VaultLensNativeAprTest': set("""
+            testFuzz_NativeAprDecimalClass
+            test_NativeAprEighteenDecimalIdentityAndArrears
+            test_NativeAprZeroGainPreservesArrears
+            test_NativeAprZeroGainSkipsOverflowingAllowanceConversion
+            test_NativeAprSubNativeAllowanceFloorsToZero
+            test_NativeAprUsesConstructorCachedPrecisionAfterMetadataChange
+            test_NativeAprSeventySevenDecimalBoundary
+            test_NativeAprHighDecimalConversionOverflowRevertsBeforeGainCap
+            test_NativeAprAboveEighteenDecimalsScalesUp
+            test_NativeAprArrearsAdditionAtUint256Boundary
+            test_NativeAprZeroAllowanceDoesNotRecognizeGain
+        """.split()),
+    },
 }
 
 
@@ -522,7 +550,7 @@ def main():
     hosted(os.environ, root, platform.system())
     require(all(re.fullmatch(r"[0-9]+", os.environ.get(key, ""))
                 for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")), "run identity")
-    out = root / ("transmuter-public-fee-evidence-" + os.environ["GITHUB_RUN_ID"]
+    out = root / ("carry-fee-preview-integration-evidence-" + os.environ["GITHUB_RUN_ID"]
                   + "-" + os.environ["GITHUB_RUN_ATTEMPT"])
     out.mkdir(exist_ok=False)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

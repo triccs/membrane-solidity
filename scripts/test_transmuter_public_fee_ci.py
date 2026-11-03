@@ -41,7 +41,7 @@ class Controls(unittest.TestCase):
                 fixtures[path] = runner.digest(item)
             if case == "frozen-input":
                 (root / next(iter(TEST_SOURCE_HASHES))).write_text("unapproved")
-            evidence = root / "transmuter-public-fee-evidence-1-1"
+            evidence = root / "carry-fee-preview-integration-evidence-1-1"
             if case == "collision":
                 evidence.mkdir()
                 (evidence / "sentinel").write_text("do not touch")
@@ -75,7 +75,7 @@ class Controls(unittest.TestCase):
                     elif label == "forge-config":
                         raw = json.dumps(dict(solc="0.8.28", optimizer=case != "config", optimizer_runs=200,
                                               via_ir=True, dynamic_test_linking=True))
-                    elif re.fullmatch(r"suite-[1-7]", label):
+                    elif re.fullmatch(r"suite-[1-9]", label):
                         index = int(label.split("-")[1])
                         path = paths[index - 1]
                         payload = {f"{path}:{contract}": {"test_results": {
@@ -151,7 +151,7 @@ class Controls(unittest.TestCase):
                     runner.main()
                 except (RuntimeError, ValueError, OSError) as exc:
                     error = exc
-            native = [label for label in labels if re.fullmatch(r"suite-[1-7]", label)]
+            native = [label for label in labels if re.fullmatch(r"suite-[1-9]", label)]
             verdict_path = evidence / "verdict.json"
             verdict = json.loads(verdict_path.read_text()) if verdict_path.exists() else None
             self.assertTrue(all(child.reaped and child.closes == 1 for child in children))
@@ -166,19 +166,19 @@ class Controls(unittest.TestCase):
                 self.assertEqual((root / "output").read_text(), "")
             return verdict, native, commands, error
 
-    def test_seven_file_success_and_exact_commands(self):
+    def test_nine_file_success_and_exact_commands(self):
         verdict, native, commands, error = self.exercise()
         self.assertEqual(verdict["status"], "PASS")
-        self.assertEqual(native, [f"suite-{i}" for i in range(1, 8)])
+        self.assertEqual(native, [f"suite-{i}" for i in range(1, 10)])
         self.assertIsNone(error)
         self.assertIn(["git", *PRODUCTION_DIFF_ARGUMENTS], commands)
         self.assertIn(["git", "diff", "--exit-code", BASE, "HEAD", "--", *PROTECTED, *PROTECTED_EXCLUSIONS], commands)
 
     def test_complete_failures_at_every_position_collect_all_and_fail(self):
-        for indices in ({1}, {2}, {3}, {4}, {5}, {6}, {7}, {1, 2, 3, 4, 5, 6, 7}):
+        for indices in (*({i} for i in range(1, 10)), set(range(1, 10))):
             with self.subTest(indices=indices):
                 verdict, native, _, error = self.exercise(failure_indices=indices)
-                self.assertEqual(native, [f"suite-{i}" for i in range(1, 8)])
+                self.assertEqual(native, [f"suite-{i}" for i in range(1, 10)])
                 self.assertEqual(verdict["status"], "FAIL")
                 self.assertEqual(verdict["native_tests"], "FAIL")
                 self.assertIsNotNone(error)
@@ -205,7 +205,7 @@ class Controls(unittest.TestCase):
         for case in ("final-hash-cancel", "publication-cancel", "buffered-write-cancel", "post-publication-cancel"):
             with self.subTest(case=case):
                 verdict, native, _, error = self.exercise(case)
-                self.assertEqual(len(native), 7)
+                self.assertEqual(len(native), 9)
                 self.assertEqual(verdict["status"], "FAIL")
                 self.assertIsNotNone(error)
 
@@ -221,7 +221,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(len(transmuter["TransmuterTest"]), 127)
         self.assertEqual(len(transmuter["TransmuterPhase234Tests"]), 180)
         self.assertLessEqual(transmuter["TransmuterTest"], transmuter["TransmuterPhase234Tests"])
-        self.assertEqual(sum(len(names) for contracts in MANIFEST.values() for names in contracts.values()), 419)
+        self.assertEqual(sum(len(names) for contracts in MANIFEST.values() for names in contracts.values()), 439)
         self.assertEqual(sum(map(len, MANIFEST["test/TransmuterFlatPublicFee.t.sol"].values())), 42)
         self.assertIn("test_Seam4_PegDebt_RealCdpToRealTransmuter_SwapsCdtForPairedAsset",
                       MANIFEST["test/RealRevenuePathWiring.t.sol"]["RealRevenuePathWiringTest"])
@@ -241,6 +241,20 @@ class Controls(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             file_results("{}", "p", {}, 0)
 
+    def test_added_preview_manifests_and_fatal_results(self):
+        for path, contract, count in (("test/CuratorNativeDecimals.t.sol", "CuratorNativeDecimalsTest", 9),
+                                      ("test/VaultLensNativeApr.t.sol", "VaultLensNativeAprTest", 11)):
+            self.assertEqual(set(MANIFEST[path]), {contract})
+            self.assertEqual(len(MANIFEST[path][contract]), count)
+        for target in (8, 9):
+            for case in ("skip", "empty", "missing", "extra", "contract-missing", "contract-extra",
+                         "invalid-json", "compilation", "source-change", "tool-change", "live-cancel"):
+                with self.subTest(target=target, case=case):
+                    verdict, native, _, error = self.exercise(case, target=target)
+                    self.assertEqual(native, [f"suite-{i}" for i in range(1, target + 1)])
+                    self.assertEqual(verdict["status"], "FAIL")
+                    self.assertIsNotNone(error)
+
     def test_malformed_result_shapes_never_pass(self):
         malformed = [None, [], {}, {"p:C": []}, {"p:C": {"test_results": []}},
                      {"p:C": {"test_results": {"test_A()": {}}}},
@@ -251,8 +265,8 @@ class Controls(unittest.TestCase):
 
     def test_canonical_approved_production_identity(self):
         self.assertEqual(BASE, "ef15d946774860e74f378b1a501abcd4c57a2dfb")
-        self.assertEqual(PRODUCTION_PATHS, ["contracts/Transmuter.sol", "contracts/interfaces/ITransmuterDrawTracker.sol"])
-        self.assertEqual(PRODUCTION_DIFF_SHA256, "e13ce5ca8ae6b5b49736b56713837eb2192f349b26d2143995c30b5977f6802e")
+        self.assertEqual(PRODUCTION_PATHS, ['contracts/Transmuter.sol', 'contracts/interfaces/ITransmuterDrawTracker.sol', 'contracts/lens/VaultLens.sol', 'contracts/vaults/CuratorVault.sol'])
+        self.assertEqual(PRODUCTION_DIFF_SHA256, "b7cd0b86b340534a4d276dee0fc9973c3ff1f2c892b5dc5287d2980244652c84")
         self.assertEqual(PRODUCTION_DIFF_ARGUMENTS, ["-c", "core.quotePath=true", "-c", "core.autocrlf=false",
             "diff", "--no-ext-diff", "--no-textconv", "--binary", "--full-index", "--no-renames",
             "--diff-algorithm=myers", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
@@ -261,7 +275,8 @@ class Controls(unittest.TestCase):
             "scripts/transmuter-public-fee-ci.py", "scripts/test_transmuter_public_fee_ci.py",
             ".github/workflows/transmuter-public-fee.yml", "test/TransmuterFlatPublicFee.t.sol",
             "test/Transmuter.t.sol", "test/TransmuterDrawTracker.t.sol", "test/CuratorRecallRetirement.t.sol",
-            "test/RealCuratorRevenueWiring.t.sol", "test/DeploymentVault/Recall.t.sol")})
+            "test/RealCuratorRevenueWiring.t.sol", "test/DeploymentVault/Recall.t.sol",
+            "test/CuratorNativeDecimals.t.sol", "test/VaultLensNativeApr.t.sol")})
 
     def test_ported_core_and_control_ast_provenance(self):
         verify_provenance()

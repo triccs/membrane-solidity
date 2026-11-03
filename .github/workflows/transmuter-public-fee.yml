@@ -1,4 +1,4 @@
-name: Transmuter flat public fee
+name: Carry public fee and native preview integration
 
 on:
   pull_request:
@@ -22,7 +22,7 @@ permissions:
 jobs:
   focused-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -35,7 +35,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf
         with:
           version: v1.5.1
-      - name: Run seven fixed files and retain evidence
+      - name: Run nine fixed files and retain evidence
         id: evidence
         env:
           FOUNDRY_PROFILE: default
@@ -46,8 +46,8 @@ jobs:
         if: ${{ always() && steps.evidence.outputs.owned == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: transmuter-public-fee-${{ github.run_id }}-${{ github.run_attempt }}
-          path: transmuter-public-fee-evidence-${{ github.run_id }}-${{ github.run_attempt }}/
+          name: carry-fee-preview-integration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: carry-fee-preview-integration-evidence-${{ github.run_id }}-${{ github.run_attempt }}/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
