@@ -3,6 +3,8 @@ pragma solidity ^0.8.24;
 
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
+import {DecimalNormalizer} from "../lib/DecimalNormalizer.sol";
+
 import {IStakedUsdeMinimal} from "../interfaces/IStakedUsdeMinimal.sol";
 
 /// @title  IDeploymentVaultLensViews
@@ -27,6 +29,7 @@ interface IDeploymentVaultLensViews {
 ///         lacks (added alongside this lens); `lastSettledAssets` is the
 ///         HP-30/34 realized-gain snapshot baseline (CuratorVault.sol:175).
 interface ICuratorVaultLensViews {
+    function assetDecimals() external view returns (uint8);
     function totalAssets() external view returns (uint256);
     function instantLiquidity() external view returns (uint256);
     function lastSettledAssets() external view returns (uint256);
@@ -141,18 +144,23 @@ contract VaultLens {
     // CuratorVault
     // -----------------------------------------------------------------
 
-    /// @notice Deposit-asset amount currently payable to the protocol if
-    ///         `settleProtocolPayment` ran now: existing arrears plus realized
+    /// @notice Recognized deposit-native protocol obligation, including arrears.
+    ///         Existing arrears plus realized
     ///         gain capped by the time-segmented APR allowance. Re-serve of the
     ///         retired `CuratorVault.pendingProtocolPayment` (VIEW ONLY, for UIs —
-    ///         never used for ranking).
+    ///         never used for ranking). This is not a liquid-funded payment or
+    ///         the CDT amount received after a deposit-asset swap.
     function pendingProtocolPayment(address vault) external view returns (uint256) {
         ICuratorVaultLensViews cv = ICuratorVaultLensViews(vault);
         uint256 ta = cv.totalAssets();
         uint256 settled = cv.lastSettledAssets();
         uint256 gain = ta > settled ? ta - settled : 0;
         uint256 allowance = ICuratorRegistryRateViews(cv.registry()).aprAllowance(vault);
-        uint256 current = gain < allowance ? gain : allowance;
+        uint256 current;
+        if (gain != 0) {
+            allowance = DecimalNormalizer.fromCanonical(allowance, cv.assetDecimals(), Math.Rounding.Floor);
+            current = gain < allowance ? gain : allowance;
+        }
         uint256 arrears = cv.owedProtocol();
         return current > type(uint256).max - arrears ? type(uint256).max : arrears + current;
     }
