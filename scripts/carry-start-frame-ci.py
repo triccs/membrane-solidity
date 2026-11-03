@@ -16,6 +16,11 @@ BASE = "d61d6b1863f524a56a633476f982b14b5b8fc467"
 INHERITED_SOURCE = "12347b323915754e90a1ec11e3b39969739fd3c6"
 INHERITED_PATHS = ["test/KeeperScheduledWorkBinding.t.sol", "test/KeeperScheduledWorkStartFrame.t.sol",
                    "test/helpers/KeeperScheduledWorkExecutionHarness.sol", ".github/workflows/carry-start-frame.yml"]
+TERMINAL_SOURCE = "1c30b5a5b0ecdbb6a358da8b97fcf7e0c7c7686f"
+TERMINAL_INHERITED_PATHS = ["test/KeeperScheduledWorkBinding.t.sol", "test/KeeperScheduledWorkStartFrame.t.sol",
+                            "test/KeeperScheduledWorkFinalizeFrame.t.sol", "test/KeeperScheduledWorkBindingProperties.t.sol",
+                            "test/helpers", ".github/workflows/carry-start-frame.yml",
+                            ".github/workflows/carry-finalize-frame.yml"]
 FOUNDRY = "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2"
 PROTECTED = ["contracts", "specs/lean", "lib", "foundry.toml", "foundry.lock",
              "remappings.txt", ".gitmodules"]
@@ -37,14 +42,32 @@ FINALIZE_NAMES = {
     "test_MalformedNativeClaimRestoresCompleteFinalizeFrame",
     "test_OuterFinalizePostCheckFailureRestoresCompleteFinalizeFrame",
 }
+TERMINAL_NAMES = {
+    "test_Order123_FirstObservedViaReconcile", "test_Order123_FirstObservedViaFinalize",
+    "test_Order231_FirstObservedViaReconcile", "test_Order231_FirstObservedViaFinalize",
+    "test_Order312_FirstObservedViaReconcile", "test_Order312_FirstObservedViaFinalize",
+    "test_Order132_FirstObservedViaReconcile", "test_Order132_FirstObservedViaFinalize",
+    "test_Order213_FirstObservedViaReconcile", "test_Order213_FirstObservedViaFinalize",
+    "test_Order321_FirstObservedViaReconcile", "test_Order321_FirstObservedViaFinalize",
+    "testFuzz_QueuedDemandOrderPreservesEveryCommitment",
+}
 
 
-def suite_manifest(include_finalize):
+def suite_manifest(include_finalize, terminal_only=False):
+    require(not (include_finalize and terminal_only), "mutually exclusive lane modes")
+    if terminal_only:
+        require(len(TERMINAL_NAMES) == 13, "terminal acceptance names not frozen")
+        return {"KeeperScheduledWorkBindingMultiDemand": ("KeeperScheduledWorkBindingMultiDemandTest", 13)}
     manifest = dict(SUITES)
     if include_finalize:
         require(len(FINALIZE_NAMES) == 5, "finalize acceptance names not frozen")
         manifest["KeeperScheduledWorkFinalizeFrame"] = ("KeeperScheduledWorkFinalizeFrameTest", 5)
     return manifest
+
+
+def lane_arguments(arguments):
+    require(arguments in ([], ["--include-finalize"], ["--terminal-only"]), "unsupported or mixed arguments")
+    return arguments == ["--include-finalize"], arguments == ["--terminal-only"]
 
 
 def require(condition, message):
@@ -224,13 +247,15 @@ class OwnedChild:
                     return state.si_status
 
 
-def main(include_finalize=False):
+def main(include_finalize=False, terminal_only=False):
     root = Path.cwd().resolve()
     hosted(os.environ, root, platform.system())  # Before any subprocess or output creation.
     require(all(re.fullmatch(r"[0-9]+", os.environ.get(key, ""))
                 for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")), "run identity")
-    manifest = suite_manifest(include_finalize)
+    manifest = suite_manifest(include_finalize, terminal_only)
     lane = "carry-finalize-frame" if include_finalize else "carry-start-frame"
+    if terminal_only:
+        lane = "carry-terminal-frame"
     out = root / (lane + "-evidence-" + os.environ["GITHUB_RUN_ID"]
                   + "-" + os.environ["GITHUB_RUN_ATTEMPT"])
     out.mkdir(exist_ok=False)  # Never claim/upload a pre-existing directory.
@@ -293,8 +318,10 @@ def main(include_finalize=False):
                     "--", *PROTECTED, "test", "scripts/carry-start-frame-ci.py",
                     "scripts/test_carry_start_frame_ci.py",
                     ".github/workflows/carry-start-frame.yml"]
-        if include_finalize:
+        if include_finalize or terminal_only:
             command.append(".github/workflows/carry-finalize-frame.yml")
+        if terminal_only:
+            command.append(".github/workflows/carry-terminal-frame.yml")
         paths = run(label + "-inventory", command).splitlines()
         require(paths and len(paths) <= 30000 and len(paths) == len(set(paths)), "source inventory")
         hashes = {p: digest(root / p) for p in paths}
@@ -310,6 +337,9 @@ def main(include_finalize=False):
         if include_finalize:
             save("lane.json", {"lane": lane, "inherited_source": INHERITED_SOURCE,
                                "inherited_paths": INHERITED_PATHS, "suites": manifest})
+        if terminal_only:
+            save("lane.json", {"lane": lane, "inherited_source": TERMINAL_SOURCE,
+                               "inherited_paths": TERMINAL_INHERITED_PATHS, "suites": manifest})
         head = run("head", ["git", "rev-parse", "HEAD"]).strip()
         require(head == os.environ["GITHUB_SHA"], "tested merge SHA")
         parents = run("parents", ["git", "show", "-s", "--format=%P", "HEAD"]).split()
@@ -317,6 +347,8 @@ def main(include_finalize=False):
         run("protected-baseline", ["git", "diff", "--exit-code", BASE, "HEAD", "--", *PROTECTED])
         if include_finalize:
             run("inherited-source", ["git", "diff", "--exit-code", INHERITED_SOURCE, "HEAD", "--", *INHERITED_PATHS])
+        if terminal_only:
+            run("terminal-inherited-source", ["git", "diff", "--exit-code", TERMINAL_SOURCE, "HEAD", "--", *TERMINAL_INHERITED_PATHS])
         require(not run("clean-source", ["git", "status", "--porcelain", "--untracked-files=no"]).strip(), "dirty source")
         run("dependencies", ["git", "submodule", "status", "--recursive"])
         dependency_lines = bounded_read(out / "dependencies.log").splitlines()
@@ -341,10 +373,12 @@ def main(include_finalize=False):
                 require(expected == START_NAMES, "start-frame acceptance names")
             if stem.endswith("FinalizeFrame"):
                 require(expected == FINALIZE_NAMES, "finalize-frame acceptance names")
+            if terminal_only:
+                require(expected == TERMINAL_NAMES, "terminal-frame acceptance names")
             save(stem + "-expected.json", sorted(expected))
             verdict["native_tests"] = "INCOMPLETE"
             command = [str(forge), "test", "--match-path", path, "--json"]
-            if stem.endswith("StartFrame") or stem.endswith("FinalizeFrame"):
+            if stem.endswith("StartFrame") or stem.endswith("FinalizeFrame") or terminal_only:
                 command.append("-vvv")
             raw = run(stem, command, 850, (0, 1) if include_finalize else (0,))
             if include_finalize:
@@ -397,5 +431,5 @@ if __name__ == "__main__":
         import runpy
         runpy.run_path(str(Path(__file__).with_name("test_carry_start_frame_ci.py")), run_name="__main__")
     else:
-        require(sys.argv[1:] in ([], ["--include-finalize"]), "unsupported arguments")
-        main(include_finalize=sys.argv[1:] == ["--include-finalize"])
+        include_finalize, terminal_only = lane_arguments(sys.argv[1:])
+        main(include_finalize=include_finalize, terminal_only=terminal_only)

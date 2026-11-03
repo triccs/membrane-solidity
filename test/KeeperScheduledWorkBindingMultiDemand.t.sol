@@ -5,6 +5,7 @@ import {KeeperScheduledWorkBindingPropertyBase} from "./KeeperScheduledWorkBindi
 import {KeeperScheduledWorkBinding as Binding} from "../contracts/lib/KeeperScheduledWorkBinding.sol";
 import {IAsyncExitLedger} from "../contracts/interfaces/IAsyncExitLedger.sol";
 import {IKeeperWorkRootLedger} from "../contracts/interfaces/IKeeperWorkRootLedger.sol";
+import {KeeperScheduledWorkExecutionHarness as Harness} from "./helpers/KeeperScheduledWorkExecutionHarness.sol";
 
 /// @notice Four-demand sequences against the real factory/child/ledgers and atomic test controller.
 /// @dev Reuses the existing exact-payout external venue fixture; adds no doubles or production authority.
@@ -87,6 +88,7 @@ contract KeeperScheduledWorkBindingMultiDemandTest is KeeperScheduledWorkBinding
             cases[i].expected.principalBasis = uint256(basisSeed) + i;
         }
         // Total shares <= 10 * 2^64 < FUNDED: no balance/assumption-based fuzz discards.
+        _assertFrame(cases, 0, false);
         _admit(cases[0]);
         _startCase(cases[0], 1, 0);
         for (uint256 i = 1; i < 4; ++i) {
@@ -116,8 +118,7 @@ contract KeeperScheduledWorkBindingMultiDemandTest is KeeperScheduledWorkBinding
         }
         _assertAll(cases, 4, false, 0);
         for (uint256 i; i < 4; ++i) {
-            vm.prank(address(uint160(0x5000 + i)));
-            _sameEvidence(cases[i].expected.terminalEvidence, controller.reconcile(cases[i].id));
+            _replayPreservingFrame(cases[i].id, cases[i].expected.terminalEvidence, address(uint160(0x5000 + i)));
         }
         _assertAll(cases, 4, false, 0);
     }
@@ -261,8 +262,7 @@ contract KeeperScheduledWorkBindingMultiDemandTest is KeeperScheduledWorkBinding
                 vm.expectRevert(Binding.InvalidPhase.selector);
                 controller.reconcile(c.id);
             } else {
-                vm.prank(address(uint160(0x4000 + i)));
-                _sameEvidence(d.terminalEvidence, controller.reconcile(c.id));
+                _replayPreservingFrame(c.id, d.terminalEvidence, address(uint160(0x4000 + i)));
             }
         }
         bytes32 unknown = bytes32(type(uint256).max);
@@ -275,6 +275,7 @@ contract KeeperScheduledWorkBindingMultiDemandTest is KeeperScheduledWorkBinding
         private
         view
     {
+        _assertFrame(cases, started, bindingActive);
         assertEq(controller.bindingHash(), _expectedBindingHash());
         assertEq(ledger.ticketCount(), started);
         assertEq(child.requestEpoch(), started);
@@ -316,6 +317,48 @@ contract KeeperScheduledWorkBindingMultiDemandTest is KeeperScheduledWorkBinding
         assertEq(asset.balanceOf(address(controller)), received);
         assertEq(asset.balanceOf(address(venue)), FUNDED - received);
         assertEq(asset.balanceOf(address(child)), 0);
+    }
+
+    function _expectedFrame(DemandCase[4] memory cases, uint256 started, bool bindingActive)
+        private
+        view
+        returns (Harness.LocalFrame memory)
+    {
+        bytes32 activeId;
+        if (started != 0) {
+            uint256 matches;
+            for (uint256 i; i < cases.length; ++i) {
+                if (cases[i].expected.ticketId == started) {
+                    activeId = cases[i].id; // Zero is a valid opaque ID, not the missing-match sentinel.
+                    matches++;
+                }
+            }
+            assertEq(matches, 1, "exactly one expected latest-ticket identity");
+        }
+        Binding.Flight memory empty;
+        return Harness.LocalFrame({
+            configured: true,
+            entered: false,
+            hasActiveDemand: bindingActive,
+            activeDemandId: activeId, // Retained after settlement until another START replaces it.
+            bindingHash: _expectedBindingHash(),
+            pins: Binding.Pins(child.factory(), address(child), address(controller.work()), address(venue), address(asset)),
+            flight: empty
+        });
+    }
+
+    function _assertFrame(DemandCase[4] memory cases, uint256 started, bool bindingActive) private view {
+        assertEq(
+            keccak256(abi.encode(controller.localFrame())),
+            keccak256(abi.encode(_expectedFrame(cases, started, bindingActive)))
+        );
+    }
+
+    function _replayPreservingFrame(bytes32 id, Binding.Evidence memory expected, address caller) private {
+        bytes32 beforeFrame = keccak256(abi.encode(controller.localFrame()));
+        vm.prank(caller);
+        _sameEvidence(expected, controller.reconcile(id));
+        assertEq(keccak256(abi.encode(controller.localFrame())), beforeFrame);
     }
 
     function _key(uint256 epoch) private view returns (bytes32) {
