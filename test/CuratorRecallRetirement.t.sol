@@ -108,7 +108,7 @@ contract CuratorRecallRetirementTest is Test {
 
         assertEq(sent, 60e18, "partial request service equals actual paired recall");
         assertEq(env.cdt.balanceOf(address(this)) - receiverBefore, 60e18, "exact fee-free CDT delivered");
-        assertEq(env.transmuter.currentUtilizationFeeWad(), USAGE_FEE, "public fee is live for the negative control");
+        assertEq(env.transmuter.currentUtilizationFeeWad(), 5e14, "public fee is live for the negative control");
         assertEq(env.transmuter.retiredOf(address(env.vault)), 40e18, "only live exposure retired");
         assertEq(env.transmuter.liveVaultExposure(address(env.vault)), 0, "live exposure closed exactly");
         assertEq(env.registry.redemptionExposure(address(env.vault)), 0, "registry cache closed atomically");

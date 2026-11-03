@@ -216,7 +216,7 @@ Hard caps (defined in [`quint/lib/access_control.qnt`](quint/lib/access_control.
 | Constant | Value | Purpose |
 |----------|-------|---------|
 | `MAX_LTV_HARD_CAP` | 90% | Ceiling on any cAsset's max_ltv (prevents toxic collateral additions even via governance) |
-| `MAX_USAGE_FEE` | 5% | Ceiling on Transmuter swap usage fee |
+| `MAX_USAGE_FEE` | 5% | Legacy Transmuter `usage_fee` configuration cap; T27 public rate is fixed at 5 bp (`currentUtilizationFeeWad()`), independent of that field |
 | `MAX_REVDIST_PERCENTAGE` | 50% | Ceiling on % of swap fees diverted to Revenue Distributor |
 | `MAX_MAX_MGT_FEE` | 25% | Ceiling on the per-organ `max_management_fee` config |
 | `MAX_LIQ_FEE` | 10% | Ceiling on liquidation protocol fee |

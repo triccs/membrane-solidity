@@ -23,7 +23,7 @@ the audit reports under `audit/`.
 |------------------------|------------------------------------------------------------------------------|
 | `CDT`                  | The protocol stable. ERC-20, mintable/burnable by Debt + auction sites.     |
 | `MBRN`                 | The protocol governance token. ERC-20. Sold (never minted) by the auction.   |
-| `paired_asset`         | A second ERC-20 the Transmuter swaps 1:1 against CDT with `usage_fee`.      |
+| `paired_asset`         | A second ERC-20 the Transmuter swaps 1:1 against CDT; fixed public fee in §9.4.      |
 | `DECIMAL_FRACTIONAL`   | `MembraneConstants.DECIMAL_FRACTIONAL = 1e18`. The fixed-point unit.        |
 | `asset` (`bytes32`)    | A collateral denom key. The Collateral basket validates membership.         |
 | Tranche `(asset, j)`   | `j ∈ {true=junior, false=senior}`. Per-asset, per-tier vault.               |
@@ -113,7 +113,7 @@ revert with typed errors.
 | `revenue_distributor`                     | `address` | A   | `_applyConfigChange("transmuter.revdist")` |
 | `cdt_denom`                               | `bytes32` | A   | `_applyConfigChange("transmuter.cdtdenom")` |
 | `paired_asset_denom`                      | `bytes32` | A   | `_applyConfigChange("transmuter.paired")` |
-| `usage_fee`                               | `uint256` | B   | `updateOperationalConfig` (owner; capped at `MAX_USAGE_FEE = 1e17`) |
+| `usage_fee`                               | `uint256` | B   | Legacy stored config; `updateOperationalConfig` (owner; capped at `MAX_USAGE_FEE = 5e16`), independent of T27 public rate (§9.4) |
 | `affiliate_fee`                           | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_AFFILIATE_FEE`) |
 | `send_swap_fee`                           | `bool`    | B   | `updateOperationalConfig` |
 | `revenue_distributor_fee_percentage`      | `uint256` | B   | `updateOperationalConfig` (≤ `MAX_REVDIST_PERCENTAGE`) |
@@ -816,10 +816,10 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Auth:** anyone for `paired → CDT`; `cdtIn = true` restricted to
   `this`/`cdp_contract`.
 - **Preconditions:** `amount > 0`, `pairedAsset != 0`.
-- **Fee:** `usage_fee` applied unless `swapAllowlist[msg.sender] ∨
-  msg.sender == cdp_contract ∨ msg.sender == this`. Non-allowlisted
-  caller: `0 < usage_fee < 1e18` else revert; `fee = amount × usage_fee / 1e18`;
-  `effectiveOffered = amount − fee`.
+- **Fee (T27 supersession 2026-11-03):** fixed 5 bp unless
+  `swapAllowlist[msg.sender] ∨ msg.sender == cdp_contract ∨ msg.sender == this`;
+  `fee = floor(amount × 5e14 / 1e18)`; `effectiveOffered = amount − fee`.
+  Legacy stored `usage_fee` does not set this public rate (§9.4).
 - **Swap math:** `received = effectiveOffered` (1:1).
 - **Available-CDT bound (P-19 full fix, 2026-07-02 — escrow-only; tranche
   capital is the swap inventory by design):**
@@ -833,7 +833,7 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   Additional paired→CDT bound: the USDC LP floor (STEP 2b,
   `cumulativePairedSwappedIn + effectiveOffered ≤ cumulativePairedDeposited`).
   Accepted residual (design property): tranche LPs bear paired-asset depeg
-  on swapped-in flow, bounded by the LP floor, compensated by `usage_fee`.
+  on swapped-in flow, bounded by the LP floor, compensated by the public swap fee (§9.4).
 - **State writes:**
   ```
   // STEP 5: send received side
@@ -1915,7 +1915,7 @@ delta(user, e) = max(0, entitlement(user, e) − _epochClaimPaid[user][asset][e]
 `transmute(cdtIn, amount, recipient) → (received, fee)`:
 
 ```
-fee := allowlisted ? 0 : amount × usage_fee / 1e18
+fee := exempt ? 0 : floor(amount × 5e14 / 1e18)  // T27 public rate, §9.4
 received := amount − fee     // 1:1 swap
 
 if cdtIn:
@@ -1931,7 +1931,7 @@ else:
 **Design intent (2026-07-02, supersedes the B-2 framing):** all
 Transmuter assets are tranched, and **tranche deposits ARE the swap
 inventory** — providing counterparty liquidity is what stakers earn
-`usage_fee` + revenue for. Stake is a denomination-blind VALUE claim;
+swap fees + revenue for (T27 public rate: §9.4). Stake is a denomination-blind VALUE claim;
 exits pay via the proportional/preferred-with-fallback split (§2.1.6),
 never guaranteed in-kind. Only `seniorRefillEscrow` (CDT owed to a
 haircut snapshot) is reserved from swaps — and from the
@@ -2831,7 +2831,7 @@ the fee source (§9.4). Flags:
   `drawForVault` (registry already authorized; HP-12: a listed vault reaches
   CDT→USDC ONLY through `drawForVault`, never through the public gate).
 - `feeExempt` — force zero fee (vault draw + retire; mirrors the CDP exemption).
-- `publicPath` — true ⇒ apply the HP-13 utilization-curve fee on `!cdtIn`,
+- `publicPath` — true ⇒ select the fixed T27 public fee (5 bp),
   enforce the STEP-2b monotone LP floor, and increment
   `cumulativePairedSwappedIn`. false ⇒ vault-internal: the retire path is EXEMPT
   from both the floor and the accumulator (HP-23 — budget is `retiredOf ≤ drawnOf`).
@@ -2850,11 +2850,13 @@ the fee source (§9.4). Flags:
   vault checks first, HP-51 direction). `drawnOf[vault] += usdcOut` (1:1,
   fee-exempt ⇒ `usdcOut == CDT converted`). Emits `VaultDrawn`.
 - **`retireForVault(uint256 usdcIn) → cdtOut`** — same auth. Reverts
-  `RetireExceedsBudget(retiredAfter, drawn)` if `retiredOf + usdcIn > drawnOf`
-  (HP-23: external-USDC deposits create no budget). Runs the `!cdtIn` swap
-  fee-exempt AND `publicPath=false` (exempt from the STEP-2b floor + accumulator).
-  `retiredOf[vault] = retiredAfter`. Per-call invariant assert
-  `retiredOf[v] ≤ drawnOf[v]` (`InvariantViolation_RetireGtDraw`). Emits `VaultRetired`.
+  `RetireExceedsBudget` if the proposed canonical retirement plus prior
+  `redeemedOf` exceeds `drawnOf`. The unchanged live exposure is
+  `max(drawnOf − retiredOf − redeemedOf, 0)`; external paired deposits create no
+  budget (`contracts/Transmuter.sol:2325-2345,2527-2531`, `_liveVaultExposure`).
+  Runs the `!cdtIn` swap fee-exempt AND `publicPath=false` (exempt from the
+  STEP-2b floor + accumulator), then stores `retiredAfter`, checks the existing
+  retirement budget and syncs exposure. Emits `VaultRetired`.
 - **`convertRecallForVault(uint256 pairedIn) → cdtOut`** — fee-free
   `!cdtIn` conversion only for the unencumbered remainder of a canonical
   CuratorVault liquidation recall. In addition to Registry listing, the caller
@@ -2879,25 +2881,28 @@ withdrawal remain blocked until permissionless exact repayment. Paid value uses
 the explicitly authorized paired-only RevenueDistributor route. Bridge advances,
 receivables, recovery, and downstream lender allocation remain unimplemented.
 
-### 9.4 HP-13 utilization curve (`_currentUtilizationFeeWad`)
+### 9.4 T27 fixed public rate (HP-13 superseded 2026-11-03)
 
-```
-u   := cumulativePairedSwappedIn × 1e18 / max(cumulativePairedDeposited, 1)   // WAD, ∈ [0,1] by the STEP-2b floor
-fee := baseFee + (MAX_USAGE_FEE − baseFee) × u²                              // u² via mulDiv (u·u/1e18)
-```
+Owner-approved isolated component: `_currentUtilizationFeeWad()` is pure and returns
+`5e14` WAD (**5 bp**). `_transmuteCore` selects it whenever `publicPath` is true
+and the caller is not exempt; `fee = floor(amount * 5e14 / 1e18)`.
+`currentUtilizationFeeWad()` retains its existing view selector and returns this
+actual public rate. Utilization and legacy stored `config.usage_fee` do not set
+it (`contracts/Transmuter.sol:1872,2534-2542`). The former HP-13 quadratic curve
+is historical and superseded only for the rate, not for the surrounding rails.
 
-`baseFee = config.usage_fee`, ceiling `MembraneConstants.MAX_USAGE_FEE`
-(`5e16`). Floor `mulRatio` (OZ `mulDiv`, floor rounding). Monotone in `u`;
-equals `baseFee` at `u=0` and `MAX_USAGE_FEE` at `u=1`; never exceeds the cap
-(`baseFee ≤ MAX_USAGE_FEE` is a config invariant, so `MAX−base ≥ 0`). Applied on
-the PUBLIC USDC→CDT path only (`!cdtIn && publicPath`) in place of the flat
-`usage_fee`; the CDT→USDC public path does not exist for non-exempt callers, and
-LP/vault flows are unaffected. **Reconciliation:** at `u=0` the curve reduces
-EXACTLY to the flat `usage_fee`, and `u=0` holds whenever no USDC LP has been
-swapped in (`cumulativePairedDeposited==0 ⇒` early-return `baseFee`, else
-`swappedIn==0`), so every existing flat-fee fixture stays green — the curve only
-diverges upward once the recall budget is being consumed. Cites HP-13 /
-`CAPITAL_LOSS_SURFACE.md` HP-A5.
+The constructor/admin ABI, stored `usage_fee`, and its `MAX_USAGE_FEE = 5e16`
+validation remain compatible. A non-public non-exempt internal call retains the
+legacy fallback, but current vault entrypoints explicitly request exemption.
+Exemptions (allowlist/CDP/self and internal exempt rails), the wallet CDT→paired
+gate, LP floor, accumulator, native accounting and budgets are unchanged.
+Paid public reverse remains unreachable; no paid reverse receipt coverage is
+claimed. See `CAPITAL_LOSS_SURFACE.md` A10/HP-A5 and the dated KBD supersession.
+
+**UI handoff:** display `currentUtilizationFeeWad()`, not `config.usage_fee`, as
+the public rate. This patch implements no frontend work. Native compile/run is
+**UNVERIFIED** under billing and laptop resource limits; full T27/G6/T54/Carry
+acceptance remains open. T44 oracle defaults and T51/T54/T52 are outside scope.
 
 ### 9.5 Added invariants
 
@@ -2906,7 +2911,7 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-41 | `retiredOf[v] ≤ drawnOf[v]` for every touched vault (per-call assert) | `retireForVault` |
 | VO-42 | `drawnOf[v]` / `retiredOf[v]` monotone non-decreasing | `drawForVault`, `retireForVault` |
 | VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
-| VO-44 | `_currentUtilizationFeeWad()` monotone in `u`, `∈ [usage_fee, MAX_USAGE_FEE]`, `== usage_fee` at `u=0` | `_currentUtilizationFeeWad` |
+| VO-44 | T27 supersession (2026-11-03): `_currentUtilizationFeeWad() == 5e14` independent of utilization/legacy config; non-exempt public fee floors `amount * 5e14 / 1e18`; native UNVERIFIED | `_currentUtilizationFeeWad` |
 | VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
 
 ---
