@@ -122,9 +122,14 @@ contract KeeperScheduledWorkExecutionHarness {
         bytes32 target, bytes32[5] calldata unrelated, uint256[2] calldata ticketIds, bytes32[2] calldata oldKeys
     ) external view returns (bytes32) {
         IAsyncExitLedger ledger = IAsyncExitLedger(IScheduledOneShot4626(child).asyncExitLedger());
+        Binding.Demand[5] memory unrelatedDemands;
+        for (uint256 i; i < unrelatedDemands.length; ++i) {
+            unrelatedDemands[i] = _state.demands[unrelated[i]];
+        }
+        // Demand and nested Evidence contain only static ABI fields. The fixed array
+        // encodes identically to the previous five ordered full Demand operands.
         bytes32 unrelatedHash = keccak256(abi.encode(
-            _state.demands[unrelated[0]], _state.demands[unrelated[1]], _state.demands[unrelated[2]],
-            _state.demands[unrelated[3]], _state.demands[unrelated[4]], ledger.ticket(ticketIds[0]),
+            unrelatedDemands, ledger.ticket(ticketIds[0]),
             ledger.ticket(ticketIds[1]), ledger.externalKeyUsed(venue, oldKeys[0]),
             ledger.externalKeyUsed(venue, oldKeys[1])
         ));
