@@ -227,6 +227,17 @@ contract CuratorPhiIntegrationTest is Test {
         assertLt(registry.avoidanceRate(), ANCHOR_RATE, "avoidance remains inside the two-rate depth");
     }
 
+    /// @notice Q58-B (owner 2026-11-09): on the REAL stack, the first complete
+    ///         publication with selected depth marks the avoidance rate as
+    ///         DISCOVERED, which is what lets Cdp anchor on it at launch
+    ///         instead of smoothing up from the 1 % genesis seed (board Q53).
+    function test_Q58_RealStackPublicationMarksAvoidanceDiscovered() public view {
+        assertTrue(registry.avoidanceRateDiscovered(), "selected-depth publication is a discovery");
+        assertTrue(
+            registry.avoidanceRate() != registry.GENESIS_AVOIDANCE_RATE_WAD(), "discovered rate replaced the seed"
+        );
+    }
+
     function test_FullyServedShareRedemptionDoesNotTripPhi() public {
         assertTrue(
             revenue.transmuterOnlyRevenueSources(address(registry)),

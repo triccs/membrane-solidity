@@ -25,6 +25,18 @@ When code in the referenced lines changes, the corresponding spec must be update
 | TR.inv_transmute_history_capped | organs/transmuter.qnt:inv_transmute_history_capped | contracts/transmuter/src/state.rs:110-128 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Transmute history capped at `config.swap_history_cap`. |
 | TR.inv_rate_history_capped | organs/transmuter.qnt:inv_rate_history_capped | contracts/transmuter/src/state.rs:175-193 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Rate history capped at 365 entries, 24h rate-limited. |
 
+#### Q58 port divergences — adaptive rate + protocol liquidation fee (owner 2026-11-09)
+
+Owner rulings 2026-11-09 (board Q58, Q53, Q54): "the bug should be fixed", "Launch risk is
+obviously a no go", "The protocol itself shouldn't have a fee". The Quint/Rust residuals
+(`rates.rs` freezing at speed 0; `config.liq_fee`) are downstream of Rust and NOT drift.
+
+| Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| CDP.port.adjustment_speed_zero_jumps | port-only (owner-ruled) | contracts/lib/CdpInternal.sol:556-570 | `<pending-init-sync>` | `adjustmentSpeed == 0` returns the clamped destination (Rust freezes). Tests: `test_Q58_AdjustmentSpeedZero_JumpsToDestination`, `testFuzz_Q58_AdaptiveSmoothRate_DocumentedBranches`. |
+| CDP.port.adaptive_rate_launch_anchor | port-only (owner-ruled) | contracts/Cdp.sol:5270-5310 | `<pending-init-sync>` | First refresh after `IAvoidanceRateSource.avoidanceRateDiscovered()` turns true jumps to the discovered rate (per-asset `adaptiveRateAnchored` latch); later refreshes smooth unchanged. Tests: `test_Q58_FirstDiscoveredRate_AnchorsAdaptiveRate`, `test_Q58_FallbackThenWiredDiscoveredSource_Anchors`, `test_Q58_RealRegistry_FirstDiscoveryAnchorsCdpRate`. |
+| LE.port.no_protocol_liq_fee | organs/liquidation_engine.qnt:liq_fee (held at 0) | contracts/LiquidationEngine.sol:2210-2225 | `<pending-init-sync>` | `liqFee`, `le.liq_fee`, `cdp.liq_fee`, `protocolFeeRecipient`, `ProtocolFeePaid` and the Step-9 protocol leg are DELETED. `_applyFeeCap` is caller-only (= Quint `apply_fee_cap` with protocol fee 0). `LE/CDP.inv_liq_fee_capped` keep their InvariantId slots and are fed `liq_fee = 0`. Tests: `test_Q58_FeeTransfer_CallerLegOnly_NoProtocolFee`, `test_Q58_ConfigChange_LiqFeeFieldDeleted`, `test_Q58_ApplyConfigChange_LiqFeeFieldDeleted`. |
+
 #### Transmuter — Solidity port-parity (`TRP.port.*`, P-19 composition model)
 
 Design intent (user-confirmed 2026-07-02): tranche capital IS the swap

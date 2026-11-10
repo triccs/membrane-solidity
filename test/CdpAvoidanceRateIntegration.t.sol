@@ -215,4 +215,35 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         // And the registry destination stayed put (held-last) through the loop.
         assertEq(registry.avoidanceRate(), target, "registry avoidance held-last across the loop");
     }
+
+    // ================================================================
+    // Q58-B — launch anchor on the REAL registry (owner 2026-11-09:
+    // "Launch risk is obviously a no go"). Before discovery the registry
+    // reports the genesis seed with `avoidanceRateDiscovered() == false`, so
+    // the Cdp must NOT latch its anchor on the seed: the first DISCOVERED
+    // rate must still be able to anchor. (The flag flip on a real publication
+    // is pinned in CuratorPhiIntegration
+    // `test_Q58_RealStackPublicationMarksAvoidanceDiscovered`; the Cdp-side
+    // jump on discovery in Cdp.t.sol `test_Q58_*Anchor*`.)
+    // NOTE: `_driveRegistryRate` no longer moves the registry rate on this
+    // branch (settlePayment is not a discovery path since carry-ledger
+    // realization); `test_CdpRate_TracksRegistryAvoidanceUpward` already
+    // fails for that reason on the unmodified base ef15d94.
+    // ================================================================
+
+    function test_Q58_RealRegistry_SeedDoesNotLatchAnchor() public {
+        _wireRegistry();
+        assertFalse(registry.avoidanceRateDiscovered(), "genesis seed is not a discovered rate");
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), GENESIS, "pre-discovery: genesis seed");
+        assertFalse(cdp.adaptiveRateAnchored(ATOM), "seed must not consume the launch anchor");
+
+        skip(30 days);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertFalse(cdp.adaptiveRateAnchored(ATOM), "still unanchored while undiscovered");
+    }
 }

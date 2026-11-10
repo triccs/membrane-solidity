@@ -320,6 +320,11 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     ///         seam hard-reverts when its source reverts (Cdp.sol:5196-5212).
     uint256 private _lastAvoidanceRate;
 
+    /// @notice Q58-B: false until the first complete publication with nonzero
+    ///         selected depth replaces the genesis seed. Read by Cdp to anchor
+    ///         its adaptive rate on the first discovered value.
+    bool public override avoidanceRateDiscovered;
+
     /// @notice Redemption-exposure classification captured at `list()`
     ///         (HP-35): true ⇒ the vault participates in avoidance-rate
     ///         discovery; false ⇒ CDT-denominated (asset()==cdt), excluded
@@ -1377,7 +1382,10 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     }
 
     function _acceptAvoidance(uint256 next, uint256 selected) internal {
-        if (selected != 0) _lastAvoidanceRate = next;
+        if (selected != 0) {
+            _lastAvoidanceRate = next;
+            avoidanceRateDiscovered = true; // Q58-B (stored read, never reverts)
+        }
     }
 
     function _effectiveObligationRate(address vault) internal view returns (uint256 cap) {
