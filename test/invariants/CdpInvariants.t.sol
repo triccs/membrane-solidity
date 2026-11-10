@@ -122,7 +122,6 @@ contract CdpInvariantsTest is Test {
         cp.collateral = address(collateral);
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 0;
         cp.liquidationStatLimit = 100;
@@ -178,7 +177,7 @@ contract CdpInvariantsTest is Test {
         Cdp.Config memory c;
         c.owner = cdp.owner();
         c.governance = cdp.governance();
-        c.liq_fee = cdp.liqFee();
+        c.liq_fee = 0; // Q58: protocol liquidation fee deleted
         c.affiliate_fee_max = cdp.affiliateFeeMax();
         c.liquidation_stat_limit = cdp.liquidationStatLimit();
 

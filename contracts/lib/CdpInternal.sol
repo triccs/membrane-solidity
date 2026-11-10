@@ -524,6 +524,9 @@ library CdpInternal {
     ///         Does not overshoot the destination (rates.rs:97-104).
     ///         Bootstrap: when `currentAdaptiveRate == 0`, jumps to
     ///         destination (rates.rs:71-75).
+    ///         `adjustmentSpeed == 0` disables smoothing: the result is the
+    ///         clamped destination (Q58-A; Rust freezes here, owner-ruled
+    ///         divergence 2026-11-09).
     /// @param  currentAdaptiveRate_  prior rate (DECIMAL_FRACTIONAL/yr).
     /// @param  destinationRate       target rate (DECIMAL_FRACTIONAL/yr).
     /// @param  timeElapsed           seconds since the last refresh.
@@ -550,16 +553,32 @@ library CdpInternal {
         }
         // [/STEP 1]
 
-        // [STEP 2: if no time has elapsed OR speed disabled, no movement.
-        //          Caller should NOT call us with timeElapsed == 0, but we
-        //          defend in depth (idempotent refresh).]
-        if (timeElapsed == 0 || adjustmentSpeed == 0) {
+        // [STEP 2a: speed disabled => NO SMOOTHING: jump to the clamped
+        //           destination, as `Cdp` documents for adjustmentSpeed = 0.
+        //           REMEDIATION (Q58-A, owner 2026-11-09): this branch used to
+        //           FREEZE the rate at k = 0 (the opposite of the documented
+        //           semantics). PORT divergence from Rust rates.rs, which also
+        //           freezes; owner-ruled. Regression:
+        //           `test_Q58_AdjustmentSpeedZero_JumpsToDestination`; class
+        //           detector `testFuzz_Q58_AdaptiveSmoothRate_DocumentedBranches`.]
+        if (adjustmentSpeed == 0) {
+            newRate = destinationRate;
+            if (newRate < minAdaptiveRate) newRate = minAdaptiveRate;
+            if (newRate > maxAdaptiveRate) newRate = maxAdaptiveRate;
+            return newRate;
+        }
+        // [/STEP 2a]
+
+        // [STEP 2b: no time elapsed => no movement. Caller should NOT call
+        //           us with timeElapsed == 0, but we defend in depth
+        //           (idempotent refresh).]
+        if (timeElapsed == 0) {
             newRate = currentAdaptiveRate_;
             if (newRate < minAdaptiveRate) newRate = minAdaptiveRate;
             if (newRate > maxAdaptiveRate) newRate = maxAdaptiveRate;
             return newRate;
         }
-        // [/STEP 2]
+        // [/STEP 2b]
 
         // [STEP 3: normalized error |dest - current| / current. Rust
         //          rates.rs:78-86. The `errNegative` flag tells the

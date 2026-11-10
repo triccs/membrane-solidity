@@ -215,4 +215,41 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         // And the registry destination stayed put (held-last) through the loop.
         assertEq(registry.avoidanceRate(), target, "registry avoidance held-last across the loop");
     }
+
+    // ================================================================
+    // Q58-B — launch anchor on the REAL registry (owner 2026-11-09:
+    // "Launch risk is obviously a no go"). Board Q53: with k = 1/yr the
+    // rate started at the 1 % genesis seed and stayed > 100 bp low for 149
+    // days. Post-fix the first refresh after the registry DISCOVERS a rate
+    // lands exactly on it; later moves are smoothed as before.
+    // ================================================================
+
+    function test_Q58_RealRegistry_FirstDiscoveryAnchorsCdpRate() public {
+        _wireRegistry();
+        assertFalse(registry.avoidanceRateDiscovered(), "genesis seed is not a discovered rate");
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), GENESIS, "pre-discovery: genesis seed");
+
+        skip(60 days);
+        uint256 discovered = _driveRegistryRate(16e18);
+        assertTrue(registry.avoidanceRateDiscovered(), "registry discovered a rate");
+        assertGt(discovered, GENESIS + 1e16, "discovered rate is > 100 bp above the seed");
+
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), discovered, "Cdp anchored on the first discovered rate");
+
+        // Second discovered move is SMOOTHED (k unchanged): strictly between.
+        skip(60 days);
+        uint256 next = _driveRegistryRate(40e18);
+        assertGt(next, discovered, "registry moved again");
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        uint256 r = cdp.currentAdaptiveRate(ATOM);
+        assertGt(r, discovered, "smoothed upward");
+        assertLt(r, next, "smoothing still applies after the anchor");
+    }
 }
