@@ -323,7 +323,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     /// @notice Q58-B: false until the first complete publication with nonzero
     ///         selected depth replaces the genesis seed. Read by Cdp to anchor
     ///         its adaptive rate on the first discovered value.
-    bool private _avoidanceRateDiscovered;
+    bool public override avoidanceRateDiscovered;
 
     /// @notice Redemption-exposure classification captured at `list()`
     ///         (HP-35): true ⇒ the vault participates in avoidance-rate
@@ -958,12 +958,6 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
         return _lastAvoidanceRate;
     }
 
-    /// @inheritdoc IAvoidanceRateSource
-    /// @dev Stored read — never reverts (same shape as `avoidanceRate`).
-    function avoidanceRateDiscovered() external view override returns (bool) {
-        return _avoidanceRateDiscovered;
-    }
-
     /// @notice Last authoritative O=1 ordinary rate. B=1 expiry is evaluated
     ///         from the ledger grace boundary; measured K=1 changes only when
     ///         begin/continue publishes a complete refresh. Partial pages never leak.
@@ -1390,7 +1384,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     function _acceptAvoidance(uint256 next, uint256 selected) internal {
         if (selected != 0) {
             _lastAvoidanceRate = next;
-            if (!_avoidanceRateDiscovered) _avoidanceRateDiscovered = true;
+            avoidanceRateDiscovered = true; // Q58-B (stored read, never reverts)
         }
     }
 
