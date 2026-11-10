@@ -218,13 +218,20 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
 
     // ================================================================
     // Q58-B — launch anchor on the REAL registry (owner 2026-11-09:
-    // "Launch risk is obviously a no go"). Board Q53: with k = 1/yr the
-    // rate started at the 1 % genesis seed and stayed > 100 bp low for 149
-    // days. Post-fix the first refresh after the registry DISCOVERS a rate
-    // lands exactly on it; later moves are smoothed as before.
+    // "Launch risk is obviously a no go"). Before discovery the registry
+    // reports the genesis seed with `avoidanceRateDiscovered() == false`, so
+    // the Cdp must NOT latch its anchor on the seed: the first DISCOVERED
+    // rate must still be able to anchor. (The flag flip on a real publication
+    // is pinned in CuratorPhiIntegration
+    // `test_Q58_RealStackPublicationMarksAvoidanceDiscovered`; the Cdp-side
+    // jump on discovery in Cdp.t.sol `test_Q58_*Anchor*`.)
+    // NOTE: `_driveRegistryRate` no longer moves the registry rate on this
+    // branch (settlePayment is not a discovery path since carry-ledger
+    // realization); `test_CdpRate_TracksRegistryAvoidanceUpward` already
+    // fails for that reason on the unmodified base ef15d94.
     // ================================================================
 
-    function test_Q58_RealRegistry_FirstDiscoveryAnchorsCdpRate() public {
+    function test_Q58_RealRegistry_SeedDoesNotLatchAnchor() public {
         _wireRegistry();
         assertFalse(registry.avoidanceRateDiscovered(), "genesis seed is not a discovered rate");
 
@@ -232,24 +239,11 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
         assertEq(cdp.currentAdaptiveRate(ATOM), GENESIS, "pre-discovery: genesis seed");
+        assertFalse(cdp.adaptiveRateAnchored(ATOM), "seed must not consume the launch anchor");
 
-        skip(60 days);
-        uint256 discovered = _driveRegistryRate(16e18);
-        assertTrue(registry.avoidanceRateDiscovered(), "registry discovered a rate");
-        assertGt(discovered, GENESIS + 1e16, "discovered rate is > 100 bp above the seed");
-
+        skip(30 days);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), discovered, "Cdp anchored on the first discovered rate");
-
-        // Second discovered move is SMOOTHED (k unchanged): strictly between.
-        skip(60 days);
-        uint256 next = _driveRegistryRate(40e18);
-        assertGt(next, discovered, "registry moved again");
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, 1e18);
-        uint256 r = cdp.currentAdaptiveRate(ATOM);
-        assertGt(r, discovered, "smoothed upward");
-        assertLt(r, next, "smoothing still applies after the anchor");
+        assertFalse(cdp.adaptiveRateAnchored(ATOM), "still unanchored while undiscovered");
     }
 }

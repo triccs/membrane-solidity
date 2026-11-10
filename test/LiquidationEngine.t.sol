@@ -1408,26 +1408,24 @@ contract LiquidationEngineTest is Test {
 
         // Math walk-through with price=2e18 (rebased ramp, see previous test):
         //   callerRate    = (1e18 - 88e16) / 1e18 = 12e16
-        //   protocolRate  = 5e16
+        //   (no protocol rate — Q58)
         //   repayValue    = 1e18 * 60e18 / 1e18 = 60e18
         //   assetValue    = ratio * repayValue / 1e18 = 1e18 * 60e18 / 1e18 = 60e18
         //   callerFeeVal  = 12e16 * 60e18 / 1e18 = 7.2e18
         //   callerFeeColl = 7.2e18 * 1e18 / 2e18 = 3.6e18   ← KEY assertion
-        //   protoFeeVal   = 5e16 * 60e18 / 1e18 = 3e18
-        //   protoFeeColl  = 3e18  * 1e18 / 2e18 = 1.5e18 = 15e17
         //
-        // The buggy port (LE-D-08) would have passed 7.2e18 / 3e18 unchanged
-        // (the value-space amounts), NOT 3.6e18 / 1.5e18.
+        // The buggy port (LE-D-08) would have passed 7.2e18 unchanged
+        // (the value-space amount), NOT 3.6e18.
         uint256 expCallerColl = 3.6e18;
-        uint256 expProtoColl = 15e17;
 
         // First pullFee call is the caller leg.
         (,, , uint256 amt0,) = ext.calls(0);
         assertEq(amt0, expCallerColl, "caller fee converted to collateral units (value / price)");
 
-        // Second pullFee call is the protocol leg.
-        (,, , uint256 amt1,) = ext.calls(1);
-        assertEq(amt1, expProtoColl, "protocol fee converted to collateral units");
+        // Q58: the second pullFee call is the Step-4 queue seizure, not a
+        // protocol fee leg (deleted).
+        (,, , , address r1) = ext.calls(1);
+        assertEq(r1, address(lq), "second pull is the queue seizure (no protocol leg)");
     }
 
     // -----------------------------------------------------------------
@@ -1472,8 +1470,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        // Fee debits at price=1e18: caller = 12e18, proto = 3e18; total = 15e18.
-        // Post-fee collateral in the lockbox = 100 - 15 = 85e18 (worth 85e18).
+        // Fee debit at price=1e18: caller = 7.2e18 (Q58: no protocol leg).
+        // Post-fee collateral in the lockbox = 100 - 7.2 = 92.8e18 (pre-Q58: 85e18 with a 5 % protocol leg).
         //
         // REGRESSION (C3): the engine must seize ONLY the collateral worth the
         // CDT it will actually repay — min(maxAmount, supply). Here the CDT
@@ -1483,7 +1481,7 @@ contract LiquidationEngineTest is Test {
         // all of it for only 60e18 of CDT (25e18 collateral windfall to bidders
         // + fictitious bad debt). That old behavior asserted `== 85e18` here.
         uint256 repayTarget = 60e18;
-        uint256 postFeeColl = 100e18 - (12e18 + 3e18); // 85e18
+        uint256 postFeeColl = 100e18 - 7.2e18; // 92.8e18
         uint256 expSeize = 60e18; // = repayTarget worth of collateral @ price 1:1
         assertLt(expSeize, postFeeColl, "C3: seizure strictly below full post-fee collateral");
 
@@ -1565,14 +1563,14 @@ contract LiquidationEngineTest is Test {
         //   repayValue    = creditPrice * repayTarget = 200e18 (seize-all,
         //                   collateral value 200 == debt 200)
         //   callerFeeColl = (12e16 * 200) / price 2 = 12e18
-        //   protoFeeColl  = (5e16  * 200) / price 2 =  5e18
-        //   sentAmount    = posAmount - totalFee = 100e18 - 17e18 = 83e18
+        //   (no protocol fee — Q58; pre-Q58 a 5 % leg took 5e18 more)
+        //   sentAmount    = posAmount - callerFee = 100e18 - 12e18 = 88e18
         //   maxAmount     = sentAmount * cAssetPrices[i] / creditPrice
-        //                 = 83e18 * 2e18 / 1e18 = 166e18  (< repayTarget 200, so uncapped)
-        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 83e18.
+        //                 = 88e18 * 2e18 / 1e18 = 176e18  (< repayTarget 200, so uncapped)
+        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 88e18.
         // The fixed code passes maxAmount = 2 × sentAmount (CDT-equivalent).
-        uint256 expSent = 83e18;
-        uint256 expMax = 166e18; // 2 × 83e18
+        uint256 expSent = 88e18;
+        uint256 expMax = 176e18; // 2 × 88e18
 
         assertEq(lqTracker.liqArgsLength(), 1, "exactly one queue.liquidate call");
         (bytes32 asset, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);

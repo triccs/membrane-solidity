@@ -407,6 +407,15 @@ These theorems are language-agnostic — they apply equally to the Rust source a
 
 **Lean toolchain**: `leanprover/lean4:v4.13.0` (pinned in [lean-toolchain](lean/lean-toolchain)).
 
+## Floor-loan guarantor invariants (pre-code, 2026-11-09)
+
+`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the guarantor rules FG-1 … FG-11
+(owner instruction 2026-11-09, board Q58). Executable predicates:
+`contracts/invariants/FloorGuarantorInvariants.sol`; two-sided tests:
+`test/invariants/FloorGuarantorInvariants.t.sol`. No floor-loan code exists yet. Any floor,
+guarantor, bucket or auction code MUST satisfy every FG rule and call the predicates;
+a design that breaks one needs a new dated owner ruling first.
+
 ## Open spec questions
 
 See `OPEN_QUESTIONS.md` for unresolved design decisions that gate certain invariants:
