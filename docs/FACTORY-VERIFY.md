@@ -30,6 +30,11 @@ certora, quint or halmos, plus path and symbol) and `note`.
   `audit/guards-baseline.json`: the unguarded count must not rise, and the total must not
   fall. When you lower the unguarded count, run `--update-baseline` to lock it in.
 - A new finding that has no guard yet goes in as `unguarded`. Do not invent a guard.
+- A listed guard must fail if the fix is reverted. If it only pins part of the fix, say
+  PARTIAL in the note. If it pins none of it, move the row to `unguarded`. That
+  correction, and newly added unguarded findings, are the only reasons the unguarded
+  count may rise. Re-baseline with `--update-baseline` and name each row in the commit
+  message.
 - Port-only design intent is `by-design`, never `unguarded`. See
   `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`.
 - Ids: `CDP-C-1`, `LQ-3`, `A07-H2` (from `artifacts-2026-07/01-FINDINGS.md`), `REG-Bug09`
