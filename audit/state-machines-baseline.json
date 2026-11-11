@@ -1,0 +1,9 @@
+{
+  "uncovered": [
+    "CreditPriceSource@contracts/Cdp.sol",
+    "IntentMode@contracts/interfaces/IDeploymentVault.sol",
+    "InvariantId@contracts/invariants/Invariants.sol",
+    "MbrnIntentKind@contracts/Acquisition.sol",
+    "TemplateKind@contracts/oracle/OracleTemplateFactory.sol"
+  ]
+}

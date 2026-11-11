@@ -27,3 +27,6 @@ snapshots/
 # The board lives in triccs/membrane-board (owner ruling 2026-10-06). On the Mac,
 # the repo-root AGENT_BOARD.md is a machine-local symlink to that clone.
 /AGENT_BOARD.md
+
+# evidence packets written by scripts/verify.sh (regenerated every run)
+verification/
