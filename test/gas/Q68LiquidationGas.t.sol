@@ -14,12 +14,13 @@ import {LiqQueue} from "../../contracts/LiqQueue.sol";
 contract Q68LiquidationGasTest is Q68E2EFixture {
     uint256 internal constant LINE = 8_000_000;
 
+    /// The built grid: 10 bp steps below 1 %, then 1 % steps. 30 % is slot 39.
     function _slot(uint256 bp) internal pure override returns (uint256) {
-        return bp / 100;
+        return bp < 100 ? bp / 10 : 9 + bp / 100;
     }
 
     function _maxSlot() internal pure override returns (uint256) {
-        return 30;
+        return 39;
     }
 
     /// 1,144k ATOM, 772.2k CDT debt, price 0.93: the repay target is ~179.9k CDT.

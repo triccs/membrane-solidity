@@ -272,10 +272,28 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     // Constants — qnt:32-35
     // =================================================================
 
-    /// @notice qnt:32 — `MIN_PREMIUM = 1`.
+    // -----------------------------------------------------------------
+    // Q68 — THE PREMIUM GRID (PORT-ONLY; the Rust queue has 1 % steps).
+    // A "premium" argument, field or event value in this contract is a SLOT
+    // INDEX, not a percent. The rate of a slot is `premiumOf(slot)`:
+    //   slots 0..9   ->  0, 10, 20, .. 90 bp   (10 bp steps below 1 %)
+    //   slot  10+k   ->  (1 + k) %              (1 % steps from 1 %)
+    // so 30 % is slot 39 and the 50 % ceiling is slot 59. Fine steps stop at
+    // 1 % because above it standing bids fragment over more slots and the
+    // extra keeper gas exceeds the borrower saving (membrane-board Q62, Q68).
+    // -----------------------------------------------------------------
+    /// @notice Slots below 1 % (10 bp apart).
+    uint256 public constant FINE_SLOTS = 10;
+    /// @notice qnt:32 — lowest allowed `maxPremium` (a slot index).
     uint256 public constant MIN_PREMIUM = 1;
-    /// @notice qnt:33 — `MAX_PREMIUM = 50`.
-    uint256 public constant MAX_PREMIUM = 50;
+    /// @notice qnt:33 — highest allowed `maxPremium`: slot 59 = 50 %
+    ///         (Rust `MAX_PREMIUM = 50`, in the grid's slot units).
+    uint256 public constant MAX_PREMIUM = 59;
+
+    /// @notice The premium of slot `slot` as a WAD fraction (1e16 = 1 %).
+    function premiumOf(uint256 slot) public pure returns (uint256) {
+        return slot < FINE_SLOTS ? slot * 1e15 : (slot - (FINE_SLOTS - 1)) * 1e16;
+    }
     /// @notice qnt:34 — `MIN_BID_THRESHOLD = 1_000_000`.
     /// @dev    PORT NOTE (LQ-D-06): inherited from Quint's unitless
     ///         integer model. At 18-decimal CDT this floor is
@@ -1169,7 +1187,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             // qnt:275 — productSnapshot init at DECIMAL_ONE.
             s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
             // qnt:273 — liq_premium == Decimal::percent(p).
-            s.liqPremium = p * 1e16;
+            s.liqPremium = premiumOf(p);
             s.lastTotal = uint64(block.timestamp);
         }
 
@@ -1206,7 +1224,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                 for (uint256 p = q.maxPremium + 1; p <= maxPremium_; ++p) {
                     PremiumSlot storage s = slots[bidFor][p];
                     s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
-                    s.liqPremium = p * 1e16;
+                    s.liqPremium = premiumOf(p);
                     s.lastTotal = uint64(block.timestamp);
                 }
             }

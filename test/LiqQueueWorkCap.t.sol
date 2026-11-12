@@ -280,4 +280,33 @@ contract LiqQueueWorkCapTest is Test {
         assertEq(waiting0 - waiting1, 2, "PROMOTE_MAX promotions");
         assertEq(active1 - active0, 2);
     }
+
+    // ------------------------------------------------------------------ the grid
+
+    /// 10 bp steps below 1 %, 1 % steps from 1 %: 30 % is slot 39, 50 % is slot 59.
+    function test_grid_premiumOf() public view {
+        assertEq(q.premiumOf(0), 0);
+        assertEq(q.premiumOf(1), 1e15, "slot 1 = 10 bp");
+        assertEq(q.premiumOf(9), 9e15, "slot 9 = 90 bp");
+        assertEq(q.premiumOf(10), 1e16, "slot 10 = 1 %");
+        assertEq(q.premiumOf(11), 2e16, "slot 11 = 2 %");
+        assertEq(q.premiumOf(39), 30e16, "slot 39 = 30 %");
+        assertEq(q.premiumOf(q.MAX_PREMIUM()), 50e16, "the ceiling is 50 %");
+        for (uint256 p = 0; p < q.MAX_PREMIUM(); ++p) {
+            assertLt(q.premiumOf(p), q.premiumOf(p + 1), "the grid must rise strictly");
+        }
+    }
+
+    /// The ceiling is a slot index: 59 is accepted, 60 is not.
+    function test_grid_maxPremiumIsASlotIndex() public {
+        vm.startPrank(OWNER);
+        q.addQueue(bytes32("WETH"), 59, 1e24, IERC20(address(coll)));
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 60, 1, 59));
+        q.addQueue(bytes32("WBTC"), 60, 1e24, IERC20(address(coll)));
+        vm.stopPrank();
+        (address u,) = _bid(9, MIN);
+        u;
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumAboveMax.selector, 31, 30));
+        q.submitBid(ATOM, 31, MIN, address(0));
+    }
 }
