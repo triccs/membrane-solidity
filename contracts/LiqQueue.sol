@@ -414,6 +414,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///         depositor and is claimed through `claimLiquidations`.
     struct _VirtualWalk {
         bool active;
+        // H6: the collateral sent for this call, the fill's value at the
+        // oracle price (CDT), and the collateral allocated so far.
+        uint256 sent;
+        uint256 gross;
+        uint256 allocated;
         uint256 potBudget;
         uint256[] drawn;
         /// @notice HP-50 — the same, for the DIRECT-DEPOSITOR (PHY) leg, whose
@@ -1507,10 +1512,25 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // [/STEP 3b]
 
         // [STEP 4: walk slots ascending.]
-        uint256 supply = _totalBidSupply(asset, q.maxPremium) + _legSupply(asset, q.maxPremium, vw);
         // Q68: the slots that hold a leg bid. Only those cost a registry call.
         uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
-        uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
+        // H6: plan the walk first. `wantTotal` is the CDT this call consumes
+        // (depth- and work-bounded) and `gross` is that fill valued at each
+        // slot's own price, `consumed / (1 - premium)`. The sent collateral is
+        // then split over the slots by their share of `gross`, so a bid at a
+        // higher premium receives more collateral per CDT — the premium now
+        // SETS the price (it was written and never read).
+        uint256 wantTotal;
+        uint256 gross;
+        {
+            _VirtualWalk memory plan;
+            plan.active = vw.active;
+            plan.potBudget = vw.potBudget;
+            plan.phyBudget = vw.phyBudget;
+            (wantTotal, gross,,) = _reach(asset, maxAmount, type(uint256).max, WALK_WORK_BUDGET, plan);
+        }
+        vw.sent = sentAmount;
+        vw.gross = gross;
         // N4: the "nothing to consume" case no longer has its OWN refund +
         // early return. It falls through with `collateralAllocated == 0`, so
         // STEP 6's residue refund (`sentAmount - 0`) IS that refund, byte for
@@ -1531,11 +1551,12 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
                 uint256 p = _lsb(m);
                 vw.active = ((legM >> p) & 1) != 0;
                 (uint256 consume, uint256 slotCollateral, uint256 used, bool stop) =
-                    _walkSlot(asset, p, sentAmount, wantTotal, cdtBudget, vw, work);
+                    _walkSlot(asset, p, cdtBudget, vw, work);
                 work -= used;
                 cdtConsumed += consume;
                 cdtBudget -= consume;
                 collateralAllocated += slotCollateral;
+                vw.allocated = collateralAllocated;
                 if (stop) break;
             }
         }
@@ -1766,43 +1787,79 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     ///         shared over a position's assets, then asks `liquidate` for
     ///         exactly `cdt`. Waiting bids are not counted: `liquidate` may
     ///         promote some, which only adds depth at the same work.
-    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 work)
+    /// @dev    H6: `gross` is the collateral the fill costs, in CDT at the
+    ///         oracle price: Σ over slots of `consumed / (1 - premiumOf(slot))`.
+    ///         A bid at premium π buys collateral at `oracle × (1 - π)` (Rust
+    ///         `bid.rs:607-608`). `maxGross` is the collateral the position can
+    ///         give, in the same unit; the fill stops when it is used up.
+    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work)
         external
         view
-        returns (uint256 cdt, uint256 used, bool capped)
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
     {
-        Queue storage q = queues[asset];
-        if (!q.exists) revert UnknownQueue(asset);
-        _VirtualWalk memory vw = _walk();
-        uint256 left = work;
+        if (!queues[asset].exists) revert UnknownQueue(asset);
+        return _reach(asset, maxAmount, maxGross, work, _walk());
+    }
+
+    /// @dev The plan `liquidate` executes: same slots, same order, same work.
+    ///      `vw` is consumed (its budgets are spent down) — pass a copy.
+    function _reach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work, _VirtualWalk memory vw)
+        internal
+        view
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
+    {
         uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
-        for (uint256 m = _inRange(slotMask[asset] | legM, q.maxPremium); m != 0 && cdt < maxAmount; m &= m - 1) {
+        for (
+            uint256 m = _inRange(slotMask[asset] | legM, queues[asset].maxPremium);
+            m != 0 && cdt < maxAmount && gross < maxGross;
+            m &= m - 1
+        ) {
             uint256 p = _lsb(m);
-            (uint256 d, uint256 wE) = _slotPlan(slots[asset][p]);
-            if (wE > left) return (cdt, work - left, true);
-            left -= wE;
-            bool more;
-            if (((legM >> p) & 1) != 0) {
-                uint256 v;
-                uint256 ph;
-                uint256 wl;
-                (v, ph, wl, more) = lqRegistry.legPlan(asset, p, vw.potBudget, vw.phyBudget, left);
-                left -= wl;
-                uint256 all = d + v + ph;
-                uint256 c = all < maxAmount - cdt ? all : maxAmount - cdt;
-                if (all != 0) {
-                    // The two global budgets fall by each leg's pro-rata share.
-                    vw.potBudget -= OZMath.mulDiv(c, v, all);
-                    vw.phyBudget -= OZMath.mulDiv(c, ph, all);
-                }
-                d = c;
-            } else if (d > maxAmount - cdt) {
-                d = maxAmount - cdt;
-            }
-            cdt += d;
-            if (more) return (cdt, work - left, cdt < maxAmount);
+            vw.active = ((legM >> p) & 1) != 0;
+            (uint256 c, uint256 g, uint256 w, uint8 stop) =
+                _reachSlot(asset, p, maxAmount - cdt, maxGross - gross, work - used, vw);
+            cdt += c;
+            gross += g;
+            used += w;
+            if (stop == 2) return (cdt, gross, used, true);
+            if (stop == 1) return (cdt, gross, used, cdt < maxAmount && gross < maxGross);
         }
-        used = work - left;
+    }
+
+    /// @dev ONE slot of the plan. `stop`: 0 go on, 1 a leg of this slot did not
+    ///      fit the work allowance, 2 the slot itself did not fit.
+    function _reachSlot(bytes32 asset, uint256 p, uint256 capCdt, uint256 capGross, uint256 left, _VirtualWalk memory vw)
+        internal
+        view
+        returns (uint256 c, uint256 g, uint256 w, uint8 stop)
+    {
+        uint256 d;
+        (d, w) = _slotPlan(slots[asset][p]);
+        if (w > left) return (0, 0, 0, 2);
+        uint256 v;
+        uint256 ph;
+        if (vw.active) {
+            uint256 wl;
+            bool more;
+            (v, ph, wl, more) = lqRegistry.legPlan(asset, p, vw.potBudget, vw.phyBudget, left - w);
+            w += wl;
+            if (more) stop = 1;
+        }
+        uint256 all = d + v + ph;
+        if (all == 0) return (0, 0, w, stop);
+        c = all < capCdt ? all : capCdt;
+        // H6: this slot's bids pay `1 - premium` per unit of collateral value.
+        uint256 k = 1e18 - premiumOf(p);
+        g = OZMath.mulDiv(c, 1e18, k);
+        if (g > capGross) {
+            // The position's collateral runs out inside this slot.
+            g = capGross;
+            c = OZMath.mulDiv(g, k, 1e18);
+            stop = 0;
+        }
+        // The two global budgets fall by each leg's pro-rata share.
+        vw.potBudget -= OZMath.mulDiv(c, v, all);
+        vw.phyBudget -= OZMath.mulDiv(c, ph, all);
     }
 
     function _walk() internal view returns (_VirtualWalk memory vw) {
@@ -2308,8 +2365,6 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     function _walkSlot(
         bytes32 asset,
         uint256 p,
-        uint256 sentAmount,
-        uint256 wantTotal,
         uint256 cdtBudget,
         _VirtualWalk memory vw,
         uint256 work
@@ -2332,12 +2387,16 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
             return (0, 0, used, stop);
         }
 
-        // Pro-rata collateral allocation: `sentAmount * consume / wantTotal`,
-        // floored (OZ mulDiv default-floor; matches qnt:170).
-        // OG_LIQUITY_REF: Liquity StabilityPool `_computeLiquidationGains`
-        //                 pro-rates the offered collateral over the
-        //                 consumed deposit principal.
-        slotCollateral = OZMath.mulDiv(sentAmount, consume, wantTotal);
+        // H6 — the slot's PRICE. The engine sent `vw.sent` collateral for a
+        // fill worth `vw.gross` CDT at the oracle price. A bid at premium π
+        // buys at `oracle × (1 - π)` (Rust `bid.rs:607-608`), so this slot's
+        // fill is worth `consume / (1 - premiumOf(p))` and receives that share
+        // of what was sent — floored (pro-protocol), and never more than is
+        // left. Within the slot the P/S attribution below is unchanged: every
+        // capital source in a slot gets the same price.
+        slotCollateral =
+            OZMath.mulDiv(vw.sent, OZMath.mulDiv(consume, 1e18, 1e18 - premiumOf(p)), vw.gross);
+        if (slotCollateral > vw.sent - vw.allocated) slotCollateral = vw.sent - vw.allocated;
 
         // [The slot's collateral splits at the SAME rate the CDT did —
         //  collateral-per-CDT is identical for all three capital sources in

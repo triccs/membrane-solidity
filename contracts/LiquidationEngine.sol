@@ -167,11 +167,14 @@ interface IDebtAuctionStarter {
 ///         `liquidate(asset, maxAmount, ..)` call consumes under `work` points,
 ///         `used` is the work it spends, and `capped` is true when the work
 ///         cap, not the depth, stopped it. Implemented by `LiqQueue`.
+///         H6: `gross` is the collateral that fill costs, valued in CDT at the
+///         oracle price (each slot sells at `oracle × (1 - premium)`), and
+///         `maxGross` is the collateral the position can give, same unit.
 interface ILiqQueueReach {
-    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 work)
+    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work)
         external
         view
-        returns (uint256 cdt, uint256 used, bool capped);
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped);
 }
 
 /// @title  LiquidationEngine
@@ -306,6 +309,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // the work budget (empty when the queue has no preview), and whether
         // the work cap stopped it short of the target.
         uint256[] queueReach;
+        // H6: the collateral that reach costs, in CDT at the oracle price.
+        uint256[] queueGross;
         bool queueCapped;
     }
 
@@ -1035,7 +1040,17 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // purpose. Arm a CONTINUATION timer: the CDP reads `hasArmedTimer` and
         // skips its post-op solvency revert (as on the timer lane), and the
         // next call classifies as expired, never as a fresh delay window.
-        if (p.queueCapped && !_lastResult.fullyLiquidated) {
+        // H6: the queue's premium takes collateral the repay target did not
+        // plan for, so a call that MET its target through the queue can still
+        // leave the position above max LTV. That must not revert the call (a
+        // liquidation that cannot land is a stalled liquidation): the next
+        // call re-targets from the new state. Same continuation lane.
+        bool cont = p.queueCapped;
+        if (!cont && p.liqQueueRepayment != 0 && p.totalRepaid >= p.repayTarget && p.totalDebt > p.totalRepaid) {
+            cont = MembraneMath.mulRatio(p.creditPrice, p.totalDebt - p.totalRepaid, MembraneConstants.DECIMAL_FRACTIONAL)
+                > MembraneMath.mulRatio(_collateralValueTotal(p), p.avgMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL);
+        }
+        if (cont && !_lastResult.fullyLiquidated) {
             _timers[_timerKey(owner_, positionId)] = LiquidationTimer({
                 active: true,
                 startTime: uint64(block.timestamp),
@@ -1057,6 +1072,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (q == address(0) || address(feeExtractor) == address(0)) return p;
         uint256 n = p.collateralAssets.length;
         uint256[] memory reach = new uint256[](n);
+        uint256[] memory grossOf = new uint256[](n);
         uint256 need = p.repayTarget > p.totalRepaid ? p.repayTarget - p.totalRepaid : 0;
         uint256 work = QUEUE_WORK_BUDGET;
         uint256 total;
@@ -1067,6 +1083,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             if (p.creditPrice > 0 && i < p.cAssetPrices.length) {
                 maxAmount = MembraneMath.mulRatio(maxAmount, p.cAssetPrices[i], p.creditPrice);
             }
+            // H6: the collateral this asset can give, in CDT at the oracle price.
+            uint256 maxGross = maxAmount;
             if (maxAmount > need) maxAmount = need;
             if (total != 0) {
                 // A further queue call has a fixed cost of its own.
@@ -1076,10 +1094,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 }
                 work -= QUEUE_CALL_WORK;
             }
-            try ILiqQueueReach(q).liquidationReach(p.collateralAssets[i], maxAmount, work) returns (
-                uint256 c, uint256 used, bool cap_
+            try ILiqQueueReach(q).liquidationReach(p.collateralAssets[i], maxAmount, maxGross, work) returns (
+                uint256 c, uint256 g, uint256 used, bool cap_
             ) {
                 reach[i] = c;
+                grossOf[i] = g;
                 total += c;
                 need -= c;
                 work = used >= work ? 0 : work - used;
@@ -1092,6 +1111,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             }
         }
         p.queueReach = reach;
+        p.queueGross = grossOf;
         if (capped && total != 0) {
             p.queueCapped = true;
             p.repayTarget = p.totalRepaid + total;
@@ -1908,18 +1928,43 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     // Q68 (R55): with a preview, the supply for THIS call is the
                     // work-capped reach, so `sentColl` still equals what the
                     // capped walk allocates.
-                    uint256 supply = p.queueReach.length == n
-                        ? p.queueReach[i]
-                        : q.totalBidSupply(p.collateralAssets[i]);
-                    uint256 consumeCdt = maxAmount < supply ? maxAmount : supply;
+                    // H6: the queue's premium SETS the price. `grossCdt` is the
+                    // collateral the fill costs, in CDT at the oracle price:
+                    // each slot sells at `oracle × (1 - premium)`. The plan is
+                    // read again here, AFTER the fee legs left the position,
+                    // bounded by the collateral that is still there.
+                    uint256 consumeCdt;
+                    uint256 grossCdt;
+                    if (p.queueReach.length == n) {
+                        if (p.queueReach[i] == 0) continue; // nothing planned for this asset
+                        if (maxAmount > p.queueReach[i]) maxAmount = p.queueReach[i];
+                        uint256 maxGross = (p.creditPrice > 0 && i < p.cAssetPrices.length)
+                            ? MembraneMath.mulRatio(collAmount, p.cAssetPrices[i], p.creditPrice)
+                            : collAmount;
+                        if (maxAmount == p.queueReach[i] && maxGross >= p.queueGross[i]) {
+                            // The fee legs did not bind: the plan read before
+                            // the fees still holds. No second read.
+                            consumeCdt = maxAmount;
+                            grossCdt = p.queueGross[i];
+                        } else {
+                            (consumeCdt, grossCdt,,) = ILiqQueueReach(address(q)).liquidationReach(
+                                p.collateralAssets[i], maxAmount, maxGross, QUEUE_WORK_BUDGET
+                            );
+                        }
+                    } else {
+                        // Legacy queue without the preview: as-built sizing.
+                        uint256 supply = q.totalBidSupply(p.collateralAssets[i]);
+                        consumeCdt = maxAmount < supply ? maxAmount : supply;
+                        grossCdt = consumeCdt;
+                    }
                     if (consumeCdt == 0) continue; // no bids — leave for sell wall
                     uint256 sentColl;
                     if (p.creditPrice > 0 && i < p.cAssetPrices.length && p.cAssetPrices[i] > 0) {
-                        // Collateral worth `consumeCdt`, floored (pro-protocol).
-                        sentColl = MembraneMath.mulRatio(consumeCdt, p.creditPrice, p.cAssetPrices[i]);
+                        // Collateral worth `grossCdt`, floored (pro-protocol).
+                        sentColl = MembraneMath.mulRatio(grossCdt, p.creditPrice, p.cAssetPrices[i]);
                     } else {
                         // Price==credit fallback (parity with the maxAmount branch).
-                        sentColl = consumeCdt;
+                        sentColl = grossCdt;
                     }
                     if (sentColl > collAmount) sentColl = collAmount;
                     if (sentColl == 0) continue;
@@ -1935,6 +1980,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     }
                     (amountSold, amountReceived) =
                         q.liquidate(p.collateralAssets[i], consumeCdt, sentColl, p.positionOwner);
+                    // LEDGER = CUSTODY (Q68). `sentColl` physically LEFT the
+                    // position. The queue refunds what it did not allocate
+                    // (floor dust per slot, or a leg that under-delivered) to
+                    // THIS engine, not to the position. Debiting only
+                    // `amountSold` left the ledger above the real balance, and
+                    // a later seize-all then asked for more than the custody
+                    // held: the transfer failed and was read as an issuer
+                    // FREEZE, which masks the asset and stalls the liquidation.
+                    // Debit what left. The refund stays here for `sweep`.
+                    amountSold = sentColl;
                 } else {
                     // Accounting-only mode (no extractor wired — Phase C unit
                     // tests): no real collateral moves; preserve legacy shape.

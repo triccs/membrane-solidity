@@ -7,6 +7,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {LiqQueueInvariants} from "../contracts/invariants/LiqQueueInvariants.sol";
 
 /// @title  Q68 (R55) — the work cap of one `LiqQueue.liquidate` call.
 /// @notice Escrowed-only queue (no registry), so every number is the queue's
@@ -155,9 +156,10 @@ contract LiqQueueWorkCapTest is Test {
         }
         uint256 perSlot = 8 * MIN;
         uint256 all = 31 * perSlot;
-        (uint256 cdt1, uint256 used, bool capped) = q.liquidationReach(ATOM, all, q.WALK_WORK_BUDGET());
+        (uint256 cdt1,, uint256 used, bool capped) =
+            q.liquidationReach(ATOM, all, type(uint256).max, q.WALK_WORK_BUDGET());
         assertTrue(capped, "31 full slots do not fit one call");
-        assertLe(used, q.WALK_WORK_BUDGET());
+        assertTrue(LiqQueueInvariants.inv_walk_work_bounded(used, q.WALK_WORK_BUDGET()), "LQ_walk_work_bounded");
         assertGt(cdt1, 0);
         assertEq(cdt1 % perSlot, 0, "whole slots only");
 
@@ -229,6 +231,7 @@ contract LiqQueueWorkCapTest is Test {
         uint256 sum;
         for (uint256 p = 0; p <= 30; ++p) {
             (uint256 total,,,,, uint256 active, uint256 waiting) = q.getSlot(ATOM, p);
+            assertTrue(LiqQueueInvariants.inv_slot_mask_covers_records(mask, p, active + waiting), "LQ_slot_mask_covers_records");
             if (active + waiting != 0) {
                 assertTrue((mask >> p) & 1 == 1, "record without a bit");
                 sum += total;
@@ -253,7 +256,7 @@ contract LiqQueueWorkCapTest is Test {
             _bid(slot, amt);
         }
         want = bound(want, 1, 4_000 * MIN);
-        (uint256 cdtReach,,) = q.liquidationReach(ATOM, want, q.WALK_WORK_BUDGET());
+        (uint256 cdtReach,,,) = q.liquidationReach(ATOM, want, type(uint256).max, q.WALK_WORK_BUDGET());
         vm.assume(cdtReach != 0);
         uint256 engineBefore = coll.balanceOf(POSITIONS);
         (uint256 sold, uint256 received) = _liquidate(cdtReach);
@@ -294,6 +297,9 @@ contract LiqQueueWorkCapTest is Test {
         assertEq(q.premiumOf(q.MAX_PREMIUM()), 50e16, "the ceiling is 50 %");
         for (uint256 p = 0; p < q.MAX_PREMIUM(); ++p) {
             assertLt(q.premiumOf(p), q.premiumOf(p + 1), "the grid must rise strictly");
+            assertTrue(
+                LiqQueueInvariants.inv_premium_grid_monotone(q.premiumOf(p), q.premiumOf(p + 1)), "LQ_premium_grid_monotone"
+            );
         }
     }
 
@@ -308,5 +314,46 @@ contract LiqQueueWorkCapTest is Test {
         u;
         vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumAboveMax.selector, 31, 30));
         q.submitBid(ATOM, 31, MIN, address(0));
+    }
+
+    // ------------------------------------------------------------------ H6: the premium sets the price
+
+    /// One slot: sending the collateral `liquidationReach` asks for (`gross`)
+    /// pays the slot exactly `cdt / (1 - premium)`. Two-sided: more would
+    /// over-pay the bidder from the borrower, less would short the bidder.
+    function testFuzz_H6_slotPricedByPremium(uint256 slot, uint256 amount, uint256 want) public {
+        slot = bound(slot, 0, 30);
+        amount = bound(amount, MIN, 1_000_000e18);
+        want = bound(want, 1e12, amount);
+        (address u, uint256 id) = _bid(slot, amount);
+        (uint256 c, uint256 gross,,) = q.liquidationReach(ATOM, want, type(uint256).max, q.WALK_WORK_BUDGET());
+        assertEq(c, want);
+        vm.startPrank(POSITIONS);
+        coll.transfer(address(q), gross);
+        (uint256 sold, uint256 received) = q.liquidate(ATOM, c, gross, address(0));
+        vm.stopPrank();
+        assertEq(received, want);
+        assertTrue(
+            LiqQueueInvariants.inv_slot_priced_by_premium(sold, received, q.premiumOf(slot), 2), "LQ_slot_priced_by_premium"
+        );
+        // and the bidder can claim it
+        uint256[] memory ids = new uint256[](q.getBidLoc(ATOM, id).exists ? 1 : 0);
+        if (ids.length == 1) ids[0] = id;
+        vm.prank(u);
+        q.claimLiquidations(ATOM, ids);
+        assertApproxEqAbs(coll.balanceOf(u), sold, 1e9, "bidder's claim != the slot's collateral");
+    }
+
+    /// Two slots in one walk: the higher premium receives more collateral per CDT.
+    function test_H6_higherPremiumBuysMore() public {
+        _bid(10, 100 * MIN); // 1 %
+        _bid(19, 100 * MIN); // 10 %
+        (uint256 c, uint256 gross,,) = q.liquidationReach(ATOM, 200 * MIN, type(uint256).max, q.WALK_WORK_BUDGET());
+        assertEq(c, 200 * MIN);
+        assertEq(gross, 100 * MIN * 1e18 / 99e16 + 100 * MIN * 1e18 / 90e16);
+        // the position's collateral bounds the fill: half the gross -> less CDT
+        (uint256 cHalf, uint256 gHalf,,) = q.liquidationReach(ATOM, 200 * MIN, gross / 2, q.WALK_WORK_BUDGET());
+        assertEq(gHalf, gross / 2, "the collateral bound is used in full");
+        assertLt(cHalf, 100 * MIN + 1 + 100 * MIN / 2, "CDT is bounded by the collateral at the slot prices");
     }
 }

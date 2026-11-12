@@ -31,7 +31,7 @@ library LiqQueueInvariants {
 
     uint256 internal constant MAX_PREMIUM_HARD_CAP = 1e18;        // 100%
     uint256 internal constant MAX_BID_THRESHOLD = 1e30;
-    uint256 internal constant SLOT_MULTIPLIER = 100;              // 1 slot per 1% premium
+    uint256 internal constant SLOT_MULTIPLIER = 100;              // legacy: 1 slot per 1% premium (Q68: see LiqQueue.premiumOf)
 
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
     function inv_max_premium_within_bounds(Config memory c) internal pure returns (bool) {
@@ -106,6 +106,41 @@ library LiqQueueInvariants {
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
     function inv_owner_governance_distinct(Config memory c) internal pure returns (bool) {
         return c.owner != c.governance;
+    }
+
+    // ---------------------------------------------------------------
+    // Q68 (PORT-ONLY; specs/quint/solidity_lift/lq_work_cap.qnt)
+    // ---------------------------------------------------------------
+
+    /// One `liquidate` walk never spends more work than its budget (R55).
+    /// COST: ghost (handler-side) | FAIL-MODE: log
+    function inv_walk_work_bounded(uint256 used, uint256 budget) internal pure returns (bool) {
+        return used <= budget;
+    }
+
+    /// A slot that holds a bid record (active or waiting) has its bitmap bit:
+    /// the bitmap never hides depth.
+    /// COST: ghost (iterates slots) | FAIL-MODE: log
+    function inv_slot_mask_covers_records(uint256 mask, uint256 slot, uint256 records) internal pure returns (bool) {
+        return records == 0 || (mask >> slot) & 1 == 1;
+    }
+
+    /// The premium grid rises strictly with the slot index and stays below 100 %.
+    /// COST: cheap (pure) | FAIL-MODE: log
+    function inv_premium_grid_monotone(uint256 lower, uint256 upper) internal pure returns (bool) {
+        return lower < upper && upper < MAX_PREMIUM_HARD_CAP;
+    }
+
+    /// H6 — a slot's fill is paid `cdt / (1 - premium)` of collateral value,
+    /// to within floor rounding, never more.
+    /// COST: ghost (handler-side) | FAIL-MODE: log
+    function inv_slot_priced_by_premium(uint256 collValue, uint256 cdt, uint256 premium, uint256 dust)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 want = cdt * 1e18 / (1e18 - premium);
+        return collValue <= want && collValue + dust >= want;
     }
 
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert (composite)
