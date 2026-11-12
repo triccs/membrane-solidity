@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {LiqQueue} from "../contracts/LiqQueue.sol";
+import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+
+/// @title  Q68 (R55) — the work cap of one `LiqQueue.liquidate` call.
+/// @notice Escrowed-only queue (no registry), so every number is the queue's
+///         own. Legs are covered end to end in `test/gas/Q68LiquidationGas.t.sol`.
+contract LiqQueueWorkCapTest is Test {
+    LiqQueue internal q;
+    LiquidationEscrow internal esc;
+    MembraneToken internal cdt;
+    MembraneToken internal coll;
+
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant POSITIONS = address(0xC0FFEE);
+    bytes32 internal constant ATOM = bytes32("ATOM");
+    uint256 internal constant MIN = 5e18;
+    uint256 internal seq;
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        cdt = new MembraneToken("CDT", "CDT", OWNER);
+        coll = new MembraneToken("ATOM", "ATOM", OWNER);
+        LiqQueue.Config memory cfg = LiqQueue.Config({
+            positionsContract: POSITIONS,
+            osmosisProxyContract: address(0),
+            waitingPeriod: 60,
+            bidAsset: IERC20(address(0)),
+            minimumBid: MIN,
+            maximumWaitingBids: 100
+        });
+        esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
+        q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
+        esc.setQueue(address(q));
+        vm.startPrank(OWNER);
+        q.initialize(POSITIONS);
+        cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
+        cdt.grantRole(cdt.BURNER_ROLE(), address(q));
+        cdt.grantRole(cdt.BURNER_ROLE(), address(esc));
+        coll.grantRole(coll.MINTER_ROLE(), OWNER);
+        coll.mint(POSITIONS, 1e30);
+        q.addQueue(ATOM, 30, 1e24, IERC20(address(coll)));
+        vm.stopPrank();
+    }
+
+    function _bid(uint256 slot, uint256 amount) internal returns (address u, uint256 id) {
+        u = address(uint160(0xB0000000 + (++seq)));
+        vm.prank(OWNER);
+        cdt.mint(u, amount);
+        vm.prank(u);
+        cdt.approve(address(esc), amount);
+        vm.prank(u);
+        id = q.submitBid(ATOM, slot, amount, address(0));
+    }
+
+    /// The engine's flow: pre-send the collateral, then `liquidate`.
+    function _liquidate(uint256 cdtAmount) internal returns (uint256 sold, uint256 received) {
+        vm.startPrank(POSITIONS);
+        coll.transfer(address(q), cdtAmount);
+        (sold, received) = q.liquidate(ATOM, cdtAmount, cdtAmount, address(0));
+        vm.stopPrank();
+    }
+
+    function _slotTotal(uint256 slot) internal view returns (uint256 total, uint256 active, uint256 epoch) {
+        (total,,, epoch,, active,) = q.getSlot(ATOM, slot);
+    }
+
+    // ------------------------------------------------------------------ drain
+
+    /// A slot with <= 8 bid records still drains in full (records deleted).
+    function test_drain_smallSlotStillDrains() public {
+        for (uint256 i = 0; i < 8; ++i) _bid(0, MIN);
+        (, uint256 received) = _liquidate(8 * MIN);
+        assertEq(received, 8 * MIN);
+        (uint256 total, uint256 active, uint256 epoch) = _slotTotal(0);
+        assertEq(total, 0);
+        assertEq(active, 0, "drained records are deleted");
+        assertEq(epoch, 1, "a full drain bumps the epoch");
+    }
+
+    /// A slot with more than 8 bid records keeps 1 wei back: no O(bids) drain.
+    function test_drain_bigSlotKeepsOneWei() public {
+        for (uint256 i = 0; i < 9; ++i) _bid(0, MIN);
+        _bid(1, 1_000 * MIN);
+        (, uint256 r9) = _liquidate(9 * MIN);
+        assertEq(r9, 9 * MIN, "the next slot fills the 1 wei kept back");
+        (uint256 total, uint256 active, uint256 epoch) = _slotTotal(0);
+        assertEq(total, 1, "1 wei is kept back");
+        assertEq(active, 9, "records stay; owners claim them");
+        assertEq(epoch, 0, "no drain, no epoch bump");
+    }
+
+    function _nearDrainGas(uint256 n) internal returns (uint256 gasUsed) {
+        for (uint256 i = 0; i < n; ++i) _bid(0, MIN);
+        _bid(1, 1_000 * MIN);
+        vm.cool(address(q));
+        vm.cool(address(esc));
+        vm.startPrank(POSITIONS);
+        coll.transfer(address(q), n * MIN);
+        uint256 g0 = gasleft();
+        q.liquidate(ATOM, n * MIN, n * MIN, address(0));
+        gasUsed = g0 - gasleft();
+        vm.stopPrank();
+    }
+
+    /// An attacker wants the walk to loop over every record (R55: 201 dust
+    /// bids in one slot cost 12.6M gas as built). The gas of consuming a slot
+    /// must not grow with its record count.
+    function test_drain_gasFlatInRecordCount() public {
+        uint256 snap = vm.snapshotState();
+        uint256 g9 = _nearDrainGas(9);
+        vm.revertToState(snap);
+        uint256 g300 = _nearDrainGas(300);
+        assertLt(g300, g9 + 50_000, "gas must not scale with the record count");
+        assertLt(g300, 1_000_000);
+    }
+
+    /// Every bidder of a near-drained slot is paid: claims sum to the
+    /// collateral the slot was allocated, to within rounding dust.
+    /// Attacker direction: over-claim (sum above the allocation) would steal.
+    function test_drain_bigSlot_claimsConserved() public {
+        address[] memory us = new address[](12);
+        uint256[] memory ids = new uint256[](12);
+        for (uint256 i = 0; i < 12; ++i) (us[i], ids[i]) = _bid(0, MIN * (i + 1));
+        uint256 total = MIN * 78;
+        (uint256 sold, uint256 received) = _liquidate(total);
+        assertEq(received, total - 1, "all but the 1 wei kept back");
+        uint256 paid;
+        for (uint256 i = 0; i < 12; ++i) {
+            uint256[] memory one = new uint256[](1);
+            one[0] = ids[i];
+            uint256 b0 = coll.balanceOf(us[i]);
+            vm.prank(us[i]);
+            q.claimLiquidations(ATOM, one);
+            paid += coll.balanceOf(us[i]) - b0;
+        }
+        assertLe(paid, sold, "claims must not exceed the collateral sold");
+        assertGe(paid + 12 * 1e9, sold, "claims must not lose more than rounding dust");
+    }
+
+    // ------------------------------------------------------------------ the cap
+
+    /// One bid in each of 31 slots: the walk stops at the work cap, and the
+    /// next call resumes at the lowest slot that still holds depth.
+    function test_cap_stopsAndResumes() public {
+        for (uint256 p = 0; p <= 30; ++p) _bid(p, MIN);
+        uint256 all = 31 * MIN;
+        (uint256 cdt1, uint256 used, bool capped) = q.liquidationReach(ATOM, all, q.WALK_WORK_BUDGET());
+        assertTrue(capped, "31 one-bid slots do not fit one call");
+        assertLe(used, q.WALK_WORK_BUDGET());
+        assertGt(cdt1, 0);
+        assertEq(cdt1 % MIN, 0, "whole slots only");
+
+        (, uint256 r1) = _liquidate(all);
+        assertEq(r1, cdt1, "liquidate consumes exactly what the preview said");
+        uint256 first = r1 / MIN;
+        (uint256 tLow,,) = _slotTotal(first - 1);
+        (uint256 tNext,,) = _slotTotal(first);
+        assertEq(tLow, 0, "slots below the stop are consumed");
+        assertEq(tNext, MIN, "the stop slot is untouched");
+
+        (, uint256 r2) = _liquidate(all - r1);
+        assertEq(r1 + r2, all, "two calls finish the liquidation");
+        assertEq(q.totalBidSupply(ATOM), 0);
+    }
+
+    /// The preview never promises more than `liquidate` delivers, and when
+    /// asked for exactly the preview the call consumes it with no residue.
+    /// Attacker direction: a preview above the delivery strands seized
+    /// collateral in the engine.
+    function testFuzz_reach_equalsLiquidate(uint256 seed, uint256 want) public {
+        uint256 n = bound(seed, 1, 60);
+        for (uint256 i = 0; i < n; ++i) {
+            uint256 slot = uint256(keccak256(abi.encode(seed, i))) % 31;
+            uint256 amt = MIN + (uint256(keccak256(abi.encode(seed, i, 1))) % (50 * MIN));
+            _bid(slot, amt);
+        }
+        want = bound(want, 1, 4_000 * MIN);
+        (uint256 cdtReach,,) = q.liquidationReach(ATOM, want, q.WALK_WORK_BUDGET());
+        vm.assume(cdtReach != 0);
+        uint256 engineBefore = coll.balanceOf(POSITIONS);
+        (uint256 sold, uint256 received) = _liquidate(cdtReach);
+        assertEq(received, cdtReach, "exact consumption");
+        // collateral residue refunded to the caller is rounding dust only
+        assertLe(cdtReach - sold, 62, "residue above per-slot rounding dust");
+        assertEq(engineBefore - coll.balanceOf(POSITIONS), sold, "caller is out exactly what was sold");
+    }
+
+    // ------------------------------------------------------------------ promotions
+
+    /// At most 8 waiting bids are promoted per call; the rest stay waiting.
+    function test_promotions_boundedPerCall() public {
+        vm.prank(OWNER);
+        q.updateQueue(ATOM, false, 0, true, 10e18);
+        for (uint256 i = 0; i < 30; ++i) _bid(0, MIN);
+        (,,,,, uint256 active0, uint256 waiting0) = q.getSlot(ATOM, 0);
+        assertEq(active0 + waiting0, 30);
+        assertGt(waiting0, 20);
+        vm.warp(block.timestamp + 61);
+        _bid(5, 100 * MIN);
+        _liquidate(MIN);
+        (,,,,, uint256 active1, uint256 waiting1) = q.getSlot(ATOM, 0);
+        assertEq(waiting0 - waiting1, 4, "PROMOTE_MAX promotions");
+        assertEq(active1 - active0, 4);
+    }
+}

@@ -2386,7 +2386,18 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //         ALSO skip on the timer-only lane: an in-band position sits
         //         above maxLtv by design while the delay timer runs — asserting
         //         solvency would revert the very call that armed the timer.
-        if (p.exists && !frozen && !timerOnlyLane) {
+        //         Q68 (R55): ALSO skip when the engine armed a timer in this
+        //         call. After a real cascade that is only the CONTINUATION
+        //         timer of a work-capped call: the queue repaid part of the
+        //         target and the next call resumes, so the position is left
+        //         above maxLtv on purpose, exactly as on the timer lane.
+        if (
+            p.exists && !frozen && !timerOnlyLane
+                && !(
+                    address(liquidationEngine) != address(0)
+                        && liquidationEngine.hasArmedTimer(positionOwner, positionId)
+                )
+        ) {
             _assertPositionSolventPostOp(p);
         }
 

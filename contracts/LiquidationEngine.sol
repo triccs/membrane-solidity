@@ -162,6 +162,18 @@ interface IDebtAuctionStarter {
     function startMBRNSale(bytes32 asset, uint256 amount) external;
 }
 
+/// @title  ILiqQueueReach
+/// @notice Q68 (R55) — the queue's work-capped preview. `cdt` is what one
+///         `liquidate(asset, maxAmount, ..)` call consumes under `work` points,
+///         `used` is the work it spends, and `capped` is true when the work
+///         cap, not the depth, stopped it. Implemented by `LiqQueue`.
+interface ILiqQueueReach {
+    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 work)
+        external
+        view
+        returns (uint256 cdt, uint256 used, bool capped);
+}
+
 /// @title  LiquidationEngine
 /// @notice Solidity port of `specs/quint/organs/liquidation_engine.qnt`
 ///         (~604 lines). Orchestrates the 9-step liquidation chain as a
@@ -290,6 +302,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool timerStartOnly;
         bool instantMode;
         LiquidationOutcome outcome;
+        // Q68 (R55): per-asset CDT the queue can consume in THIS call under
+        // the work budget (empty when the queue has no preview), and whether
+        // the work cap stopped it short of the target.
+        uint256[] queueReach;
+        bool queueCapped;
     }
 
     /// @notice F1 — the outcome of the most recent `liquidate()` cascade, stashed
@@ -323,6 +340,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool active;
         uint64 startTime;
         address caller;
+        // Q68 (R55): armed by a work-capped call. The NEXT call is the same
+        // liquidation, so it must not wait for a delay window again.
+        bool continuation;
     }
 
     /// @notice qnt:97-103 LiquidationEvent. Capped ring-buffer of recent
@@ -395,6 +415,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         <= 2% of its size. This is what keeps the auction clearing
     ///         in gas crises (2026-08-12 study: crisis waterfall 74%->1.3%).
     uint256 internal constant CHUNK_GAS_MULT = 50;
+
+    /// @notice Q68 (R55) — work points ONE `liquidate` call may spend in the
+    ///         queue, shared over every collateral asset of the position. One
+    ///         point is about 1,000 gas (see `LiqQueue.WALK_WORK_BUDGET`). It
+    ///         keeps a call under half the EIP-7825 per-transaction gas cap.
+    uint256 public constant QUEUE_WORK_BUDGET = 5000;
+    /// @dev Work charged for each queue call after the first (its fixed cost).
+    uint256 internal constant QUEUE_CALL_WORK = 400;
 
     // -----------------------------------------------------------------
     // State (mirrors qnt:108-111)
@@ -566,6 +594,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     );
     event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
+    /// @notice Q68 (R55) — the queue's work cap ended this call before the
+    ///         repay target. The position stays liquidatable; call again.
+    event LiquidationContinues(uint256 indexed positionId, address indexed owner, uint256 debtRepaid);
     event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
     /// @notice REMEDIATION (SC-5 / LTVP-M-02): emitted when a COMPLETED
     ///         liquidation stamps `lastLiquidationTimestampForAsset` for every
@@ -849,7 +880,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         given position. Mirrors qnt:134 `timer_active`.
     function isTimerActive(uint256 positionId, address owner_) external view returns (bool) {
         LiquidationTimer memory t = _timers[_timerKey(owner_, positionId)];
-        if (!t.active) return false;
+        // Q68: a continuation timer is not a delay window.
+        if (!t.active || t.continuation) return false;
         return block.timestamp < uint256(t.startTime) + liquidationDelay;
     }
 
@@ -983,6 +1015,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             return;
         }
 
+        // Q68 (R55): size this call to what the queue can do under the work
+        // budget BEFORE fees are taken, so a capped call pays fees on what it
+        // repays and nothing is charged twice on the next call.
+        p = _queueReach(p);
+
         p = _step9_feeTransfer(p);
         p = _step3_lqQueueTransfer(p);
         p = _step4_lqQueue(p);
@@ -993,6 +1030,73 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         // F1: stash the settlement result for the calling CDP to read.
         _stashLiquidationResult(p);
+
+        // Q68 (R55): a work-capped call leaves debt above the target on
+        // purpose. Arm a CONTINUATION timer: the CDP reads `hasArmedTimer` and
+        // skips its post-op solvency revert (as on the timer lane), and the
+        // next call classifies as expired, never as a fresh delay window.
+        if (p.queueCapped && !_lastResult.fullyLiquidated) {
+            _timers[_timerKey(owner_, positionId)] = LiquidationTimer({
+                active: true,
+                startTime: uint64(block.timestamp),
+                caller: caller_,
+                continuation: true
+            });
+            emit LiquidationContinues(positionId, owner_, p.totalRepaid);
+        }
+    }
+
+    /// @dev Q68 (R55) — ask the queue how much CDT it can consume for each
+    ///      collateral asset under ONE shared work budget. When the cap (not
+    ///      the depth) stops it, narrow `repayTarget` to what this call will
+    ///      repay and mark the call capped: the sell wall is skipped, because
+    ///      queue depth remains for the next call. A queue without the preview
+    ///      (legacy / test doubles) leaves the as-built path untouched.
+    function _queueReach(LiquidationPropagation memory p) internal view returns (LiquidationPropagation memory) {
+        address q = address(liqQueue);
+        if (q == address(0) || address(feeExtractor) == address(0)) return p;
+        uint256 n = p.collateralAssets.length;
+        uint256[] memory reach = new uint256[](n);
+        uint256 need = p.repayTarget > p.totalRepaid ? p.repayTarget - p.totalRepaid : 0;
+        uint256 work = QUEUE_WORK_BUDGET;
+        uint256 total;
+        bool capped;
+        for (uint256 i = 0; i < n && need != 0; ++i) {
+            uint256 maxAmount = p.collateralAmounts[i];
+            if (maxAmount == 0) continue;
+            if (p.creditPrice > 0 && i < p.cAssetPrices.length) {
+                maxAmount = MembraneMath.mulRatio(maxAmount, p.cAssetPrices[i], p.creditPrice);
+            }
+            if (maxAmount > need) maxAmount = need;
+            if (total != 0) {
+                // A further queue call has a fixed cost of its own.
+                if (work <= QUEUE_CALL_WORK) {
+                    capped = true;
+                    break;
+                }
+                work -= QUEUE_CALL_WORK;
+            }
+            try ILiqQueueReach(q).liquidationReach(p.collateralAssets[i], maxAmount, work) returns (
+                uint256 c, uint256 used, bool cap_
+            ) {
+                reach[i] = c;
+                total += c;
+                need -= c;
+                work = used >= work ? 0 : work - used;
+                if (cap_) {
+                    capped = true;
+                    break;
+                }
+            } catch {
+                return p;
+            }
+        }
+        p.queueReach = reach;
+        if (capped && total != 0) {
+            p.queueCapped = true;
+            p.repayTarget = p.totalRepaid + total;
+        }
+        return p;
     }
 
     /// @notice F1 — record the post-cascade outcome for CDP settlement. Builds
@@ -1381,8 +1485,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             emit LiquidationTimerCleared(p.positionId, p.positionOwner);
             hasTimer = false;
         }
-        bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + liquidationDelay;
-        bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + liquidationDelay;
+        // Q68 (R55): a continuation timer is the SAME liquidation resumed after
+        // a work-capped call. It counts as expired at once.
+        bool timerExpired =
+            hasTimer && (t.continuation || block.timestamp >= uint256(t.startTime) + liquidationDelay);
+        bool timerActive_ = hasTimer && !timerExpired;
         if (hasTimer) {
             p.timerStartedAt = t.startTime;
             p.timerStartedAtSet = true;
@@ -1448,7 +1555,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             _timers[key] = LiquidationTimer({
                 active: true,
                 startTime: uint64(block.timestamp),
-                caller: p.caller
+                caller: p.caller,
+                continuation: false
             });
             p.timerStartedAt = uint64(block.timestamp);
             p.timerStartedAtSet = true;
@@ -1797,7 +1905,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     // the CDT budget, so the queue gave away 100% of the
                     // collateral for a fraction of its value. Un-seized
                     // collateral stays in the lockbox for the Step 5 sell wall.
-                    uint256 supply = q.totalBidSupply(p.collateralAssets[i]);
+                    // Q68 (R55): with a preview, the supply for THIS call is the
+                    // work-capped reach, so `sentColl` still equals what the
+                    // capped walk allocates.
+                    uint256 supply = p.queueReach.length == n
+                        ? p.queueReach[i]
+                        : q.totalBidSupply(p.collateralAssets[i]);
                     uint256 consumeCdt = maxAmount < supply ? maxAmount : supply;
                     if (consumeCdt == 0) continue; // no bids — leave for sell wall
                     uint256 sentColl;
@@ -1881,6 +1994,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///      covered totalDebt.
     function _step5_sellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
         if (p.totalRepaid >= p.repayTarget) return p;
+        // Q68 (R55): a work-capped call leaves the rest to the queue on the
+        // next call. Selling it through the wall now would let dust bids
+        // push a borrower off the queue's depth.
+        if (p.queueCapped) return p;
 
         // REAL sell wall: when the collateral extractor (the CDP) is wired, swap
         // leftover collateral → CDT via the CDP's pluggable router and credit the

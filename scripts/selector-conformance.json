@@ -286,6 +286,9 @@
     "ILiqQueueSelfWire": [
       "LiqQueue"
     ],
+    "ILiqQueueReach": [
+      "LiqQueue"
+    ],
     "ILiqQueueView": [
       "LiqQueue"
     ],

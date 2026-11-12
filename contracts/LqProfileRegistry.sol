@@ -993,6 +993,31 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         an O(legs) walk executed per filled bid, so it must be bounded.
     uint256 public constant MAX_LEGS_PER_PRINCIPAL = 8;
 
+    // -----------------------------------------------------------------
+    // Q68 (R55) — WORK WEIGHTS of the leg fill. A pro-rata fill touches EVERY
+    // leg bid it includes, whatever the CDT amount, and the eager cross-leg
+    // patch then touches every OTHER leg of the same principal. The gas is
+    // therefore per OBJECT, not per CDT. One work point is about 1,000 gas,
+    // rounded up from the measured as-built costs (membrane-board
+    // `design/Q68_LQ_BUILD_PREREG.md` §2): a VIRT leg 169k, a PHY leg 108k,
+    // and 54k / 49k more for each other leg of its principal.
+    // The queue passes a work allowance into `legConsume`; a slot whose legs
+    // do not all fit is filled over its FIRST legs only and reports `more`.
+    // -----------------------------------------------------------------
+    uint256 internal constant W_VIRT = 175;
+    uint256 internal constant W_VIRT_X = 56;
+    uint256 internal constant W_PHY = 112;
+    uint256 internal constant W_PHY_X = 50;
+
+    /// @dev Q68 — the leg bids of one kind at one slot that fit a work allowance.
+    struct _Chunk {
+        uint256 depth; // believed depth of the included legs, clamped (seed, budget)
+        uint256 sum; // Σ amount of the included legs, unclamped (pro-rata base)
+        uint256 m; // how many legs are included: bids[0 .. m)
+        uint256 used; // work points the included legs cost
+        bool more; // true iff at least one leg did not fit
+    }
+
     /// @notice Leg bid ids live in a DISJOINT id space from the queue's own
     ///         escrowed bid ids, which start at 1 and increment once per
     ///         `submitBid`. `claimLiquidations` tells the two apart by asking
@@ -1445,6 +1470,54 @@ contract LqProfileRegistry is MembraneAccessControl {
         pDepth = _legDepth(asset, premium, PHY_SLOT_BASE, phyBudget);
     }
 
+    /// @dev Q68 — pick the leading leg bids of ONE kind at ONE slot that fit
+    ///      `work`. Cost of a leg = base + extra × (other legs of its principal),
+    ///      which is the measured shape of `_fillLeg` + `_depleteOtherLegs`.
+    ///      Depth is clamped exactly as `_legDepth` clamps it. A zero `budget`
+    ///      means the kind cannot fill at all, so nothing is included or charged.
+    function _legChunk(bytes32 asset, uint256 premium, uint256 base, uint256 budget, uint256 work)
+        internal
+        view
+        returns (_Chunk memory k)
+    {
+        if (budget == 0) return k;
+        bool virt = base == VIRTUAL_SLOT_BASE;
+        LegBid[] storage bids = legSlots[asset][base + premium].bids;
+        uint256 n = bids.length;
+        for (; k.m < n; ++k.m) {
+            LegBid storage b = bids[k.m];
+            bytes32 src = virt ? _srcKey(b.user, b.trancheAsset, b.junior, false) : _srcKey(b.user, bytes32(0), false, true);
+            uint256 others = principalLegs[src].length;
+            if (others != 0) others -= 1;
+            uint256 c = virt ? W_VIRT + W_VIRT_X * others : W_PHY + W_PHY_X * others;
+            if (k.used + c > work) {
+                k.more = true;
+                break;
+            }
+            k.used += c;
+            k.sum += b.amount;
+        }
+        k.depth = k.sum;
+        if (virt) {
+            uint256 seed = _seedDepthOf(asset, premium);
+            if (seed < k.depth) k.depth = seed;
+        }
+        if (k.depth > budget) k.depth = budget;
+    }
+
+    /// @notice Q68 — what `legConsume` would believe at one slot under a work
+    ///         allowance: the two leg depths, the work they cost, and whether a
+    ///         leg was left out. Read by the queue's `liquidationReach`.
+    function legPlan(bytes32 asset, uint256 premium, uint256 potBudget, uint256 phyBudget, uint256 work)
+        external
+        view
+        returns (uint256 vDepth, uint256 pDepth, uint256 used, bool more)
+    {
+        _Chunk memory v = _legChunk(asset, premium, VIRTUAL_SLOT_BASE, potBudget, work);
+        _Chunk memory ph = _legChunk(asset, premium, PHY_SLOT_BASE, phyBudget, work - v.used);
+        return (v.depth, ph.depth, v.used + ph.used, v.more || ph.more);
+    }
+
     // =================================================================
     // Leg book — the fill
     // =================================================================
@@ -1466,11 +1539,20 @@ contract LqProfileRegistry is MembraneAccessControl {
         uint256 escrowedTotal,
         uint256 cdtBudget,
         uint256 potBudget,
-        uint256 phyBudget
+        uint256 phyBudget,
+        uint256 work
     )
         external
         onlyLiquidator
-        returns (uint256 consume, uint256 nPart, uint256 vFilled, uint256 pFilled, uint256 vRequested)
+        returns (
+            uint256 consume,
+            uint256 nPart,
+            uint256 vFilled,
+            uint256 pFilled,
+            uint256 vRequested,
+            uint256 used,
+            bool more
+        )
     {
         // Open the draw record for the paired `legCredit`.
         delete _drawV;
@@ -1479,10 +1561,17 @@ contract LqProfileRegistry is MembraneAccessControl {
         _drawPremium = premium;
         _drawOpen = true;
 
-        uint256 vDepth = _legDepth(asset, premium, VIRTUAL_SLOT_BASE, potBudget);
-        uint256 pDepth = _legDepth(asset, premium, PHY_SLOT_BASE, phyBudget);
+        // Q68: only the legs that fit `work` take part in this call. VIRT is
+        // planned first, PHY gets what is left. A leg left out reports `more`,
+        // and the queue stops its walk at this slot.
+        _Chunk memory kv = _legChunk(asset, premium, VIRTUAL_SLOT_BASE, potBudget, work);
+        _Chunk memory kp = _legChunk(asset, premium, PHY_SLOT_BASE, phyBudget, work - kv.used);
+        used = kv.used + kp.used;
+        more = kv.more || kp.more;
+        uint256 vDepth = kv.depth;
+        uint256 pDepth = kp.depth;
         uint256 slotDepth = escrowedTotal + vDepth + pDepth;
-        if (slotDepth == 0) return (0, 0, 0, 0, 0);
+        if (slotDepth == 0) return (0, 0, 0, 0, 0, used, more);
 
         uint256 c = slotDepth < cdtBudget ? slotDepth : cdtBudget;
         uint256 vPart = vDepth == 0 ? 0 : OZMath.mulDiv(c, vDepth, slotDepth);
@@ -1506,11 +1595,11 @@ contract LqProfileRegistry is MembraneAccessControl {
 
         // Fill the two legs; a shortfall shrinks the consumption.
         if (vPart != 0) {
-            vFilled = _fillLeg(asset, premium, vPart, VIRTUAL_SLOT_BASE);
+            vFilled = _fillLeg(asset, premium, vPart, VIRTUAL_SLOT_BASE, kv.m, kv.sum);
             if (vFilled < vPart) c -= (vPart - vFilled);
         }
         if (pPart != 0) {
-            pFilled = _fillLeg(asset, premium, pPart, PHY_SLOT_BASE);
+            pFilled = _fillLeg(asset, premium, pPart, PHY_SLOT_BASE, kp.m, kp.sum);
             if (pFilled < pPart) c -= (pPart - pFilled);
         }
         consume = c;
@@ -1534,14 +1623,15 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///      EVERY OTHER LEG is eagerly shrunk by the consumed amount. That is
     ///      the cross-asset core: a WETH fill immediately reduces what the WBTC
     ///      and ATOM queues believe the same capital can honour.
-    function _fillLeg(bytes32 asset, uint256 premium, uint256 want, uint256 base)
+    ///      Q68: the fill runs over the first `n` leg bids only (the chunk the
+    ///      work allowance admitted), pro-rata over THEIR sum `vTotal`. With
+    ///      every leg admitted this is the whole slot, exactly as before.
+    function _fillLeg(bytes32 asset, uint256 premium, uint256 want, uint256 base, uint256 n, uint256 vTotal)
         internal
         returns (uint256 filled)
     {
         bool virt = base == VIRTUAL_SLOT_BASE;
         LegSlot storage vs = legSlots[asset][base + premium];
-        uint256 vTotal = vs.totalBidAmount;
-        uint256 n = vs.bids.length;
 
         uint256[] storage drawn = virt ? _drawV : _drawP;
         for (uint256 i = 0; i < n; ++i) {

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Q68E2EFixture} from "./Q68Fixture.sol";
+import {LiqQueue} from "../../contracts/LiqQueue.sol";
+
+/// @title  Q68 — gas of one liquidation call, end to end, with the work cap.
+/// @notice Real Cdp -> LiquidationEngine -> LiqQueue -> escrow / registry ->
+///         Transmuter. Every adversarial fill must keep ONE call under
+///         8,000,000 gas (half the EIP-7825 per-transaction cap) and the
+///         liquidation must still complete over several calls.
+///         Reported numbers come from `forge test --isolate`; without it the
+///         fixture cools every organ before the measured call.
+contract Q68LiquidationGasTest is Q68E2EFixture {
+    uint256 internal constant LINE = 8_000_000;
+
+    function _slot(uint256 bp) internal pure override returns (uint256) {
+        return bp / 100;
+    }
+
+    function _maxSlot() internal pure override returns (uint256) {
+        return 30;
+    }
+
+    /// 1,144k ATOM, 772.2k CDT debt, price 0.93: the repay target is ~179.9k CDT.
+    function _pos() internal returns (uint256) {
+        return _openUnderwater(1_144_000e18, 772_200e18, 93e16);
+    }
+
+    function _run(string memory name, uint256 maxCalls) internal returns (uint256 calls, uint256 maxGas) {
+        uint256 pid = _pos();
+        uint256 repaid;
+        (calls, maxGas, repaid,) = _liqToEnd(pid, maxCalls);
+        _log(name, maxGas, calls);
+        _log(string.concat(name, "_repaid"), repaid / 1e18, 0);
+        assertLe(maxGas, LINE, "one call over the 8M line");
+        assertFalse(engine.hasArmedTimer(ALICE, pid), "liquidation did not finish");
+        // Finished means solvent: a further call must not liquidate.
+        vm.prank(LIQ);
+        vm.expectRevert();
+        cdp.liquidate(pid, ALICE);
+        // Within 1 % of the as-built single-call repay (179,920 CDT).
+        assertApproxEqRel(repaid, 179_920e18, 1e16, "total repay drifted");
+    }
+
+    function test_gas_S1_oneCall() public {
+        _deployAll();
+        _setupS1();
+        (uint256 calls,) = _run("S1", 1);
+        assertEq(calls, 1);
+    }
+
+    function test_gas_S0_oneCall() public {
+        _deployAll();
+        _escrowBid(_slot(300), 900_000e18);
+        (uint256 calls,) = _run("S0", 1);
+        assertEq(calls, 1);
+    }
+
+    function test_gas_W2_topSlot() public {
+        _deployAll();
+        _escrowBid(_maxSlot(), 900_000e18);
+        (uint256 calls,) = _run("W2", 1);
+        assertEq(calls, 1);
+    }
+
+    /// R55: every slot holds one escrowed bid, one VIRT leg, one PHY leg.
+    function test_gas_R55_multiCall() public {
+        _deployAll();
+        _setupR55();
+        _run("R55", 40);
+    }
+
+    /// W3: the lowest slot at the leg caps, every principal with 8 legs.
+    function test_gas_W3_legCaps() public {
+        _deployAll();
+        for (uint256 j = 0; j < 32; ++j) {
+            _virtLeg(0, MIN_BID, 8);
+            _phyLeg(0, MIN_BID, 8);
+        }
+        _escrowBid(_maxSlot(), 900_000e18);
+        _run("W3", 60);
+    }
+
+    /// W4: 300 dust bids in the lowest slot.
+    function test_gas_W4_dustBids() public {
+        _deployAll();
+        for (uint256 j = 0; j < 300; ++j) _escrowBid(0, MIN_BID);
+        _escrowBid(_maxSlot(), 900_000e18);
+        _run("W4", 10);
+    }
+
+    /// W5: a waiting-bid flood. The threshold is lowered so bids wait.
+    function test_gas_W5_waitingFlood() public {
+        _deployAll();
+        vm.prank(OWNER);
+        queue.updateQueue(ATOM, false, 0, true, 10e18);
+        for (uint256 p = 0; p < 3; ++p) {
+            for (uint256 j = 0; j < 100; ++j) _escrowBid(p, MIN_BID);
+        }
+        vm.prank(OWNER);
+        queue.updateQueue(ATOM, false, 0, true, 1e24);
+        _escrowBid(_maxSlot(), 900_000e18);
+        _run("W5", 60);
+    }
+}
