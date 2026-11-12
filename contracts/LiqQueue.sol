@@ -95,6 +95,11 @@ interface ILqVirtualDepth {
         view
         returns (uint256 vDepth, uint256 pDepth, uint256 used, bool more);
 
+    /// @notice Q68 — the slots of `asset` that hold a VIRT or PHY leg bid
+    ///         (bit p = premium slot p). Exact: set on seat, cleared on the
+    ///         last removal.
+    function legMask(bytes32 asset) external view returns (uint256);
+
     /// @notice A principal's live leg: its registry-local bid id and remaining
     ///         believed depth. `(0, 0)` ⇒ no such leg.
     function legBidOf(address depositor, bytes32 trancheAsset, bool junior, bool phy, bytes32 asset, uint256 premium)
@@ -640,26 +645,58 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     // budget. One work point is about 1,000 gas, rounded up from the
     // measured as-built costs (membrane-board `design/Q68_LQ_BUILD_PREREG.md`).
     //
-    //   * a consumed slot with escrowed depth costs `W_SLOT`, plus `W_BID`
-    //     per bid record up to `DRAIN_MAX` (the most a full drain deletes);
+    //   * a consumed slot with escrowed depth costs `W_SLOT` (~85k measured),
+    //     plus `W_BID` (~47k) per bid record up to `DRAIN_MAX` (the most a
+    //     full drain deletes);
     //   * leg bids cost what `LqProfileRegistry` charges for them;
     //   * a slot that holds more than `DRAIN_MAX` bid records is never fully
     //     drained: its offered depth is `total - 1`, so the O(1) partial draw
     //     serves it whatever its bid count;
-    //   * at most `PROMOTE_MAX` waiting bids are promoted per call.
+    //   * at most `PROMOTE_MAX` waiting bids are promoted per call (~185k
+    //     each, outside the budget, so the preview stays exact).
     //
     // When the next slot does not fit, the walk STOPS (it never skips to a
     // worse premium). Nothing is stored: consumed objects are gone, so the
     // next call resumes at the lowest slot that still holds depth.
     // `liquidationReach` runs the same plan as a view, and the engine sizes
     // its seizure and its fee from it.
+    //
+    // BUDGET: 5,700 points. Measured through the real engine, one call is
+    // about 0.97M gas of fixed cost + 1.02k gas per point + the promotions,
+    // which keeps the worst call near 7.1M: under 8M, half the EIP-7825 cap.
     // -----------------------------------------------------------------
     /// @notice Work points one `liquidate` call may spend.
-    uint256 public constant WALK_WORK_BUDGET = 5000;
-    uint256 internal constant W_SLOT = 135;
-    uint256 internal constant W_BID = 62;
+    uint256 public constant WALK_WORK_BUDGET = 5700;
+    uint256 internal constant W_SLOT = 90;
+    uint256 internal constant W_BID = 50;
     uint256 internal constant DRAIN_MAX = 8;
-    uint256 internal constant PROMOTE_MAX = 4;
+    uint256 internal constant PROMOTE_MAX = 2;
+
+    /// @notice Q68 — NON-EMPTY-SLOT BITMAP. Bit `p` of `slotMask[asset]` is set
+    ///         while slot `p` holds a bid record, active or waiting. Set by
+    ///         `submitBid`; cleared when the last record leaves (`retractBid`,
+    ///         a full drain) and by any walk that finds the slot empty. A stale
+    ///         SET bit costs one read; a slot with a record always has its bit,
+    ///         so the bitmap never hides depth. Every per-slot loop visits set
+    ///         bits only, lowest first: an empty slot costs no gas.
+    mapping(bytes32 => uint256) public slotMask;
+
+    /// @dev Index of the lowest set bit. `m` must be non-zero.
+    function _lsb(uint256 m) internal pure returns (uint256) {
+        unchecked {
+            return OZMath.log2(m & (~m + 1));
+        }
+    }
+
+    /// @dev The set bits of `m` at or below the queue's top slot.
+    function _inRange(uint256 m, uint256 maxPremium_) internal pure returns (uint256) {
+        return m & ((uint256(2) << maxPremium_) - 1);
+    }
+
+    /// @dev Clear slot `p`'s bit once it holds no record at all.
+    function _syncSlotBit(bytes32 asset, uint256 p, PremiumSlot storage s) internal {
+        if (s.bids.length == 0 && s.waitingBids.length == 0) slotMask[asset] &= ~(uint256(1) << p);
+    }
 
 
     // =================================================================
@@ -1230,6 +1267,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         }
 
         bidId = q.currentBidId;
+        slotMask[bidFor] |= uint256(1) << liqPremium_;
 
         Bid memory b;
         b.user = ownerAddr;
@@ -1337,6 +1375,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // [STEP 4: on full retract, remove the bid from its list + index.]
         if (b.amount == 0) {
             _removeBid(bidFor, bidId, loc.waiting, loc.premium, idx);
+            _syncSlotBit(bidFor, loc.premium, s);
         }
         // [/STEP 4]
 
@@ -1422,8 +1461,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         //          first. The rest stay waiting for a later call.
         {
             uint256 promo = PROMOTE_MAX;
-            for (uint256 p = 0; p <= q.maxPremium && promo != 0; ++p) {
-                promo = _processWaitingBids(asset, p, promo);
+            for (uint256 m = _inRange(slotMask[asset], q.maxPremium); m != 0 && promo != 0; m &= m - 1) {
+                promo = _processWaitingBids(asset, _lsb(m), promo);
             }
         }
         // [/STEP 3]
@@ -1451,6 +1490,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
 
         // [STEP 4: walk slots ascending.]
         uint256 supply = _totalBidSupply(asset, q.maxPremium) + _legSupply(asset, q.maxPremium, vw);
+        // Q68: the slots that hold a leg bid. Only those cost a registry call.
+        uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
         uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
         // N4: the "nothing to consume" case no longer has its OWN refund +
         // early return. It falls through with `collateralAllocated == 0`, so
@@ -1467,7 +1508,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         // Q68: the walk spends `work`. A slot that does not fit ends the walk.
         {
             uint256 work = WALK_WORK_BUDGET;
-            for (uint256 p = 0; p <= q.maxPremium && cdtBudget > 0; ++p) {
+            // Q68: visit only the slots that hold a bid record or a leg bid.
+            for (uint256 m = _inRange(slotMask[asset] | legM, q.maxPremium); m != 0 && cdtBudget > 0; m &= m - 1) {
+                uint256 p = _lsb(m);
+                vw.active = ((legM >> p) & 1) != 0;
                 (uint256 consume, uint256 slotCollateral, uint256 used, bool stop) =
                     _walkSlot(asset, p, sentAmount, wantTotal, cdtBudget, vw, work);
                 work -= used;
@@ -1713,12 +1757,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         if (!q.exists) revert UnknownQueue(asset);
         _VirtualWalk memory vw = _walk();
         uint256 left = work;
-        for (uint256 p = 0; p <= q.maxPremium && cdt < maxAmount; ++p) {
+        uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
+        for (uint256 m = _inRange(slotMask[asset] | legM, q.maxPremium); m != 0 && cdt < maxAmount; m &= m - 1) {
+            uint256 p = _lsb(m);
             (uint256 d, uint256 wE) = _slotPlan(slots[asset][p]);
             if (wE > left) return (cdt, work - left, true);
             left -= wE;
             bool more;
-            if (vw.active) {
+            if (((legM >> p) & 1) != 0) {
                 uint256 v;
                 uint256 ph;
                 uint256 wl;
@@ -2215,8 +2261,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
     }
 
     function _totalBidSupply(bytes32 asset, uint256 maxPremium_) internal view returns (uint256 total) {
-        for (uint256 p = 0; p <= maxPremium_; ++p) {
-            total += slots[asset][p].totalBidAmount;
+        for (uint256 m = _inRange(slotMask[asset], maxPremium_); m != 0; m &= m - 1) {
+            total += slots[asset][_lsb(m)].totalBidAmount;
         }
     }
 
@@ -2263,7 +2309,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         used = wE + f.work;
         stop = f.more;
         consume = f.consume;
-        if (consume == 0) return (0, 0, used, stop);
+        if (consume == 0) {
+            _syncSlotBit(asset, p, s);
+            return (0, 0, used, stop);
+        }
 
         // Pro-rata collateral allocation: `sentAmount * consume / wantTotal`,
         // floored (OZ mulDiv default-floor; matches qnt:170).
@@ -2304,6 +2353,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuard, ILiqQueueLiquidate 
         }
 
         emit SlotConsumed(asset, p, consume, slotCollateral);
+        _syncSlotBit(asset, p, s);
     }
 
     /// @dev HP-50 — split ONE premium slot's consumption across the three

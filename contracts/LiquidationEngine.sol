@@ -420,7 +420,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         queue, shared over every collateral asset of the position. One
     ///         point is about 1,000 gas (see `LiqQueue.WALK_WORK_BUDGET`). It
     ///         keeps a call under half the EIP-7825 per-transaction gas cap.
-    uint256 public constant QUEUE_WORK_BUDGET = 5000;
+    uint256 public constant QUEUE_WORK_BUDGET = 5700;
     /// @dev Work charged for each queue call after the first (its fixed cost).
     uint256 internal constant QUEUE_CALL_WORK = 400;
 

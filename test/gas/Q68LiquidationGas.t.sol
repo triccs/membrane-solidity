@@ -43,18 +43,22 @@ contract Q68LiquidationGasTest is Q68E2EFixture {
         assertApproxEqRel(repaid, 179_920e18, 1e16, "total repay drifted");
     }
 
+    /// Typical liquidations finish in one call and cost no more than as built
+    /// (ef15d94, `--isolate`: S1 2,072,663 gas, S0 1,347,955 gas).
     function test_gas_S1_oneCall() public {
         _deployAll();
         _setupS1();
-        (uint256 calls,) = _run("S1", 1);
+        (uint256 calls, uint256 g) = _run("S1", 1);
         assertEq(calls, 1);
+        assertLe(g, 2_072_663, "S1 costs more than as built");
     }
 
     function test_gas_S0_oneCall() public {
         _deployAll();
         _escrowBid(_slot(300), 900_000e18);
-        (uint256 calls,) = _run("S0", 1);
+        (uint256 calls, uint256 g) = _run("S0", 1);
         assertEq(calls, 1);
+        assertLe(g, 1_347_955, "S0 costs more than as built");
     }
 
     function test_gas_W2_topSlot() public {
@@ -102,5 +106,18 @@ contract Q68LiquidationGasTest is Q68E2EFixture {
         queue.updateQueue(ATOM, false, 0, true, 1e24);
         _escrowBid(_maxSlot(), 900_000e18);
         _run("W5", 60);
+    }
+
+    /// W6: R55 and a waiting-bid flood together. Each call promotes waiting
+    /// bids on top of a full work budget.
+    function test_gas_W6_R55PlusWaiting() public {
+        _deployAll();
+        vm.prank(OWNER);
+        queue.updateQueue(ATOM, false, 0, true, 10e18);
+        for (uint256 j = 0; j < 40; ++j) _escrowBid(0, MIN_BID);
+        vm.prank(OWNER);
+        queue.updateQueue(ATOM, false, 0, true, 1e24);
+        _setupR55();
+        _run("W6", 60);
     }
 }

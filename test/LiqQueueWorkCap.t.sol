@@ -147,28 +147,98 @@ contract LiqQueueWorkCapTest is Test {
 
     // ------------------------------------------------------------------ the cap
 
-    /// One bid in each of 31 slots: the walk stops at the work cap, and the
-    /// next call resumes at the lowest slot that still holds depth.
+    /// Eight bids in each of 31 slots: the walk stops at the work cap, and
+    /// the next calls resume at the lowest slot that still holds depth.
     function test_cap_stopsAndResumes() public {
-        for (uint256 p = 0; p <= 30; ++p) _bid(p, MIN);
-        uint256 all = 31 * MIN;
+        for (uint256 p = 0; p <= 30; ++p) {
+            for (uint256 i = 0; i < 8; ++i) _bid(p, MIN);
+        }
+        uint256 perSlot = 8 * MIN;
+        uint256 all = 31 * perSlot;
         (uint256 cdt1, uint256 used, bool capped) = q.liquidationReach(ATOM, all, q.WALK_WORK_BUDGET());
-        assertTrue(capped, "31 one-bid slots do not fit one call");
+        assertTrue(capped, "31 full slots do not fit one call");
         assertLe(used, q.WALK_WORK_BUDGET());
         assertGt(cdt1, 0);
-        assertEq(cdt1 % MIN, 0, "whole slots only");
+        assertEq(cdt1 % perSlot, 0, "whole slots only");
 
         (, uint256 r1) = _liquidate(all);
         assertEq(r1, cdt1, "liquidate consumes exactly what the preview said");
-        uint256 first = r1 / MIN;
+        uint256 first = r1 / perSlot;
         (uint256 tLow,,) = _slotTotal(first - 1);
         (uint256 tNext,,) = _slotTotal(first);
         assertEq(tLow, 0, "slots below the stop are consumed");
-        assertEq(tNext, MIN, "the stop slot is untouched");
+        assertEq(tNext, perSlot, "the stop slot is untouched");
+        assertEq(q.slotMask(ATOM) & ((1 << first) - 1), 0, "consumed slots left the bitmap");
 
-        (, uint256 r2) = _liquidate(all - r1);
-        assertEq(r1 + r2, all, "two calls finish the liquidation");
+        uint256 done = r1;
+        uint256 calls = 1;
+        while (done < all) {
+            (, uint256 r) = _liquidate(all - done);
+            assertGt(r, 0, "every call makes progress");
+            done += r;
+            ++calls;
+        }
+        assertEq(done, all, "the calls finish the liquidation");
+        assertEq(calls, 3, "31 slots at 490 points over a 5,700-point budget");
         assertEq(q.totalBidSupply(ATOM), 0);
+        assertEq(q.slotMask(ATOM), 0);
+    }
+
+    // ------------------------------------------------------------------ the bitmap
+
+    /// The bit follows the records: set on the first bid, kept while any
+    /// record (active or waiting) is left, cleared with the last one.
+    function test_bitmap_tracksRecords() public {
+        assertEq(q.slotMask(ATOM), 0);
+        (address a, uint256 ida) = _bid(3, MIN);
+        (address b, uint256 idb) = _bid(3, MIN);
+        _bid(17, MIN);
+        assertEq(q.slotMask(ATOM), (1 << 3) | (1 << 17));
+        vm.prank(a);
+        q.retractBid(ATOM, ida, 0);
+        assertEq(q.slotMask(ATOM), (1 << 3) | (1 << 17), "one record is left in slot 3");
+        vm.prank(b);
+        q.retractBid(ATOM, idb, 0);
+        assertEq(q.slotMask(ATOM), 1 << 17, "last record left slot 3");
+        _liquidate(MIN);
+        assertEq(q.slotMask(ATOM), 0, "a full drain clears the bit");
+    }
+
+    /// A slot with a record ALWAYS has its bit (the bitmap never hides depth),
+    /// and the masked supply equals the sum over the slots that hold records.
+    /// Attacker direction: a cleared bit over live depth would make bids
+    /// unreachable; a supply above the slot sum would over-seize.
+    function testFuzz_bitmap_neverHidesDepth(uint256 seed) public {
+        uint256 n = bound(seed, 1, 40);
+        address[] memory us = new address[](n);
+        uint256[] memory ids = new uint256[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            (us[i], ids[i]) = _bid(uint256(keccak256(abi.encode(seed, i))) % 31, MIN * (1 + (i % 5)));
+        }
+        for (uint256 i = 0; i < n; ++i) {
+            uint256 r = uint256(keccak256(abi.encode(seed, i, 2))) % 4;
+            if (r == 0) {
+                // A drained bid has no record left: its retract reverts.
+                vm.prank(us[i]);
+                try q.retractBid(ATOM, ids[i], 0) {} catch {}
+            } else if (r == 1) {
+                _liquidate(MIN * (1 + (i % 7)));
+            }
+        }
+        uint256 mask = q.slotMask(ATOM);
+        uint256 sum;
+        for (uint256 p = 0; p <= 30; ++p) {
+            (uint256 total,,,,, uint256 active, uint256 waiting) = q.getSlot(ATOM, p);
+            if (active + waiting != 0) {
+                assertTrue((mask >> p) & 1 == 1, "record without a bit");
+                sum += total;
+            } else {
+                // No record: only floor-rounding dust can be left in the slot
+                // total. No bid can claim it, so the walk must not count it.
+                assertLt(total, 1e6, "depth without a record");
+            }
+        }
+        assertEq(q.escrowedBidSupply(ATOM), sum, "masked supply != sum over slots with records");
     }
 
     /// The preview never promises more than `liquidate` delivers, and when
@@ -195,7 +265,7 @@ contract LiqQueueWorkCapTest is Test {
 
     // ------------------------------------------------------------------ promotions
 
-    /// At most 8 waiting bids are promoted per call; the rest stay waiting.
+    /// At most 2 waiting bids are promoted per call; the rest stay waiting.
     function test_promotions_boundedPerCall() public {
         vm.prank(OWNER);
         q.updateQueue(ATOM, false, 0, true, 10e18);
@@ -207,7 +277,7 @@ contract LiqQueueWorkCapTest is Test {
         _bid(5, 100 * MIN);
         _liquidate(MIN);
         (,,,,, uint256 active1, uint256 waiting1) = q.getSlot(ATOM, 0);
-        assertEq(waiting0 - waiting1, 4, "PROMOTE_MAX promotions");
-        assertEq(active1 - active0, 4);
+        assertEq(waiting0 - waiting1, 2, "PROMOTE_MAX promotions");
+        assertEq(active1 - active0, 2);
     }
 }
