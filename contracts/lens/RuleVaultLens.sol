@@ -13,6 +13,7 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 ///         immutables are the tranche key `trancheShares` re-serves.
 interface ILqBidderVaultLensViews {
     function lowestTier() external view returns (uint256);
+    function lowestPremium() external view returns (uint256);
     function transmuter() external view returns (address);
     function trancheAsset() external view returns (bytes32);
     function junior() external view returns (bool);
@@ -60,14 +61,15 @@ contract RuleVaultLens {
     // -----------------------------------------------------------------
 
     /// @notice Minimum CDT `vault` will accept for a sale valued at
-    ///         `oracleValueCdt`: `value · 100 / (100 + L)` with `L` the
-    ///         vault's immutable `lowestTier` (static ladder — constructor
-    ///         guarantees `L >= 1`). Re-serve of the retired
+    ///         `oracleValueCdt`: `value · WAD / (WAD + L)` with `L` the
+    ///         vault's immutable `lowestPremium`, the rate of its lowest
+    ///         ladder slot (static ladder — constructor guarantees slot >= 1). Re-serve of the retired
     ///         `LqBidderVault.saleFloorFor` (`_attemptSale` re-derives the
     ///         same formula inline on-chain).
     function saleFloorFor(address vault, uint256 oracleValueCdt) external view returns (uint256) {
-        uint256 lowest = ILqBidderVaultLensViews(vault).lowestTier();
-        return Math.mulDiv(oracleValueCdt, 100, 100 + lowest);
+        // Q68: a tier is a queue slot index, not a percent. Use its RATE.
+        uint256 lowest = ILqBidderVaultLensViews(vault).lowestPremium();
+        return Math.mulDiv(oracleValueCdt, 1e18, 1e18 + lowest);
     }
 
     /// @notice `vault`'s tranche share balance on the Transmuter. Re-serve of

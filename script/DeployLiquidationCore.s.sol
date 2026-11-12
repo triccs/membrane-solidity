@@ -59,7 +59,7 @@ contract DeployLiquidationCore is Script {
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
     uint256 internal constant LQ_MIN_BID = 5e18; // 5 CDT (sh "5000000" @ 6dp)
     uint256 internal constant LQ_MAX_WAITING_BIDS = 5000;
-    uint256 internal constant LQ_MAX_PREMIUM = 30; // 30 slots for volatile assets
+    uint256 internal constant LQ_MAX_PREMIUM = 39; // slot 39 = 30 % (Q68 grid: 10 bp steps to 1 %, then 1 %)
     uint256 internal constant LQ_BID_THRESHOLD = 1e24; // bids below this activate immediately (max of [1e6,1e24])
 
     // Oracle (osmosis_deploy.sh:501-547 collateral oracle limits)

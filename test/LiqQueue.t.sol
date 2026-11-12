@@ -267,14 +267,14 @@ contract LiqQueueTest is Test {
 
     function test_AddQueue_RevertsPremiumTooLow() public {
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 50));
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 59));
         q.addQueue(ATOM, 0, 5_000_000, IERC20(address(coll)));
     }
 
     function test_AddQueue_RevertsPremiumTooHigh() public {
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 51, 1, 50));
-        q.addQueue(ATOM, 51, 5_000_000, IERC20(address(coll)));
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 60, 1, 59));
+        q.addQueue(ATOM, 60, 5_000_000, IERC20(address(coll)));
     }
 
     function test_AddQueue_RevertsThresholdTooLow() public {
@@ -366,7 +366,7 @@ contract LiqQueueTest is Test {
     function test_UpdateQueue_RevertsPremiumOutOfRange() public {
         _addQueue();
         vm.prank(OWNER);
-        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 50));
+        vm.expectRevert(abi.encodeWithSelector(LiqQueue.PremiumOutOfRange.selector, 0, 1, 59));
         q.updateQueue(ATOM, true, 0, false, 0);
     }
 
