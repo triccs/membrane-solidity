@@ -132,4 +132,43 @@ contract Q68LiquidationGasTest is Q68E2EFixture {
         _setupR55();
         _run("W6", 80, false);
     }
+
+    // ------------------------------------------------------------------ the caller fee over a capped sequence
+
+    function _feeRun(bool dust) internal returns (uint256 calls, uint256 repaid, uint256 fee) {
+        _deployAll();
+        vm.fee(1 gwei); // gas stipend = 20 CDT x 1 gwei / 5 gwei = 4 CDT per call
+        if (dust) {
+            // 13 slots x (escrowed + VIRT + PHY) at the minimum bid: more than one call's budget.
+            for (uint256 p = 0; p < 13; ++p) {
+                _escrowBid(p, MIN_BID);
+                _virtLeg(p, MIN_BID, 1);
+                _phyLeg(p, MIN_BID, 1);
+            }
+        }
+        _escrowBid(_slot(300), 900_000e18);
+        uint256 pid = _pos();
+        (calls,, repaid, fee) = _liqToEnd(pid, 20);
+        assertFalse(engine.hasArmedTimer(ALICE, pid));
+    }
+
+    /// The Dutch ramp fee is charged once on each repaid CDT. A capped sequence
+    /// may cost the borrower at most one extra gas stipend per forced call
+    /// (prereg B4: single-call fee + 1.25 x forced calls x stipend).
+    /// Attacker direction: a caller who forces extra calls wants the ramp fee
+    /// paid again on the same debt.
+    function test_fee_rampNotChargedTwiceOverACappedSequence() public {
+        uint256 snap = vm.snapshotState();
+        (uint256 calls0, uint256 repaid0, uint256 fee0) = _feeRun(false);
+        vm.revertToState(snap);
+        (uint256 calls1, uint256 repaid1, uint256 fee1) = _feeRun(true);
+        assertEq(calls0, 1, "no dust: one call");
+        assertGt(calls1, 1, "dust: the sequence is capped at least once");
+        uint256 stipendAtom = uint256(4e18) * 1e18 / 93e16; // 4 CDT of ATOM at 0.93
+        _log("fee_single", fee0 / 1e15, repaid0 / 1e18);
+        _log("fee_sequence", fee1 / 1e15, repaid1 / 1e18);
+        _log("fee_calls", calls1, stipendAtom / 1e15);
+        assertLe(fee1, fee0 + (calls1 - calls0) * stipendAtom * 125 / 100, "the capped sequence paid the ramp twice");
+        assertApproxEqRel(repaid1, repaid0, 2e16, "the capped sequence repaid a different amount");
+    }
 }
