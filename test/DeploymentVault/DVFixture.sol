@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
+import {PairedPegOracle} from "../PairedPegOracle.sol";
 import {DeploymentVaultBase} from "../../contracts/vaults/DeploymentVaultBase.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
@@ -71,6 +72,11 @@ contract DVFixture is Test {
             IERC20(address(cdt)),
             IERC20(address(usdc))
         );
+        // T25: DV conversions use the PUBLIC, breaker-gated selector; a pegged
+        // price keeps it open (unwired = closed).
+        PairedPegOracle pegOracle = new PairedPegOracle();
+        vm.prank(OWNER);
+        transmuter.setPairedPriceOracle(address(pegOracle));
 
         factory = new DeploymentVaultFactory(
             OWNER, GOV, address(cdt), address(usdc), address(transmuter), LE, CDP, ROUTER

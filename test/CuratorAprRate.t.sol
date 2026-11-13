@@ -255,20 +255,11 @@ contract AprMockDrawTracker {
         cdt.mint(msg.sender, cdtOut);
     }
 
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
-        address rcpt = recipient == address(0) ? msg.sender : recipient;
-        fee = 0;
+    /// @dev T25 carry seam (fee-free, CDT to the caller).
+    function convertForCarry(uint256 amount) external returns (uint256 received) {
+        usdc.transferFrom(msg.sender, address(this), amount);
         received = amount;
-        if (cdtIn) {
-            cdt.transferFrom(msg.sender, address(this), amount);
-            usdc.mint(rcpt, received);
-        } else {
-            usdc.transferFrom(msg.sender, address(this), amount);
-            cdt.mint(rcpt, received);
-        }
+        cdt.mint(msg.sender, received);
     }
 
     function drawnOf(address v) external view returns (uint256) {

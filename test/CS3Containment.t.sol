@@ -416,13 +416,13 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 valueSpent = vaultAssetBefore - pairedTok.balanceOf(address(cvPaired));
 
         assertEq(valueSpent, recall, "deposit-asset value that left the pool");
-        assertEq(delivered, recall - (recall * FEE_WAD) / 1e18, "CDT delivered is POST-fee");
+        // T25 (2026-10-28): the CuratorVault recall converts through the
+        // Transmuter carry seam `convertForCarry`, which is fee-free (owner
+        // ruling 2026-09-11), so `sent == valueSpent` here. The fee-bearing R3
+        // class stays covered on the DeploymentVault layer
+        // (CarryCoverage.t.sol), which still converts on the public selector.
+        assertEq(delivered, recall, "CDT delivered 1:1: the carry seam takes no fee");
         assertEq(principalDelta, valueSpent, "R3: principal reduced by the PRE-fee valueSpent");
-        assertGt(
-            principalDelta,
-            delivered,
-            "R3: the principal delta must EXCEED the CDT delivered when a fee is taken"
-        );
         assertLt(cvPaired.balanceOf(ALICE), sharesBefore, "shares burned at the same basis");
 
         // The consequence the fix exists for: coverage tracks the reduced basis
