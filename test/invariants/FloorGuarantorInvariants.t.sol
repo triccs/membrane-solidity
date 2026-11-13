@@ -5,14 +5,13 @@ import {Test} from "forge-std/Test.sol";
 import {FloorGuarantorInvariants as FG} from "../../contracts/invariants/FloorGuarantorInvariants.sol";
 
 /// @notice Two-sided tests for the PRE-CODE floor-loan guarantor predicates
-///         (FG-1 … FG-15, `specs/FLOOR_LOAN_GUARANTOR.md` revision 2, board Q58 and Q75). Each
+///         (FG-1 … FG-17, W-3, `specs/FLOOR_LOAN_GUARANTOR.md` revision 3, board Q58, Q75 and Q77). Each
 ///         predicate is driven to TRUE on a compliant input and to FALSE on
 ///         the input an attacker or a careless builder would produce (N10).
 contract FloorGuarantorInvariantsTest is Test {
-    // FG-1. Attacker direction: the module charges floor losses to tranche
-    // stake that never opted in (lenders lose capital they did not price).
-    // Revision 2: no depositor without an opt-in record pays in any state
-    // (see `paidNonOpted` in the FG-7 test).
+    // FG-1. Attacker direction: the module counts a stake as a seller layer
+    // although its owner never opted in. Revision 3: depositors who did not
+    // opt in pay only as tranche holders, in the tail steps of FG-7.
     function test_FG1_OptIn() public pure {
         assertTrue(FG.inv_coverage_requires_opt_in(true, 100));
         assertTrue(FG.inv_coverage_requires_opt_in(false, 0));
@@ -68,13 +67,16 @@ contract FloorGuarantorInvariantsTest is Test {
 
     // FG-6. Direction: the split mints (sellers and backers paid more than
     // the borrower paid) or leaks (premium paid but owed to nobody, e.g. a
-    // protocol slice that revision 2 removed).
+    // protocol slice, or a tail fee that is charged and then dropped).
     function test_FG6_PremiumSplitConserves() public pure {
-        assertTrue(FG.inv_premium_split_conserves(1000, 100, 720, 180));
-        assertTrue(FG.inv_premium_split_conserves(1000, 0, 1000, 0), "self-backed: whole premium to the seller");
-        assertTrue(FG.inv_premium_split_conserves(1000, 1000, 0, 0), "whole escrow paid a shortfall");
-        assertFalse(FG.inv_premium_split_conserves(1000, 100, 720, 181), "split mints");
-        assertFalse(FG.inv_premium_split_conserves(1000, 100, 720, 179), "split leaks");
+        assertTrue(FG.inv_premium_split_conserves(1000, 100, 720, 180, 0));
+        assertTrue(FG.inv_premium_split_conserves(1000, 0, 1000, 0, 0), "self-backed: whole premium to the seller");
+        assertTrue(FG.inv_premium_split_conserves(1000, 1000, 0, 0, 0), "whole escrow paid a shortfall");
+        assertTrue(FG.inv_premium_split_conserves(1000, 0, 400, 100, 500), "leveraged: tail fee is part of the premium");
+        assertFalse(FG.inv_premium_split_conserves(1000, 100, 720, 181, 0), "split mints");
+        assertFalse(FG.inv_premium_split_conserves(1000, 100, 720, 179, 0), "split leaks");
+        assertFalse(FG.inv_premium_split_conserves(1000, 0, 500, 100, 500), "tail fee charged on top and minted");
+        assertFalse(FG.inv_premium_split_conserves(1000, 0, 400, 100, 499), "tail fee short-paid");
     }
 
     function _alloc() internal pure returns (FG.LossAllocation memory a) {
@@ -85,14 +87,32 @@ contract FloorGuarantorInvariantsTest is Test {
         a.paidOwn = 500;
         a.availBacking = 600;
         a.paidBacking = 400;
+        a.availTailEscrow = 50;
+        a.availJunior = 5000;
+        a.availSenior = 5000;
     }
 
-    // FG-7/FG-8 (revision 2). Directions: (1) the seller skips its layers and
-    // pushes the loss onto its backers, onto another seller, onto depositors
-    // who did not opt in, or onto Disco / MBRN; (2) the loss is
-    // under-allocated and becomes hidden bad debt; (3) a deficit is recorded
-    // while the seller or its backers still hold stake; (4) layers are
-    // over-charged.
+    /// A leveraged loan at multiple 10 with no backers: the tail reaches the tranches.
+    function _tail() internal pure returns (FG.LossAllocation memory a) {
+        a.shortfall = 1000;
+        a.availEscrow = 20;
+        a.paidEscrow = 20;
+        a.availOwn = 100;
+        a.paidOwn = 100;
+        a.availTailEscrow = 30;
+        a.paidTailEscrow = 30;
+        a.availJunior = 5000;
+        a.paidJunior = 850;
+        a.availSenior = 5000;
+    }
+
+    // FG-7/FG-8 (revision 3). Directions: (1) a seller skips its layers and
+    // pushes the loss onto its backers, another seller or the tranches while
+    // it still holds stake (it keeps capital that others pay for); (2) the
+    // tranches are hit while the tail escrow, which is their own fee, still
+    // holds funds; (3) senior is hit before junior is exhausted; (4) the
+    // reserve, Disco or MBRN is charged; (5) the loss is under-allocated and
+    // becomes hidden bad debt; (6) layers are over-charged.
     function test_FG7_FG8_LossWaterfall() public pure {
         FG.LossAllocation memory a = _alloc();
         assertTrue(FG.inv_floor_loss_waterfall(a), "escrow, own stake, part of backing");
@@ -104,25 +124,37 @@ contract FloorGuarantorInvariantsTest is Test {
         small.paidBacking = 0;
         assertTrue(FG.inv_floor_loss_waterfall(small), "escrow alone covers a small loss");
 
-        // A slash took most of the stake: every layer is exhausted and the
-        // rest is a recorded deficit (FG-8).
+        assertTrue(FG.inv_floor_loss_waterfall(_tail()), "tail: escrow, own stake, tail escrow, junior");
+
+        // A slash took most of the seller's stake: the slash gap is paid as
+        // tail (owner ruling 2026-11-12 20:19), not recorded as a deficit.
         FG.LossAllocation memory slashed = _alloc();
         slashed.availOwn = 200;
         slashed.paidOwn = 200;
         slashed.availBacking = 300;
         slashed.paidBacking = 300;
-        slashed.deficit = 400;
-        assertTrue(FG.inv_floor_loss_waterfall(slashed), "deficit after all three layers are exhausted");
+        slashed.paidTailEscrow = 50;
+        slashed.paidJunior = 350;
+        assertTrue(FG.inv_floor_loss_waterfall(slashed), "slash gap paid by the tail escrow, then junior");
 
-        a = _alloc();
-        a.paidNonOpted = 1;
-        a.paidBacking = 399;
-        assertFalse(FG.inv_floor_loss_waterfall(a), "a depositor with no opt-in record paid");
+        // Junior is exhausted, senior pays, the rest is the senior haircut.
+        FG.LossAllocation memory deep = _tail();
+        deep.shortfall = 12000;
+        deep.availJunior = 5000;
+        deep.paidJunior = 5000;
+        deep.paidSenior = 5000;
+        deep.seniorHaircut = 12000 - 20 - 100 - 30 - 5000 - 5000;
+        assertTrue(FG.inv_floor_loss_waterfall(deep), "junior, then senior, then the haircut hole");
 
         a = _alloc();
         a.paidOtherSeller = 1;
         a.paidBacking = 399;
         assertFalse(FG.inv_floor_loss_waterfall(a), "another seller paid this seller's share");
+
+        a = _alloc();
+        a.paidReserve = 1;
+        a.paidBacking = 399;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "the reserve took a floor loss");
 
         a = _alloc();
         a.paidDisco = 1;
@@ -143,26 +175,39 @@ contract FloorGuarantorInvariantsTest is Test {
         assertFalse(FG.inv_floor_loss_waterfall(a), "over-charged layers");
 
         a = _alloc();
-        a.paidEscrow = 99;
-        a.paidBacking = 401;
+        a.paidEscrow = 50;
+        a.paidBacking = 450;
         assertFalse(FG.inv_floor_loss_waterfall(a), "own stake paid before escrow exhausted");
 
         a = _alloc();
-        a.paidOwn = 499;
-        a.paidBacking = 401;
+        a.paidOwn = 400;
+        a.paidBacking = 500;
         assertFalse(FG.inv_floor_loss_waterfall(a), "backers paid before the seller's own stake exhausted");
 
         a = _alloc();
         a.paidBacking = 300;
-        a.deficit = 100;
-        assertFalse(FG.inv_floor_loss_waterfall(a), "deficit recorded while backing remains");
+        a.paidJunior = 100;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "junior paid while backing and the tail escrow remain");
 
-        a = _alloc();
-        a.availOwn = 600;
-        a.paidBacking = 600;
-        a.shortfall = 1300;
-        a.deficit = 100;
-        assertFalse(FG.inv_floor_loss_waterfall(a), "deficit recorded while own stake remains");
+        a = _tail();
+        a.paidOwn = 50;
+        a.paidJunior = 900;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "the seller kept stake and pushed the loss to junior");
+
+        a = _tail();
+        a.paidTailEscrow = 0;
+        a.paidJunior = 880;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "junior paid before its own tail escrow");
+
+        a = _tail();
+        a.paidJunior = 800;
+        a.paidSenior = 50;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "senior paid before junior is exhausted");
+
+        a = _tail();
+        a.paidJunior = 800;
+        a.seniorHaircut = 50;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "haircut recorded while the tranches hold capital");
 
         a = _alloc();
         a.paidEscrow = 101;
@@ -175,22 +220,37 @@ contract FloorGuarantorInvariantsTest is Test {
         assertFalse(FG.inv_floor_loss_waterfall(a), "own stake paid more than it had");
 
         a = _alloc();
-        a.shortfall = 1201;
-        a.paidBacking = 601;
+        a.shortfall = 1300;
+        a.paidBacking = 700;
         assertFalse(FG.inv_floor_loss_waterfall(a), "backers paid more than they committed");
+
+        a = _tail();
+        a.shortfall = 6000;
+        a.paidJunior = 5850;
+        assertFalse(FG.inv_floor_loss_waterfall(a), "junior paid more than its capital");
     }
 
-    // FG-9. Directions: the borrower is re-priced mid-term (rate up), or the
-    // split / guarantor legs do not net to F (someone is short-changed).
-    function test_FG9_RateFixedAndGapOnGuarantors() public pure {
+    // FG-9 (revision 3). Directions: (1) the borrower is re-priced mid-term;
+    // (2) lenders are paid less than the floating interest while the seller
+    // still holds escrow or stake (the seller keeps the rate gap it sold);
+    // (3) the gap is charged to the borrower or minted; (4) sellers are
+    // over-paid when the floating rate is below the fixed base.
+    function test_FG9_RateFixedAndRateLeg() public pure {
         assertTrue(FG.inv_borrower_rate_fixed(9e16, 9e16));
         assertFalse(FG.inv_borrower_rate_fixed(9e16, 10e16), "borrower re-priced up");
         assertFalse(FG.inv_borrower_rate_fixed(9e16, 8e16), "borrower re-priced down");
 
-        assertTrue(FG.inv_rate_gap_on_guarantors(9e16, 3e16, 3e16, 6e16));
-        assertTrue(FG.inv_rate_gap_on_guarantors(9e16, 10e16, 10e16, -1e16), "guarantors pay when A > F");
-        assertFalse(FG.inv_rate_gap_on_guarantors(9e16, 10e16, 9e16, 0), "split capped at F, gap dropped");
-        assertFalse(FG.inv_rate_gap_on_guarantors(9e16, 3e16, 3e16, 7e16), "guarantors over-paid");
+        // floating 30, fixed base 50: lenders get 30, sellers get +20.
+        assertTrue(FG.inv_rate_leg(30, 50, 30, 20, 0, false), "A below B: sellers earn the difference");
+        // floating 70, fixed base 50: lenders get 70, sellers pay 20.
+        assertTrue(FG.inv_rate_leg(70, 50, 70, -20, 0, false), "A above B: sellers pay the gap");
+        // sellers exhausted after paying 5: lenders get 55, 15 is written off.
+        assertTrue(FG.inv_rate_leg(70, 50, 55, -5, 15, true), "seller layers exhausted: the rest is written off");
+        assertFalse(FG.inv_rate_leg(70, 50, 50, 0, 20, false), "lender leg capped while the seller still has layers");
+        assertFalse(FG.inv_rate_leg(70, 50, 70, 0, 0, false), "gap paid by nobody (minted)");
+        assertFalse(FG.inv_rate_leg(30, 50, 30, 21, 0, false), "sellers over-paid");
+        assertFalse(FG.inv_rate_leg(30, 50, 25, 25, 0, false), "lenders short-paid with nothing written off");
+        assertFalse(FG.inv_rate_leg(70, 50, 55, -5, 14, true), "written-off amount does not close the ledger");
     }
 
     // FG-10. Direction: originate riskier than the owner-ruled launch terms.
@@ -205,6 +265,38 @@ contract FloorGuarantorInvariantsTest is Test {
         assertFalse(FG.inv_launch_terms(FG.FloorAsset.BTC, 45e16, 0), "zero-month term");
         assertFalse(FG.inv_launch_terms(FG.FloorAsset.OTHER, 1e16, 1), "asset other than BTC/ETH");
     }
+    // FG-10 / M-2 / M-3 (AWAITING OWNER APPROVAL). Directions: (1) a curator
+    // creates a market with wide terms and its loans take tail cover, so
+    // depositors who did not opt in carry terms nobody ruled (Q77 terms grid:
+    // 4-24 % of debt a year at 60-75 % LTV against 0.2-1.0 % at launch terms);
+    // (2) a loan exceeds its own record; (3) a record allows more LTV than an
+    // ordinary loan on that asset; (4) the launch records are altered.
+    function test_FG10_MarketRecords() public pure {
+        FG.MarketRecord memory btc = FG.MarketRecord(FG.FloorAsset.BTC, 45e16, 6);
+        FG.MarketRecord memory eth = FG.MarketRecord(FG.FloorAsset.ETH, 40e16, 3);
+        assertTrue(FG.inv_launch_records(btc, eth));
+        assertFalse(FG.inv_launch_records(FG.MarketRecord(FG.FloorAsset.BTC, 50e16, 6), eth), "launch BTC LTV altered");
+        assertFalse(FG.inv_launch_records(btc, FG.MarketRecord(FG.FloorAsset.ETH, 40e16, 6)), "launch ETH term altered");
+
+        assertTrue(FG.inv_market_terms(btc, 45e16, 6, 90e16));
+        assertTrue(FG.inv_market_terms(btc, 20e16, 1, 90e16));
+        assertFalse(FG.inv_market_terms(btc, 45e16 + 1, 6, 90e16), "loan above its record's LTV");
+        assertFalse(FG.inv_market_terms(btc, 45e16, 7, 90e16), "loan above its record's term");
+        assertFalse(FG.inv_market_terms(btc, 45e16, 0, 90e16), "zero-month term");
+        FG.MarketRecord memory wide = FG.MarketRecord(FG.FloorAsset.BTC, 75e16, 12);
+        assertTrue(FG.inv_market_terms(wide, 75e16, 12, 90e16), "wide terms are a valid record (M-2)");
+        assertFalse(FG.inv_market_terms(wide, 75e16, 12, 70e16), "record above the asset's ordinary max LTV");
+
+        assertTrue(FG.inv_tail_eligible(btc, btc, 1), "a launch record is tail-eligible");
+        assertTrue(FG.inv_tail_eligible(FG.MarketRecord(FG.FloorAsset.BTC, 30e16, 3), btc, 1), "narrower terms are eligible");
+        assertTrue(FG.inv_tail_eligible(wide, btc, 0), "wide terms with opted-in capital only");
+        assertFalse(FG.inv_tail_eligible(wide, btc, 1), "wide terms on the tranche tail");
+        assertFalse(FG.inv_tail_eligible(FG.MarketRecord(FG.FloorAsset.BTC, 45e16, 7), btc, 1), "one month longer than the record");
+        assertFalse(FG.inv_tail_eligible(FG.MarketRecord(FG.FloorAsset.BTC, 45e16 + 1, 6), btc, 1), "one wei more LTV");
+        assertFalse(FG.inv_tail_eligible(FG.MarketRecord(FG.FloorAsset.ETH, 40e16, 3), btc, 1), "eligibility borrowed from another asset");
+        assertFalse(FG.inv_tail_eligible(FG.MarketRecord(FG.FloorAsset.OTHER, 1e16, 1), FG.MarketRecord(FG.FloorAsset.OTHER, 1e16, 1), 1), "no launch record for the asset");
+    }
+
     // FG-12. Direction: a delegate (a bot, a keeper, a vault) under-prices,
     // over-sizes or over-extends the guarantor's quotes beyond what the
     // guarantor allowed (Q69: a quoting delegate at its minimum premium
@@ -236,12 +328,64 @@ contract FloorGuarantorInvariantsTest is Test {
         assertEq(FG.maxShortfall(1000e18, 8e16, 365 days / 2), 1040e18);
         assertEq(FG.maxShortfall(3, 1e17, 365 days), 4, "interest rounds up");
         assertEq(FG.maxShortfall(1000, 0, 365 days), 1000);
-        assertTrue(FG.inv_cover_lock(20e18, 1020e18, 0, 1000e18, 8e16, 365 days / 2), "self-backed");
-        assertTrue(FG.inv_cover_lock(20e18, 320e18, 700e18, 1000e18, 8e16, 365 days / 2), "leveraged, fully backed");
-        assertTrue(FG.inv_cover_lock(20e18, 2000e18, 0, 1000e18, 8e16, 365 days / 2), "over-lock is the chooser's cost");
-        assertFalse(FG.inv_cover_lock(20e18, 1020e18 - 1, 0, 1000e18, 8e16, 365 days / 2), "one wei short");
-        assertFalse(FG.inv_cover_lock(20e18, 100e18, 0, 1000e18, 8e16, 365 days / 2), "multiple 10 with no backing");
-        assertFalse(FG.inv_cover_lock(0, 0, 0, 1, 0, 0), "nothing locked");
+        assertTrue(FG.inv_cover_lock(20e18, 1020e18, 0, 0, 1000e18, 8e16, 365 days / 2), "self-backed");
+        assertTrue(FG.inv_cover_lock(20e18, 320e18, 700e18, 0, 1000e18, 8e16, 365 days / 2), "leveraged, fully backed");
+        assertTrue(FG.inv_cover_lock(20e18, 500e18, 0, 520e18, 1000e18, 8e16, 365 days / 2), "multiple 2 with tail cover");
+        assertTrue(FG.inv_cover_lock(20e18, 2000e18, 0, 0, 1000e18, 8e16, 365 days / 2), "over-lock is the chooser's cost");
+        assertFalse(FG.inv_cover_lock(20e18, 1020e18 - 1, 0, 0, 1000e18, 8e16, 365 days / 2), "one wei short");
+        assertFalse(FG.inv_cover_lock(20e18, 100e18, 0, 0, 1000e18, 8e16, 365 days / 2), "multiple 10 with no tail cover");
+        assertFalse(FG.inv_cover_lock(20e18, 500e18, 0, 520e18 - 1, 1000e18, 8e16, 365 days / 2), "tail cover under-counted");
+        assertFalse(FG.inv_cover_lock(0, 0, 0, 0, 1, 0, 0), "nothing locked");
+    }
+
+    // FG-16. Direction: a seller (who may also be the borrower) takes tail
+    // cover and pays the tranches less than the capacity share of the
+    // bucket's clearing premium, e.g. by quoting itself a premium of zero.
+    // The fee is computed from the CLEARING premium, so the fill's own
+    // premium does not appear in the predicate at all.
+    function test_FG16_TailFee() public pure {
+        // debt 1000, F = 8 %, half a year: S = 1040. Clearing premium 2 % a year: 10 for the term.
+        // Tail cover 520: fee >= 10 * 520 / 1040 = 5.
+        assertTrue(FG.inv_tail_fee(5e18, 520e18, 1000e18, 8e16, 365 days / 2, 2e16), "exact capacity share");
+        assertTrue(FG.inv_tail_fee(9e18, 520e18, 1000e18, 8e16, 365 days / 2, 2e16), "a higher fee is allowed");
+        assertTrue(FG.inv_tail_fee(0, 0, 1000e18, 8e16, 365 days / 2, 2e16), "self-backed: no tail cover, no fee");
+        assertFalse(FG.inv_tail_fee(5e18 - 1, 520e18, 1000e18, 8e16, 365 days / 2, 2e16), "one wei under the fee");
+        assertFalse(FG.inv_tail_fee(0, 520e18, 1000e18, 8e16, 365 days / 2, 2e16), "free tail");
+        assertFalse(FG.inv_tail_fee(0, 1, 1000e18, 8e16, 365 days / 2, 2e16), "dust tail cover still pays (rounds up)");
+        assertTrue(FG.inv_tail_fee(0, 520e18, 1000e18, 8e16, 365 days / 2, 0), "a bucket that cleared at zero owes zero");
+    }
+
+    // FG-16. Direction: tail fees are released to somebody who does not carry
+    // the tail (Disco, the seller), or are released while the book's tail is unpaid.
+    function test_FG16_TailEscrowConserves() public pure {
+        assertTrue(FG.inv_tail_escrow_conserves(100, 0, 80, 20, 0), "no tail: all released to the tranches");
+        assertTrue(FG.inv_tail_escrow_conserves(100, 100, 0, 0, 0), "whole tail escrow paid the tail");
+        assertTrue(FG.inv_tail_escrow_conserves(100, 40, 48, 12, 0));
+        assertFalse(FG.inv_tail_escrow_conserves(100, 0, 64, 16, 20), "a share went to Disco");
+        assertFalse(FG.inv_tail_escrow_conserves(100, 40, 80, 20, 0), "released more than is left");
+        assertFalse(FG.inv_tail_escrow_conserves(100, 40, 40, 10, 0), "fees stranded");
+    }
+
+    // FG-17. Direction: sellers open more tail cover than the stated share of
+    // junior capital, so depositors who did not opt in carry more than the
+    // bound they were told. The other direction (junior capital falls after
+    // the fills) must not brick repayments: it only stops new fills.
+    function test_FG17_TailBound() public pure {
+        assertTrue(FG.inv_tail_bound(250e18, 10e18, 1000e18, 25e16), "exactly at x = 25 % of junior");
+        assertTrue(FG.inv_tail_bound(1000e18, 10e18, 1000e18, 1e18), "x = 1: senior is not reached at price zero");
+        assertFalse(FG.inv_tail_bound(250e18 + 1, 10e18, 1000e18, 25e16), "one wei over the bound");
+        assertFalse(FG.inv_tail_bound(100e18, 10e18, 1000e18, 1e18 + 1), "x above 1 is never valid");
+        assertTrue(FG.inv_tail_bound(400e18, 0, 1000e18, 25e16), "no new tail cover: a shrunk junior tranche closes nothing");
+        assertFalse(FG.inv_tail_bound(400e18, 1, 1000e18, 25e16), "but it stops every new leveraged fill");
+    }
+
+    // W-3. Direction: a holder pledges the same stake as a HARD lock to two
+    // consumers (two claims count on value that exists once).
+    function test_W3_WrapperHardLocks() public pure {
+        assertTrue(FG.inv_wrapper_hard_locks(1000, 600, 400), "locks up to the share value");
+        assertTrue(FG.inv_wrapper_hard_locks(500, 600, 0), "after a slash: no new lock, nothing to check");
+        assertFalse(FG.inv_wrapper_hard_locks(1000, 600, 401), "double pledge of one unit");
+        assertFalse(FG.inv_wrapper_hard_locks(500, 600, 1), "new lock while under water after a slash");
     }
 
     // FG-13/FG-14. Direction: a guarantor sells cover against stake that

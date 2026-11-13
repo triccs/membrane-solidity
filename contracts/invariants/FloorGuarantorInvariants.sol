@@ -2,24 +2,30 @@
 pragma solidity ^0.8.24;
 
 /// @title FloorGuarantorInvariants
-/// @notice Floor-loan and GUARANTOR rules as executable predicates (FG-1 … FG-15).
+/// @notice Floor-loan and GUARANTOR rules as executable predicates (FG-1 … FG-17, W-3).
 ///         Owner instruction 2026-11-09 (board Q58): "Set the Guarantor rules
 ///         in the contracts somewhere so that future agents double check them
 ///         as if they are invariants."
 /// @dev    PRE-CODE. No floor-loan module exists yet. The canonical register,
 ///         sources, evidence classes and open owner decisions are in
-///         `specs/FLOOR_LOAN_GUARANTOR.md` (revision 2, 2026-11-12, board Q75).
+///         `specs/FLOOR_LOAN_GUARANTOR.md` (revision 3, 2026-11-12, board Q77).
 ///         When a floor module lands it MUST call these predicates at the
 ///         tail of each state-changing function (or from a Foundry
 ///         `invariant_*` handler), and append `FG_*` IDs to `InvariantId`
 ///         in `Invariants.sol` (append-only). A design that cannot satisfy a
 ///         predicate needs a new dated owner ruling first.
 ///
-///         Revision 2 (owner rulings 2026-11-12): stake stays in the Transmuter
-///         tranche and takes ordinary bad debt (no ring-fence); every fill locks
-///         its maximum shortfall from escrow, the seller's own stake and
-///         opted-in backers; depositors with no opt-in record never pay a floor
-///         loss; no multiple cap, no reserve slice, no protocol quote limits.
+///         Revision 2 (owner rulings 2026-11-12 to 16:57): stake stays in the
+///         Transmuter tranche and takes ordinary bad debt (nothing is fenced);
+///         no multiple cap, no reserve slice, no protocol quote limits.
+///
+///         Revision 3 (owner rulings 2026-11-12 20:19, board Q77): after the
+///         seller's escrow, own stake and opted-in backers, the tail of a
+///         floor loss goes to the asset's junior tranche, then its senior
+///         tranche, also for the gap left by a slash. The tranches are paid
+///         a tail fee (FG-16) and the tail is bounded (FG-17). No deficit is
+///         recorded. Lenders earn the floating rate on floor debt from a Cdp
+///         index and sellers carry the gap; there is no gap account (FG-9).
 ///
 ///         Per-invariant classification (COST | FAIL-MODE):
 ///         - FG-1  inv_coverage_requires_opt_in           : cheap | revert
@@ -31,8 +37,11 @@ pragma solidity ^0.8.24;
 ///         - FG-6  inv_premium_split_conserves            : cheap | revert
 ///         - FG-7/8 inv_floor_loss_waterfall              : cheap | revert
 ///         - FG-9  inv_borrower_rate_fixed                : cheap | revert
-///         - FG-9  inv_rate_gap_on_guarantors             : cheap | revert
+///         - FG-9  inv_rate_leg                           : cheap | revert
 ///         - FG-10 inv_launch_terms                       : cheap | revert
+///         - FG-10 inv_market_terms                       : cheap | revert
+///         - FG-10 inv_launch_records                     : cheap | revert
+///         - M-3   inv_tail_eligible                      : cheap | revert
 ///         - FG-11 (walked collateral sold, not held)     : STRUCTURAL — review gate, see spec
 ///         - FG-12 inv_delegate_within_bounds             : cheap | revert
 ///         - FG-13/14 inv_cover_lock                      : cheap | revert
@@ -43,6 +52,10 @@ pragma solidity ^0.8.24;
 ///         - FG-15 inv_vault_fee_on_settled_profit        : cheap | revert
 ///         - FG-15 inv_vintage_isolation                  : cheap | revert
 ///         - FG-15 / A-5 inv_release_within_setting       : cheap | revert
+///         - FG-16 inv_tail_fee                           : cheap | revert
+///         - FG-16 inv_tail_escrow_conserves              : cheap | revert
+///         - FG-17 inv_tail_bound                         : cheap | revert
+///         - W-3   inv_wrapper_hard_locks                 : cheap | revert
 library FloorGuarantorInvariants {
     // -----------------------------------------------------------------
     // FG-10 launch terms (owner, board Q42 / design §3). Changing any of
@@ -76,19 +89,25 @@ library FloorGuarantorInvariants {
     }
 
     /// @notice One seller's share of one book's shortfall, by layer, in the
-    ///         order of FG-7 (revision 2). `avail*` = what the layer could
+    ///         order of FG-7 (revision 3). `avail*` = what the layer could
     ///         pay at settlement; `paid*` = what it paid.
     struct LossAllocation {
         uint256 shortfall;
-        uint256 availEscrow; // the seller's escrow in that book
+        uint256 availEscrow; // 1. the seller's escrow in that book
         uint256 paidEscrow;
-        uint256 availOwn; // the seller's stake in the asset, value at settlement
+        uint256 availOwn; // 2. the seller's stake in the asset, value at settlement
         uint256 paidOwn;
-        uint256 availBacking; // opted-in backers of that seller, capped at commitments
+        uint256 availBacking; // 3. opted-in backers of that seller, capped at commitments
         uint256 paidBacking;
-        uint256 deficit; // recorded floor deficit (FG-8); only after 1–3 are exhausted
-        uint256 paidNonOpted; // any stake with no opt-in record: must be 0 (FG-1)
+        uint256 availTailEscrow; // 4. the book's tail escrow (tail fees, FG-16)
+        uint256 paidTailEscrow;
+        uint256 availJunior; // 5. the asset's junior tranche capital
+        uint256 paidJunior;
+        uint256 availSenior; // 6. the asset's senior tranche capital
+        uint256 paidSenior;
+        uint256 seniorHaircut; // what is left after the whole senior tranche (BAD_DEBT_WATERFALL §5)
         uint256 paidOtherSeller; // another seller's escrow, stake or backers: must be 0
+        uint256 paidReserve; // the RevenueDistributor reserve: must be 0 (FG-7)
         uint256 paidDisco; // must be 0 (FG-7)
         uint256 paidMbrn; // must be 0 (FG-7)
     }
@@ -150,34 +169,53 @@ library FloorGuarantorInvariants {
         return stakeAfter <= expected + 1 && stakeAfter + 1 >= expected;
     }
 
-    /// @notice FG-6: the premium split creates and loses nothing. The
-    ///         protocol takes no slice (no reserve share in revision 2).
+    /// @notice FG-6: the premium split creates and loses nothing. The tail
+    ///         fee (FG-16) is the tranches' part; the protocol takes no slice.
     function inv_premium_split_conserves(
         uint256 premium,
         uint256 paidToShortfall,
         uint256 sellerShare,
-        uint256 backerShare
+        uint256 backerShare,
+        uint256 tailFee
     ) internal pure returns (bool) {
-        return paidToShortfall + sellerShare + backerShare == premium;
+        return paidToShortfall + sellerShare + backerShare + tailFee == premium;
     }
 
-    /// @notice FG-7 + FG-8: one seller's layers pay in order, each only
+    /// @notice FG-7 + FG-8 (revision 3): the layers pay in order, each only
     ///         after every earlier layer is exhausted, no layer pays more
-    ///         than it has, nobody else pays, a deficit is recorded only
-    ///         when layers 1–3 are exhausted, and paid + deficit equals the
+    ///         than it has, the reserve, Disco, MBRN and other sellers pay
+    ///         nothing, a senior haircut exists only when every layer is
+    ///         exhausted, and the paid amounts plus the haircut equal the
     ///         shortfall EXACTLY (no hidden bad debt, no over-charge).
     function inv_floor_loss_waterfall(LossAllocation memory a) internal pure returns (bool) {
-        if (a.paidNonOpted != 0 || a.paidOtherSeller != 0 || a.paidDisco != 0 || a.paidMbrn != 0) return false;
+        if (a.paidOtherSeller != 0 || a.paidReserve != 0 || a.paidDisco != 0 || a.paidMbrn != 0) return false;
         if (a.paidEscrow > a.availEscrow || a.paidOwn > a.availOwn || a.paidBacking > a.availBacking) return false;
+        if (a.paidTailEscrow > a.availTailEscrow || a.paidJunior > a.availJunior || a.paidSenior > a.availSenior) {
+            return false;
+        }
         // Order: a later layer may pay only if the previous one is exhausted.
         if (a.paidOwn > 0 && a.paidEscrow != a.availEscrow) return false;
         if (a.paidBacking > 0 && a.paidOwn != a.availOwn) return false;
-        if (a.deficit > 0) {
-            if (a.paidEscrow != a.availEscrow || a.paidOwn != a.availOwn || a.paidBacking != a.availBacking) {
-                return false;
-            }
-        }
-        return a.paidEscrow + a.paidOwn + a.paidBacking + a.deficit == a.shortfall;
+        if (a.paidTailEscrow > 0 && a.paidBacking != a.availBacking) return false;
+        if (a.paidJunior > 0 && a.paidTailEscrow != a.availTailEscrow) return false;
+        if (a.paidSenior > 0 && a.paidJunior != a.availJunior) return false;
+        if (a.seniorHaircut > 0 && a.paidSenior != a.availSenior) return false;
+        // A later layer that paid implies EVERY earlier layer is exhausted,
+        // also when a layer in between had nothing to give.
+        bool later = a.seniorHaircut > 0;
+        if (later && a.paidSenior != a.availSenior) return false;
+        later = later || a.paidSenior > 0;
+        if (later && a.paidJunior != a.availJunior) return false;
+        later = later || a.paidJunior > 0;
+        if (later && a.paidTailEscrow != a.availTailEscrow) return false;
+        later = later || a.paidTailEscrow > 0;
+        if (later && a.paidBacking != a.availBacking) return false;
+        later = later || a.paidBacking > 0;
+        if (later && a.paidOwn != a.availOwn) return false;
+        later = later || a.paidOwn > 0;
+        if (later && a.paidEscrow != a.availEscrow) return false;
+        return a.paidEscrow + a.paidOwn + a.paidBacking + a.paidTailEscrow + a.paidJunior + a.paidSenior
+            + a.seniorHaircut == a.shortfall;
     }
 
     /// @notice FG-9: the borrower's rate is the rate fixed at fill.
@@ -185,15 +223,25 @@ library FloorGuarantorInvariants {
         return rateCharged == rateAtFill;
     }
 
-    /// @notice FG-9: the revenue split receives the floating rate A and the
-    ///         guarantors carry F − A (negative ⇒ guarantors pay).
-    function inv_rate_gap_on_guarantors(
-        uint256 fixedRate,
-        uint256 floatingRate,
-        uint256 splitRate,
-        int256 guarantorRate
+    /// @notice FG-9 (revision 3): floor debt accrues the floating interest
+    ///         `floatingAccrued`. The borrower pays the fixed base interest
+    ///         `borrowerFixed`. Lenders (the revenue split) receive
+    ///         `lenderReceived`. The seller layers receive the difference
+    ///         when it is positive and pay it when it is negative
+    ///         (`sellerNet`). `writtenOff` is floating interest that nobody
+    ///         paid: allowed only when the seller layers are exhausted, and
+    ///         never charged to the borrower or to the tranches as a loss.
+    function inv_rate_leg(
+        uint256 floatingAccrued,
+        uint256 borrowerFixed,
+        uint256 lenderReceived,
+        int256 sellerNet,
+        uint256 writtenOff,
+        bool sellerLayersExhausted
     ) internal pure returns (bool) {
-        return splitRate == floatingRate && guarantorRate == int256(fixedRate) - int256(floatingRate);
+        if (lenderReceived + writtenOff != floatingAccrued) return false;
+        if (writtenOff > 0 && !sellerLayersExhausted) return false;
+        return int256(borrowerFixed) - int256(lenderReceived) == sellerNet;
     }
 
     /// @notice FG-10: launch terms. Terms are whole maturity months (monthly
@@ -207,6 +255,48 @@ library FloorGuarantorInvariants {
         if (asset == FloorAsset.BTC) return ltvAtOrigination <= BTC_MAX_LTV && termMonths <= BTC_MAX_TERM_MONTHS;
         if (asset == FloorAsset.ETH) return ltvAtOrigination <= ETH_MAX_LTV && termMonths <= ETH_MAX_TERM_MONTHS;
         return false;
+    }
+
+    /// @notice FG-10 (revision 3, AWAITING OWNER APPROVAL): a floor-loan
+    ///         market is a record. Only the fields the predicates read are
+    ///         here; the collateral asset and the backing tranche are keys.
+    struct MarketRecord {
+        FloorAsset asset;
+        uint256 maxLtvWad; // maximum LTV at origination
+        uint256 maxTermMonths;
+    }
+
+    /// @notice FG-10: the two launch market records (owner, design §3).
+    function inv_launch_records(MarketRecord memory btc, MarketRecord memory eth) internal pure returns (bool) {
+        return btc.asset == FloorAsset.BTC && btc.maxLtvWad == BTC_MAX_LTV && btc.maxTermMonths == BTC_MAX_TERM_MONTHS
+            && eth.asset == FloorAsset.ETH && eth.maxLtvWad == ETH_MAX_LTV && eth.maxTermMonths == ETH_MAX_TERM_MONTHS;
+    }
+
+    /// @notice FG-10 + M-2: a loan obeys its market record, and the record
+    ///         never allows more LTV than an ordinary loan on that asset
+    ///         (`assetMaxLtvWad` = `Collateral.currentMaxLTV(asset)`).
+    function inv_market_terms(
+        MarketRecord memory m,
+        uint256 ltvAtOrigination,
+        uint256 termMonths,
+        uint256 assetMaxLtvWad
+    ) internal pure returns (bool) {
+        if (termMonths == 0 || m.maxTermMonths == 0 || m.maxLtvWad == 0) return false;
+        if (m.maxLtvWad > assetMaxLtvWad) return false;
+        return ltvAtOrigination <= m.maxLtvWad && termMonths <= m.maxTermMonths;
+    }
+
+    /// @notice M-3: tail cover is allowed only in a market whose terms are no
+    ///         wider than a launch record of the same asset. A fill with no
+    ///         tail cover is allowed in any market (M-2).
+    function inv_tail_eligible(MarketRecord memory m, MarketRecord memory launch, uint256 tailCover)
+        internal
+        pure
+        returns (bool)
+    {
+        if (tailCover == 0) return true;
+        return m.asset == launch.asset && m.asset != FloorAsset.OTHER && m.maxLtvWad <= launch.maxLtvWad
+            && m.maxTermMonths <= launch.maxTermMonths;
     }
 
     /// @notice FG-12: a delegate acts only inside its scope and the bounds the
@@ -242,18 +332,81 @@ library FloorGuarantorInvariants {
         return debt + (num == 0 ? 0 : (num - 1) / den + 1);
     }
 
-    /// @notice FG-13 + FG-14: every fill locks its maximum shortfall from
-    ///         three sources only: escrow, the seller's own stake, opted-in
-    ///         backing. Self-backed cover is the case `lockedBacking == 0`.
+    /// @notice FG-8 + FG-13 + FG-14 (revision 3): every fill has a whole cover
+    ///         lock: escrow, the seller's own stake, opted-in backing and
+    ///         tail cover from the asset's tranches sum to the maximum
+    ///         shortfall. Self-backed cover is `lockedBacking == 0 &&
+    ///         tailCover == 0`. Tail cover also needs `inv_tail_fee` and
+    ///         `inv_tail_bound`.
     function inv_cover_lock(
         uint256 lockedEscrow,
         uint256 lockedOwn,
         uint256 lockedBacking,
+        uint256 tailCover,
         uint256 debt,
         uint256 fixedRateWad,
         uint256 termSeconds
     ) internal pure returns (bool) {
-        return lockedEscrow + lockedOwn + lockedBacking >= maxShortfall(debt, fixedRateWad, termSeconds);
+        return lockedEscrow + lockedOwn + lockedBacking + tailCover >= maxShortfall(debt, fixedRateWad, termSeconds);
+    }
+
+    /// @notice FG-16: the tail fee of a fill is at least the bucket's
+    ///         clearing premium for the term times the share of the maximum
+    ///         shortfall that the tranches cover, rounded UP.
+    ///         `clearingPremiumWad` is the bucket's current auction premium
+    ///         per year (1e18 = 100 % of debt), NOT the fill's own premium.
+    function inv_tail_fee(
+        uint256 tailFee,
+        uint256 tailCover,
+        uint256 debt,
+        uint256 fixedRateWad,
+        uint256 termSeconds,
+        uint256 clearingPremiumWad
+    ) internal pure returns (bool) {
+        if (tailCover == 0) return true;
+        uint256 shortfallMax = maxShortfall(debt, fixedRateWad, termSeconds);
+        uint256 num = debt * clearingPremiumWad * termSeconds;
+        uint256 premiumForTerm = num == 0 ? 0 : (num - 1) / (WAD * YEAR) + 1;
+        uint256 owedNum = premiumForTerm * tailCover;
+        uint256 owed = owedNum == 0 ? 0 : (owedNum - 1) / shortfallMax + 1;
+        return tailFee >= owed;
+    }
+
+    /// @notice FG-16: the tail escrow of a book creates and loses nothing:
+    ///         fees in = paid to that book's tail + released to junior +
+    ///         released to senior. Disco receives none.
+    function inv_tail_escrow_conserves(
+        uint256 tailFeesIn,
+        uint256 paidToTail,
+        uint256 releasedJunior,
+        uint256 releasedSenior,
+        uint256 releasedOther
+    ) internal pure returns (bool) {
+        return releasedOther == 0 && paidToTail + releasedJunior + releasedSenior == tailFeesIn;
+    }
+
+    /// @notice FG-17: after a fill that adds tail cover, the tail cover open
+    ///         in the asset is at most x × the asset's junior tranche
+    ///         capital, and x is at most 1 (1e18).
+    function inv_tail_bound(uint256 openTailCoverAfter, uint256 addedTailCover, uint256 juniorCapital, uint256 xWad)
+        internal
+        pure
+        returns (bool)
+    {
+        if (xWad > WAD) return false;
+        if (addedTailCover == 0) return true; // a fall in junior capital stops new fills; it closes nothing
+        return openTailCoverAfter * WAD <= xWad * juniorCapital;
+    }
+
+    /// @notice W-3: the HARD locks of one holder of a stake wrapper never
+    ///         exceed the value of its shares, net of pending bad debt, at
+    ///         the time of a new lock. The same value is never locked twice.
+    function inv_wrapper_hard_locks(uint256 shareValueNet, uint256 hardLockedBefore, uint256 newHardLock)
+        internal
+        pure
+        returns (bool)
+    {
+        return newHardLock == 0 || hardLockedBefore + newHardLock <= shareValueNet;
     }
 
     /// @notice FG-13 + FG-14: at a fill, stake is counted at its value net of
