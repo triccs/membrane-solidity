@@ -32,6 +32,7 @@ import {MembraneConstants} from "../lib/Constants.sol";
 ///         - inv_floating_rate_bounded                : cheap     | revert
 ///         - inv_floating_segments_single             : ghost     | log            (iterates positions)
 ///         - inv_interest_ledger_conserved            : ghost     | log            (iterates positions)
+///         - inv_fixed_excess_bounded                 : ghost     | log            (needs the payment history)
 library CdpInvariants {
     // ---------------------------------------------------------------
     // Minimal mirror of the Quint state shape. Real port should
@@ -232,6 +233,34 @@ library CdpInvariants {
         returns (bool)
     {
         return sumPendingInterest == pendingRevenue;
+    }
+
+    /// @notice Fixed-rate hook (Q85). Owner 2026-11-13: "guarantors don't pay
+    ///         the difference… if fixed is ever under floating, it all goes
+    ///         to the normal revenue distributor; if it's ever over, the
+    ///         excess goes to the guarantors."
+    /// @dev    TWO-SIDED.
+    ///         UPPER (protects the pool; the module gains if it is broken):
+    ///         the excess paid never exceeds `peakGap`, the largest
+    ///         `fixedAccrued − floatingAccrued` seen at a cash interest
+    ///         payment, and never exceeds the fixed interest itself.
+    ///         LOWER (protects the guarantors; the pool gains if it is
+    ///         broken): once every wei of the position's interest has been
+    ///         paid in cash, the excess paid is at least the whole-term gap
+    ///         `max(fixedAccrued − floatingAccrued, 0)`.
+    /// COST: ghost (needs the payment history) | FAIL-MODE: log
+    function inv_fixed_excess_bounded(
+        uint256 fixedAccrued,
+        uint256 floatingAccrued,
+        uint256 excessPaid,
+        uint256 peakGap,
+        bool allInterestPaidInCash
+    ) internal pure returns (bool) {
+        if (excessPaid > peakGap || excessPaid > fixedAccrued) return false;
+        if (allInterestPaidInCash && fixedAccrued > floatingAccrued) {
+            return excessPaid >= fixedAccrued - floatingAccrued;
+        }
+        return true;
     }
 
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert (composite)
