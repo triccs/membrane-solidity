@@ -1523,15 +1523,16 @@ contract Transmuter is
         if (!isAcquisitionPath && fundsCdt > 0 && address(capController) != address(0)) {
             uint256 cap;
             try capController.getCurrentCap() returns (uint256 c) { cap = c; } catch {}
-            // cap == 0: controller exists but not yet activated → free passage.
-            if (cap > 0) {
-                uint256 cdtAfter    = cdtSideTotal + fundsCdt;
-                uint256 pairedAfter = pairedSideTotal + (funds - fundsCdt);
-                // Require: cdtAfter <= cap * pairedAfter
-                // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
-                if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
-                    revert CapExceeded(cdtAfter, pairedAfter, cap);
-                }
+            // Fails CLOSED (owner ruling 2026-10-28, board Q26-HOLD2): cap == 0
+            // (controller not yet activated) and a reverting cap read both
+            // admit no CDT. The Transmuter starts USDC-only and the CDT
+            // allowance opens as the external ratio ratchets the cap up.
+            uint256 cdtAfter    = cdtSideTotal + fundsCdt;
+            uint256 pairedAfter = pairedSideTotal + (funds - fundsCdt);
+            // Require: cdtAfter <= cap * pairedAfter
+            // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
+            if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
+                revert CapExceeded(cdtAfter, pairedAfter, cap);
             }
         }
         // [/STEP 4b]

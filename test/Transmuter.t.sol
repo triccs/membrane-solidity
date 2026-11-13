@@ -2588,7 +2588,7 @@ contract MockCapController is ICapController {
 
     function updateOnSwap(uint256, uint256) external override {}
 
-    function getCurrentCap() external view override returns (uint256) {
+    function getCurrentCap() external view virtual override returns (uint256) {
         return cap;
     }
 
@@ -2604,6 +2604,70 @@ contract MockCapController is ICapController {
         bool isActivated
     ) {
         return (cap, 0, 0, 0, true);
+    }
+}
+
+/// @notice CapController whose cap read reverts (fail-closed regression).
+contract RevertingCapController is MockCapController {
+    constructor() MockCapController(0) {}
+    function getCurrentCap() external pure override returns (uint256) { revert("cap read failed"); }
+}
+
+/// @title  Q26-HOLD2: the CDT deposit cap fails CLOSED before activation.
+/// @notice Attacker direction: a depositor wants CDT in while the cap is 0
+///         or unreadable (pre-activation free passage let unlimited CDT in).
+contract TransmuterCapFailClosedTests is TransmuterTest {
+    function _wired(ICapController c) internal returns (Transmuter tr2) {
+        tr2 = new Transmuter(OWNER, GOV, _defaultConfig(), IERC20(address(cdt)), IERC20(address(paired)));
+        vm.prank(OWNER);
+        tr2.initialize(address(0), address(c));
+    }
+
+    function _depositCdt(Transmuter tr2, uint256 amt) internal {
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET; j[0] = true; v[0] = amt;
+        vm.prank(OWNER);
+        cdt.mint(ALICE, amt);
+        vm.startPrank(ALICE);
+        cdt.approve(address(tr2), amt);
+        tr2.enterVault(ALICE, amt, 0, a, j, v, bytes32(0));
+        vm.stopPrank();
+    }
+
+    function test_capZero_rejectsCdtDeposit() public {
+        Transmuter tr2 = _wired(new MockCapController(0));
+        uint256 balBefore = cdt.balanceOf(address(tr2));
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0));
+        this.depositCdtExternal(tr2, 1e18);
+        assertEq(cdt.balanceOf(address(tr2)), balBefore);
+        assertEq(tr2.cdtSideTotal(), 0);
+    }
+
+    function test_capReadReverts_rejectsCdtDeposit() public {
+        Transmuter tr2 = _wired(new RevertingCapController());
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0));
+        this.depositCdtExternal(tr2, 1e18);
+        assertEq(tr2.cdtSideTotal(), 0);
+    }
+
+    /// @notice Pure USDC deposits are never gated by the CDT cap.
+    function test_capZero_allowsUsdcDeposit() public {
+        Transmuter tr2 = _wired(new MockCapController(0));
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET; j[0] = true; v[0] = 1_000e18;
+        vm.startPrank(ALICE);
+        paired.approve(address(tr2), 1_000e18);
+        tr2.enterVault(ALICE, 0, 1_000e18, a, j, v, bytes32(0));
+        vm.stopPrank();
+        assertEq(tr2.pairedSideTotal(), 1_000e18);
+    }
+
+    function depositCdtExternal(Transmuter tr2, uint256 amt) external {
+        _depositCdt(tr2, amt);
     }
 }
 

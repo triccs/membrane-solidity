@@ -774,6 +774,11 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   (see the `costBasis` credit above, which is what makes that later
   realization possible).
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
+- **CDT deposit cap (STEP 4b):** when a CapController is wired and the
+  deposit is not the acquisition path, `cdtAfter·1e18 ≤ cap·pairedAfter`
+  with `pairedAfter > 0`. Fails CLOSED (owner ruling 2026-10-28, board
+  Q26-HOLD2): `cap == 0` before activation, or a reverting
+  `getCurrentCap()`, admits no CDT, so the Transmuter starts USDC-only.
 - **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
   (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
   deposit must keep the on-hand CDT ratio within leeway of the effective
