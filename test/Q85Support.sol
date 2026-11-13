@@ -49,6 +49,19 @@ abstract contract Q85Fixture is RealWiringFixture {
 
     uint256 internal constant YEAR = 365 days;
 
+    /// @dev `Debt.mintBorrow` allows 10 % of the outstanding CDT per daily
+    ///      window (unlimited only in the genesis window). Seed a large
+    ///      position in the genesis window so later draws in these suites
+    ///      are never stopped by the quota, which is not what they test.
+    uint256 internal constant DEPTH = 1_000_000e18;
+    uint256 internal whalePid;
+
+    function setUp() public virtual override {
+        super.setUp();
+        whalePid = _open(BOB, 800e18); // 800 WETH @ $2000, 80 % LTV
+        _draw(BOB, whalePid, DEPTH);
+    }
+
     function _wireSource(uint256 rate) internal {
         src = new Q85RateSource();
         src.setRate(rate);

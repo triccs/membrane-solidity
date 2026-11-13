@@ -14,20 +14,23 @@ import {Q85Fixture} from "../Q85Support.sol";
 ///
 /// @dev    A MEASUREMENT, not a gate: it asserts nothing about the numbers.
 ///         Every measured call is a STEADY-STATE call: the same call ran once
-///         before it, so no measured figure contains a first-write
-///         (zero to non-zero) storage cost.
+///         before it and `pending_interest` stays non-zero, so no measured
+///         figure contains a first-write (zero to non-zero) storage cost or
+///         a clear-to-zero refund. The measured repay is interest-only.
 contract Q85AccrualGasTest is Q85Fixture {
     function _last() internal returns (uint256) {
         return vm.lastCallGas().gasTotalUsed;
     }
 
     function _steadyState(uint256 pid, string memory tag) internal {
-        // warm-up: first accrual and first repay write fresh slots
+        // warm-up: the first accrual and the first repay write fresh slots.
+        // The warm-up repay is interest-only (1e12 wei), so `pending_interest`
+        // is non-zero before every measured call at every rate.
         skip(1 days);
         _accrue(ALICE, pid);
         skip(1 days);
         vm.prank(ALICE);
-        cdp.repay(pid, ALICE, 1e18, WETH);
+        cdp.repay(pid, ALICE, 1e12, WETH);
 
         skip(1 days);
         _accrue(ALICE, pid);
@@ -39,7 +42,7 @@ contract Q85AccrualGasTest is Q85Fixture {
 
         skip(1 days);
         vm.prank(ALICE);
-        cdp.repay(pid, ALICE, 1e18, WETH);
+        cdp.repay(pid, ALICE, 1e12, WETH);
         emit log_named_uint(string.concat("gas repay   | ", tag), _last());
     }
 

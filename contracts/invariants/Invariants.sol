@@ -211,6 +211,13 @@ library Invariants {
         CC_weekly_cap_respected,
         CC_cap_zero_before_activation,
         CC_anti_depeg_floor,
+        // --- CDP floating debt, board Q85 / R58 (4). APPENDED 2026-11-13;
+        //     these are CDP predicates, placed here because ids are
+        //     append-only (the CDP block above is never re-ordered).
+        CDP_rate_index_integrates_published_rate,
+        CDP_floating_rate_bounded,
+        CDP_floating_segments_single,
+        CDP_interest_ledger_conserved,
         // --- Sentinel (must remain last)
         _SENTINEL_END
     }
