@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FloorGuarantorInvariants as FG} from "../../contracts/invariants/FloorGuarantorInvariants.sol";
 
 /// @notice Two-sided tests for the PRE-CODE floor-loan guarantor predicates
-///         (FG-1 … FG-17, W-3, `specs/FLOOR_LOAN_GUARANTOR.md` revision 3, board Q58, Q75 and Q77). Each
+///         (FG-1 … FG-18, W-3, M-6, A-4, `specs/FLOOR_LOAN_GUARANTOR.md` revision 4, board Q58, Q75, Q77 and Q81). Each
 ///         predicate is driven to TRUE on a compliant input and to FALSE on
 ///         the input an attacker or a careless builder would produce (N10).
 contract FloorGuarantorInvariantsTest is Test {
@@ -459,5 +459,92 @@ contract FloorGuarantorInvariantsTest is Test {
         assertTrue(FG.inv_release_within_setting(1000, 1000, 0), "no pace set");
         assertFalse(FG.inv_release_within_setting(37, 1000, 36e15), "above the stored pace");
         assertFalse(FG.inv_release_within_setting(1001, 1000, 0), "offers more than the free stake");
+    }
+
+    // FG-9 revision 4 (owner 2026-11-13). Directions, both named (N10):
+    // a seller wants `sellerReceived` up (take lenders' interest) and wants
+    // never to be charged; a builder who keeps revision 3 charges the seller
+    // when floating is above fixed; a lender-side bug hides the shortfall by
+    // booking it as paid. Each is driven below.
+    function test_FG9_OwnerRule_FixedAboveFloating() public pure {
+        // fixed 80, floating 50: lenders 50, sellers 30, nothing written off
+        assertTrue(FG.inv_rate_leg_owner_rule(50, 80, 50, 30, 0));
+        assertFalse(FG.inv_rate_leg_owner_rule(50, 80, 50, 31, 0), "sellers paid more than the excess");
+        assertFalse(FG.inv_rate_leg_owner_rule(50, 80, 50, 29, 0), "excess not paid to sellers");
+        assertFalse(FG.inv_rate_leg_owner_rule(50, 80, 80, 0, 0), "excess sent to the revenue split");
+        assertFalse(FG.inv_rate_leg_owner_rule(50, 80, 49, 31, 1), "write-off while the borrower paid enough");
+    }
+
+    function test_FG9_OwnerRule_FloatingAboveFixed() public pure {
+        // fixed 50, floating 80: lenders 50, sellers 0, 30 written off
+        assertTrue(FG.inv_rate_leg_owner_rule(80, 50, 50, 0, 30));
+        assertFalse(FG.inv_rate_leg_owner_rule(80, 50, 80, 0, 0), "lenders booked as paid in full: someone was charged the gap");
+        assertFalse(FG.inv_rate_leg_owner_rule(80, 50, 50, 1, 30), "sellers paid although fixed is below floating");
+        assertFalse(FG.inv_rate_leg_owner_rule(80, 50, 50, 0, 29), "shortfall under-reported");
+        assertFalse(FG.inv_rate_leg_owner_rule(80, 50, 49, 0, 31), "lenders received less than the borrower paid");
+        assertTrue(FG.inv_rate_leg_owner_rule(50, 50, 50, 0, 0), "equal legs");
+    }
+
+    function testFuzz_FG9_OwnerRule_Conserves(uint128 floating, uint128 fixedPaid) public pure {
+        uint256 lender = fixedPaid < floating ? fixedPaid : floating;
+        uint256 seller = uint256(fixedPaid) - lender;
+        uint256 off = uint256(floating) - lender;
+        assertTrue(FG.inv_rate_leg_owner_rule(floating, fixedPaid, lender, seller, off));
+        // the borrower's payment is split exactly; a seller never receives and writes off at once
+        assertEq(lender + seller, fixedPaid);
+        assertTrue(seller == 0 || off == 0);
+        if (seller < type(uint128).max) {
+            assertFalse(FG.inv_rate_leg_owner_rule(floating, fixedPaid, lender, seller + 1, off), "one wei more to sellers");
+        }
+    }
+
+    // M-6 (awaiting approval). Direction: a reckless seller, who may also be
+    // the borrower, takes more tail cover than the attachment allows, so the
+    // tail-takers hold a loss that starts before the fall they accepted.
+    // Board Q81: with a free multiple at 75 % LTV the tail is worth 54-283 %
+    // of the seller's stake a year.
+    function test_M6_Attachment() public pure {
+        // debt 100 at 45 % LTV, attachment fall 80 %: tail cover <= 0.2 * 100 / 0.45 = 44.44
+        assertTrue(FG.inv_attachment(44e18, 100e18, 45e16, 80e16));
+        assertFalse(FG.inv_attachment(45e18, 100e18, 45e16, 80e16), "tail starts before an 80 % fall");
+        // the same fall at 75 % LTV allows less tail cover per unit of debt: 26.67
+        assertTrue(FG.inv_attachment(26e18, 100e18, 75e16, 80e16));
+        assertFalse(FG.inv_attachment(27e18, 100e18, 75e16, 80e16), "wide LTV, same attachment, too much cover");
+        assertTrue(FG.inv_attachment(0, 100e18, 90e16, 0), "no tail cover: any market (M-2)");
+        assertFalse(FG.inv_attachment(1, 100e18, 0, 80e16), "zero LTV");
+        assertFalse(FG.inv_attachment(1, 100e18, 45e16, 1e18 + 1), "attachment fall above 100 %");
+        assertFalse(FG.inv_attachment(1, 100e18, 45e16, 1e18), "a 100 % fall leaves no tail cover");
+    }
+
+    // FG-18 (awaiting approval). Direction: a tier sells more tail cover than
+    // the stake locked to it (the remainder would fall on depositors who did
+    // not choose it), or serves a fill that attaches earlier than the tier.
+    function test_FG18_TailBookBacked() public pure {
+        assertTrue(FG.inv_tail_book_backed(100, 100, 80e16, 80e16));
+        assertTrue(FG.inv_tail_book_backed(100, 150, 85e16, 80e16), "deeper fill than the tier");
+        assertFalse(FG.inv_tail_book_backed(101, 100, 80e16, 80e16), "cover above the locked pledges");
+        assertFalse(FG.inv_tail_book_backed(100, 100, 79e16, 80e16), "fill attaches before the tier's fall");
+    }
+
+    // FG-18. Direction: a seller who is also the borrower pays the tail book
+    // less than the price its pledgers asked.
+    function test_FG18_TailFeeAtAsk() public pure {
+        assertTrue(FG.inv_tail_fee_at_ask(5, 1000, 5e15), "0.5 % of 1000");
+        assertFalse(FG.inv_tail_fee_at_ask(4, 1000, 5e15), "under the ask");
+        assertTrue(FG.inv_tail_fee_at_ask(0, 0, 5e15), "no tail cover");
+        assertFalse(FG.inv_tail_fee_at_ask(0, 1, 1), "rounds up to one wei");
+    }
+
+    // A-4. Direction: a caller probes a bucket with an order it need not
+    // honour, or calls it again and again (board Q81: 36-89 % of calls end
+    // with no trade; with no reserve a bot-called auction sells passive cover
+    // 14-17 points under fair value, 75-80 with one bot).
+    function test_A4_CalledAuction() public pure {
+        assertTrue(FG.inv_called_auction(1000, 0, 86400, 2000e18, 2000e18, true), "first call");
+        assertTrue(FG.inv_called_auction(86400 + 5, 5, 86400, 2000e18, 2000e18, true), "after the interval");
+        assertFalse(FG.inv_called_auction(86400 + 4, 5, 86400, 2000e18, 2000e18, true), "inside the interval");
+        assertFalse(FG.inv_called_auction(1000, 0, 86400, 1999e18, 2000e18, true), "order under the minimum");
+        assertFalse(FG.inv_called_auction(1000, 0, 86400, 2000e18, 2000e18, false), "order not binding");
+        assertFalse(FG.inv_called_auction(1000, 0, 86400, 0, 0, true), "empty order");
     }
 }

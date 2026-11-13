@@ -223,7 +223,9 @@ library FloorGuarantorInvariants {
         return rateCharged == rateAtFill;
     }
 
-    /// @notice FG-9 (revision 3): floor debt accrues the floating interest
+    /// @notice [deprecated in revision 4: use `inv_rate_leg_owner_rule`. Owner
+    ///         ruling 2026-11-13: sellers never pay the rate gap.]
+    ///         FG-9 (revision 3): floor debt accrues the floating interest
     ///         `floatingAccrued`. The borrower pays the fixed base interest
     ///         `borrowerFixed`. Lenders (the revenue split) receive
     ///         `lenderReceived`. The seller layers receive the difference
@@ -286,7 +288,10 @@ library FloorGuarantorInvariants {
         return ltvAtOrigination <= m.maxLtvWad && termMonths <= m.maxTermMonths;
     }
 
-    /// @notice M-3: tail cover is allowed only in a market whose terms are no
+    /// @notice [revision 4: M-3 stays the builder default until the owner
+    ///         rules on M-6 (`inv_attachment`). Owner 2026-11-13: launch
+    ///         records must not cap wider terms for ever.]
+    ///         M-3: tail cover is allowed only in a market whose terms are no
     ///         wider than a launch record of the same asset. A fill with no
     ///         tail cover is allowed in any market (M-2).
     function inv_tail_eligible(MarketRecord memory m, MarketRecord memory launch, uint256 tailCover)
@@ -489,5 +494,88 @@ library FloorGuarantorInvariants {
         if (offered > freeStake) return false;
         if (releaseWad == 0) return true;
         return offered * WAD <= freeStake * releaseWad;
+    }
+
+    // =================================================================
+    // Revision 4 (2026-11-13, board Q81). Owner rulings of 2026-11-13 15:35.
+    // =================================================================
+
+    /// @notice FG-9 (revision 4, owner ruling 2026-11-13): the fixed and
+    ///         floating rule, settled once per loan. `borrowerFixed` is the
+    ///         fixed base interest that the borrower paid. `floatingAccrued`
+    ///         is the floating interest that the same debt accrued.
+    ///         Sellers receive `max(borrowerFixed - floatingAccrued, 0)` and
+    ///         never pay. Lenders (the revenue split) receive
+    ///         `min(borrowerFixed, floatingAccrued)`. The rest of the floating
+    ///         interest is written off the interest ledger. It is never
+    ///         charged to the borrower, to a seller or to a tranche as a loss.
+    ///         Replaces `inv_rate_leg`, which let `sellerNet` go negative.
+    function inv_rate_leg_owner_rule(
+        uint256 floatingAccrued,
+        uint256 borrowerFixed,
+        uint256 lenderReceived,
+        uint256 sellerReceived,
+        uint256 writtenOff
+    ) internal pure returns (bool) {
+        uint256 lenderDue = borrowerFixed < floatingAccrued ? borrowerFixed : floatingAccrued;
+        if (lenderReceived != lenderDue) return false;
+        if (sellerReceived != borrowerFixed - lenderDue) return false;
+        return writtenOff == floatingAccrued - lenderDue;
+    }
+
+    /// @notice M-6 (revision 4, AWAITING OWNER APPROVAL): the attachment rule.
+    ///         A fill may use tail cover only if the seller layers pay every
+    ///         loss until the sale proceeds of the collateral are below
+    ///         `(1 - attachFallWad)` of the collateral value at origination.
+    ///         Collateral value at origination is `debt / ltvWad`. So
+    ///         `tailCover <= (1 - attachFall) * debt / ltv`. The rule reads no
+    ///         price history, no volatility and no other market's record.
+    ///         A fill with no tail cover passes in any market (M-2).
+    function inv_attachment(uint256 tailCover, uint256 debt, uint256 ltvAtOriginationWad, uint256 attachFallWad)
+        internal
+        pure
+        returns (bool)
+    {
+        if (tailCover == 0) return true;
+        if (ltvAtOriginationWad == 0 || attachFallWad > WAD) return false;
+        // tailCover * ltv <= (1 - D) * debt, with both sides in WAD^1 units of value
+        return tailCover * ltvAtOriginationWad <= (WAD - attachFallWad) * debt;
+    }
+
+    /// @notice FG-18 (revision 4, AWAITING OWNER APPROVAL): tail cover sold
+    ///         from a tail book is whole. The cover open in a tier is at most
+    ///         the value pledged and locked to that tier, and a fill's
+    ///         attachment fall is at least the tier's.
+    function inv_tail_book_backed(
+        uint256 openTailCoverAfter,
+        uint256 lockedPledgeValue,
+        uint256 fillAttachFallWad,
+        uint256 tierAttachFallWad
+    ) internal pure returns (bool) {
+        if (fillAttachFallWad < tierAttachFallWad) return false;
+        return openTailCoverAfter <= lockedPledgeValue;
+    }
+
+    /// @notice FG-18: a tail book is paid what it asked. `feePaid` for the
+    ///         term is at least `askWad` per unit of tail cover.
+    function inv_tail_fee_at_ask(uint256 feePaid, uint256 tailCover, uint256 askWad) internal pure returns (bool) {
+        uint256 num = tailCover * askWad;
+        uint256 due = num == 0 ? 0 : (num - 1) / WAD + 1;
+        return feePaid >= due;
+    }
+
+    /// @notice A-4 (revision 4): a called auction. The caller commits a
+    ///         binding order of at least the market minimum debt, and a
+    ///         bucket is not called again inside `minInterval`.
+    function inv_called_auction(
+        uint64 nowTs,
+        uint64 lastCalledTs,
+        uint64 minInterval,
+        uint256 callerOrder,
+        uint256 minOrder,
+        bool callerOrderBinding
+    ) internal pure returns (bool) {
+        if (!callerOrderBinding || callerOrder < minOrder || callerOrder == 0) return false;
+        return lastCalledTs == 0 || nowTs >= lastCalledTs + minInterval;
     }
 }
