@@ -411,6 +411,27 @@ module cdp {
     else decimal_from_ratio(debt, cv) > avg_max_ltv(p, prices)
   }
 
+  // Q41-W1 (owner ruling 2026-09-20): Rust `insolvency_check_calc(.., max_borrow
+  // = true)` (query.rs, new-age-cdp :986) compares against the value-weighted
+  // max_borrow_LTV. IncreaseDebt (positions.rs:1700-1708) and Withdraw
+  // (positions.rs:498-507) gate on THIS line; Liquidate keeps `insolvent`.
+  pure def avg_max_borrow_ltv(p: Position, prices: Denom -> Decimal): Decimal = {
+    val cv: Uint128 = collateral_value(p, prices)
+    if (cv == 0) 0
+    else p.collateral_assets.foldl(0, (acc, ca) => {
+      val price = if (prices.keys().contains(ca.asset_denom)) prices.get(ca.asset_denom) else 0
+      val asset_v: Uint128 = decimal_mul_uint(price, ca.asset_amount)
+      acc + (decimal_mul_uint(ca.max_borrow_LTV, asset_v) / 1) * DECIMAL_FRACTIONAL / cv
+    })
+  }
+
+  pure def borrow_insolvent(p: Position, prices: Denom -> Decimal): bool = {
+    val cv = collateral_value(p, prices)
+    val debt = total_position_debt(p)
+    if (cv == 0) debt > 0
+    else decimal_from_ratio(debt, cv) > avg_max_borrow_ltv(p, prices)
+  }
+
   pure def fee_cap_applies(caller_fee: Decimal, protocol_fee: Decimal,
                             repay_value: Uint128, collateral_value: Uint128): bool =
     decimal_mul_uint(caller_fee + protocol_fee, repay_value) > collateral_value
@@ -620,7 +641,7 @@ module cdp {
     all {
       not(basket.frozen),
       opt_p != None,
-      not(insolvent(p_new, prices)),
+      not(borrow_insolvent(p_new, prices)),
       total_position_debt(p_new) >= config.debt_minimum,
       positions' = positions.put(sender, new_list),
       basket' = basket_with_credit_added(basket, amount),
@@ -667,7 +688,7 @@ module cdp {
       opt_p != None,
       assets.length() > 0,
       funds_available(p_old.collateral_assets, assets),
-      not(insolvent(p_new, prices)),
+      not(borrow_insolvent(p_new, prices)),
       positions' = positions.put(sender, new_list),
       withdraw_propagation' = None,
       msg_queue' = msg_queue,

@@ -196,9 +196,11 @@ contract FrontendLens {
 
     /// @notice One row per registered collateral asset.
     /// @dev    `maxBorrowLTV` is intentionally NOT a separate stored field:
-    ///         this port has no borrow-LTV distinct from `currentMaxLTV` — the
-    ///         CDP gates borrowing directly on `Collateral.currentMaxLTV`
-    ///         (Cdp.sol:1047). `currentMaxLTV` therefore IS the max borrow LTV;
+    ///         it is derived, `currentMaxLTV - MembraneConstants.BORROW_LTV_GAP`
+    ///         (3pp). `currentMaxLTV` is the LIQUIDATION line; the CDP gates
+    ///         `increaseDebt`/`withdraw` on the derived BORROW line (Q41-W1,
+    ///         `CdpInternal.insolvent(p, prices, true)`), so a UI must subtract
+    ///         the gap to show borrow capacity.
     ///         `tempLtv` is the bootstrap/fallback floor used in-window or when
     ///         the Disco oracle is unset. `maxThresholdToDelay` is the
     ///         liquidation-delay threshold (Collateral.AssetParams, not a
@@ -206,7 +208,7 @@ contract FrontendLens {
     struct CollateralParams {
         bytes32 denom;
         address token; // Cdp.assetToken(denom); address(0) if unregistered
-        uint256 currentMaxLTV; // live borrow-gating LTV
+        uint256 currentMaxLTV; // live liquidation LTV (borrow line = this - BORROW_LTV_GAP)
         uint256 tempLtv; // bootstrap / fallback LTV floor
         uint256 maxThresholdToDelay; // liquidation-delay threshold
         bool enabled; // governance enable flag

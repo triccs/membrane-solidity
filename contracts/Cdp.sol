@@ -1848,8 +1848,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
 
         // Oracle prices are pulled fresh in `_resolvePrices`.
+        // Q41-W1 (owner ruling 2026-09-20): gate on the BORROW line, Rust
+        // `positions.rs:498-507` `insolvency_check(.., true)` — else a borrower
+        // maxes out and withdraws to a higher LTV than they could borrow at.
         uint256[] memory prices = _resolvePrices(p);
-        if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+        if (CdpInternal.insolvent(_loadMemPosition(p), prices, true)) {
             revert InsolventAfterAction();
         }
         // [/STEP 5]
@@ -2004,8 +2007,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 6]
 
         // [STEP 7: solvency + debt-minimum]
+        // Q41-W1 (owner ruling 2026-09-20): gate on the BORROW line
+        // (avg max_borrow_LTV), Rust `positions.rs:1700-1708`
+        // `insolvency_check(.., true)`. Liquidation stays on max_LTV.
         uint256[] memory prices = _resolvePrices(p);
-        if (CdpInternal.insolvent(_loadMemPosition(p), prices)) {
+        if (CdpInternal.insolvent(_loadMemPosition(p), prices, true)) {
             revert InsolventAfterAction();
         }
         uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
