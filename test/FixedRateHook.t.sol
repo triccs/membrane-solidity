@@ -374,6 +374,32 @@ contract FixedRateHookTest is Q85Fixture {
         assertEq(_pending(pid), 0);
     }
 
+    /// @notice `closePosition` collects interest through the same
+    ///         `_collectInterestRevenue` as `repay`: the same split applies,
+    ///         the collateral comes back, and the gap ledger stays readable
+    ///         after the position is closed (the module settles from it).
+    function test_Hook_ClosePosition_RoutesExcessLikeRepay() public {
+        uint256 pid = _fixedLoan(5e16, 100e18, F);
+        skip(YEAR);
+
+        Bal memory b0 = _bal();
+        uint256 wethBefore = wethToken.balanceOf(ALICE);
+        vm.prank(ALICE);
+        cdp.closePosition(pid, 1e18, WETH); // 100 %
+        Bal memory b1 = _bal();
+
+        assertEq(b0.alice - b1.alice, 109e18, "closing paid principal + the fixed interest");
+        assertEq(b1.module - b0.module, 4e18, "excess to the module");
+        assertEq(b1.revdist - b0.revdist, 5e18, "floating interest to the pool");
+        assertEq(wethToken.balanceOf(ALICE) - wethBefore, 20e18, "collateral returned");
+        (uint256 fixedPrincipal, uint256 fixedAccrued, uint256 floatingAccrued, uint256 excessPaid) =
+            cdp.fixedRateGapOf(pid);
+        assertEq(fixedPrincipal, 0, "no principal left");
+        assertEq(fixedAccrued, 9e18, "ledger readable after the close");
+        assertEq(floatingAccrued, 5e18);
+        assertEq(excessPaid, 4e18);
+    }
+
     // =================================================================
     // Guarantors never pay: no claw-back
     // =================================================================

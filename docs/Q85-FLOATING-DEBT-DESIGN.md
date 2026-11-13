@@ -1,7 +1,8 @@
 # Q85 — Floating debt index and the fixed-rate hook (design memo)
 
 **Date:** 2026-11-13. **Board:** task Q85, defect R58. **Status:** design-review memo, written before the code
-(change-control §5, N2). Sections 9 and 10 are filled after the implementation is measured.
+(change-control §5, N2; first commit of the branch). Sections 9, 10 and 11 were filled after the implementation
+was measured. Finding F1 and three wording corrections were added then too.
 **Base:** membrane-solidity `fix/q58-adaptive-rate-and-liqfee` @ `ec2aac0` (PR #35 head).
 **Rust source of truth:** membrane-core `new-age-cdp` @ `c87c2ff`, committed code only.
 
@@ -152,7 +153,8 @@ The read is a low-level `staticcall`, so a code-less source cannot revert in the
   every stale reader fail to compile.
 - The two lists stay (regular and peg), with the same drain order (S10). Peg debt and regular debt share the index.
 - **What the 64-segment machinery is still for:** fixed-rate segments only (§5). A position can hold one segment per
-  distinct fixed rate. The cap bounds that count. The list type and the six tail-first drain loops are kept as they
+  distinct fixed rate. The cap bounds the list (the floating segment included), so every debt walk stays at most
+  64 steps. The list type and the six tail-first drain loops are kept as they
   are. Replacing the lists by two scalars would shrink the Cdp, but it is a size change, and the owner ruled that size
   comes last. It is listed in §11 as a follow-up, not done here.
 
@@ -218,6 +220,8 @@ with a real consumer in the tests. It ships no module logic: no auction, no term
 | End the fixed term | `convertFixedToVariable(positionId)` | Caller is the module |
 | Read the gap | `fixedRateGapOf(positionId) → (fixedPrincipal, fixedAccrued, floatingAccrued, excessPaid)` | View |
 
+- The interface is `contracts/interfaces/IFixedRateDebt.sol`. The Cdp inherits it, so the compiler checks every
+  selector, and `scripts/selector-conformance.json` maps it to the Cdp.
 - The draw runs the ordinary `_increaseDebt`: same solvency check, borrow cap, circuit breakers, mint to the position
   OWNER. The only difference is the segment: `fixedRate` is stored and the principal sits in a fixed segment.
 - Repayment is the ordinary `repay`, which anyone may call for any position. No new repay path.
@@ -354,8 +358,10 @@ with 10 % of matured exposure and zero realized yield, after a 7-day maturation.
   extra interest / principal ≈ (dest_spike − r) × T          // independent of k, for small steps
   ```
 
-  The spike is treated as if it had lasted since the last refresh. At `r = 5 %`, a spike to the 100 % cap, and
-  `T = 12 s`: 3.6e-7 of principal (0.004 bp), paid over about a year. At `T = 1 hour`: 1.1 bp. At `T = 1 day`: 26 bp.
+  The spike is treated as if it had lasted since the last refresh. At `r = 5 %` and a spike to 100 %:
+  `T = 12 s` gives 3.6e-7 of principal (0.004 bp), paid over about a year. `T = 1 hour` gives 1.1 bp.
+  `T = 1 day` gives 26 bp. The deploy scripts construct the Cdp with `maxAdaptiveRate = 200 %` (finding F1 in §12),
+  so the worst spike is 200 % and these figures double: 0.007 bp, 2.2 bp and 53 bp.
 - `T` is the time since ANY accrual on ANY position, or since a poke (`accrue(anyone, [])`). On the base, `T` was per
   collateral asset and moved only on draws. One clock makes `T` short in a live system, and anyone can reset it for
   the cost of one call.
@@ -370,7 +376,8 @@ moves the whole defence to the poke.
 starting rate for all debt that exists then. At launch that debt is small. This is unchanged from PR #35.
 
 **Config changes** (`cdp.adjustment_speed`, min, max, base) now affect all floating debt from the next refresh. They
-stay behind the 14-day plus 2-day timelock and the 100 % hard cap (`contracts/Cdp.sol:5401-5423`).
+stay behind the 14-day plus 2-day timelock, and a changed min, max or base value is capped at 100 %
+(`contracts/Cdp.sol:5401-5423` at `ec2aac0`). The constructor value is not capped (finding F1).
 
 **Fixed debt** is not exposed to any of this on the borrower side. The floating reference of a fixed position moves
 with the floating rate, which is the purpose.
@@ -384,35 +391,56 @@ alter it.
 
 | Row | Surface | Loss mechanism | Mitigation |
 |---|---|---|---|
-| Q85.FD-1 | `cdp.adjustment_speed`, `cdp.min_adaptive_rate`, `cdp.max_adaptive_rate`, `cdp.base_interest_rate` and the SET-ONCE avoidance source now price ALL floating debt, not only new draws | A hostile value raises what every floating borrower accrues from the next refresh | **TL** (14 d + 2 d, existing), **CAP** (`MAX_INTEREST_RATE_BPS` = 100 %, existing), SET-ONCE source (existing). No new parameter |
+| Q85.FD-1 | `cdp.adjustment_speed`, `cdp.min_adaptive_rate`, `cdp.max_adaptive_rate`, `cdp.base_interest_rate` and the SET-ONCE avoidance source now price ALL floating debt, not only new draws | A hostile value raises what every floating borrower accrues from the next refresh | **TL** (14 d + 2 d, existing), **CAP** (`MAX_INTEREST_RATE_BPS` = 100 % on a config change, existing; 200 % from the deploy constructor, finding F1), SET-ONCE source (existing). No new parameter |
 | Q85.FD-2 | `setFixedRateModule(address)` (owner, SET-ONCE) | A hostile module could draw fixed debt or receive excess | It can draw only on a position whose owner approved it as operator. `fixedRate ≤` **CAP** 100 %. It can convert only principal that the module itself created. Excess is the junior slice of interest on fixed positions only. SET-ONCE: it cannot be re-pointed |
 
 ---
 
-## 9. Gas per accrual, before and after
+## 9. Gas per accrual, before and after (measured)
 
-Measured with `test/gas/Q85AccrualGas.t.sol` under `forge test --isolate` (each call is its own transaction). The same
-file runs on both commits.
+Measured with `test/gas/Q85AccrualGas.t.sol` on the real wiring fixture, `forge test --isolate` (each call is its
+own transaction, cold storage). The same file runs on both commits. Every measured call is a steady-state call:
+it ran once before, and unpaid interest is non-zero before and after. The repay is an interest-only repay.
+"Rate regimes" is the number of distinct rates at which the position drew.
 
-| Call | Base `ec2aac0` | Floating index (commit a) | Fixed-rate hook (commit b) |
+| Call | Base `ec2aac0`, 1 regime | Base, 8 regimes | Base, 32 regimes | This PR, any number of regimes |
+|---|---|---|---|---|
+| Segments held | 1 | 8 | 32 | **1** |
+| `accrue`, one position | 186,043 | 225,992 | 362,960 | **215,282** |
+| `increaseDebt` | 304,526 | 376,593 | 624,261 | **295,074** |
+| `repay` (interest only) | 262,113 | 325,731 | 544,031 | **293,863** |
+
+With no avoidance source wired: `accrue` 186,043 → 211,091, `increaseDebt` 313,495 → 307,991, `repay`
+262,113 → 289,672.
+
+Reading:
+
+- **O(1).** Gas no longer depends on the rate history. On the base each extra regime cost about 5,700 gas per
+  accrual and about 10,000 per draw.
+- **A position that only ever saw one rate pays more: about +29,000 gas per accrual (+16 %) and +32,000 per repay
+  (+12 %).** That is the price of moving the rate on every touch. The refresh reads the rate, the clock and index,
+  three `ratesConfig` words and the source address from cold storage, makes one `staticcall` to the source, and
+  writes one slot. Before, a repay or an accrual never looked at the rate. A repay also reads one slot of the gap
+  ledger (about 2,100 gas).
+- **A draw is about 9,000 gas cheaper**, because it no longer prices collateral to weight per-asset rates.
+- Break-even on an accrual is at about 6 rate regimes. At the default `k = 1 / yr` the rate moves on every
+  refresh, so on the base almost every draw at a new time was a new regime.
+
+Not done (follow-up, §11): packing the rate state would save about 8,000 gas per accrual.
+
+## 10. Cdp runtime bytes, before and after (measured)
+
+From `out/Cdp.sol/Cdp.json` after `forge build contracts/Cdp.sol` (solc 0.8.28, via-IR, 200 runs).
+
+| Commit | Runtime bytes | Change | Initcode bytes |
 |---|---|---|---|
-| `increaseDebt`, first draw | _pending_ | _pending_ | _pending_ |
-| `increaseDebt`, second draw, +1 d | _pending_ | _pending_ | _pending_ |
-| `accrue`, 1 position, +1 d | _pending_ | _pending_ | _pending_ |
-| `repay`, partial, +1 d | _pending_ | _pending_ | _pending_ |
-| Segments after 8 rate regimes | _pending_ | _pending_ | _pending_ |
-| `accrue`, 8 regimes, +1 d | _pending_ | _pending_ | _pending_ |
-| `repay`, 8 regimes, partial, +1 d | _pending_ | _pending_ | _pending_ |
+| Base `ec2aac0` | 60,961 | | 61,814 |
+| (a) floating index | 58,882 | −2,079 | 59,735 |
+| (b) fixed-rate hook | 61,121 | +2,239 (net +160 versus the base) | 61,974 |
 
-## 10. Cdp runtime bytes, before and after
-
-| Commit | Runtime bytes | Change |
-|---|---|---|
-| Base `ec2aac0` | _pending_ | |
-| Floating index (commit a) | _pending_ | _pending_ |
-| Fixed-rate hook (commit b) | _pending_ | _pending_ |
-
-The Cdp is about twice the EIP-170 limit of 24,576 bytes on every row. Nothing here is cut for size.
+The Cdp is about 2.5 times the EIP-170 limit of 24,576 bytes on every row. Nothing here is cut for size.
+`audit/size-baseline.txt` records 47,962 for the Cdp. That figure predates this branch line (the base is already
+60,961), so `scripts/check-sizes.sh` is red for the Cdp on the base too. The baseline file is not changed here.
 
 ---
 
@@ -421,17 +449,31 @@ The Cdp is about twice the EIP-170 limit of 24,576 bytes on every row. Nothing h
 | Artifact | What | Where |
 |---|---|---|
 | Instance regression | Existing debt accrues at the moved rate, up and down, exact at `k = 0`. Old and new debt pay the same over the same window at the default `k`. Rate churn leaves one segment. The file uses only entrypoints that exist on both commits: red on the base, green on the fix | `test/regression/R58FloatingDebt.t.sol` |
-| Class detector | Stateful fuzz. Interest ledger conservation (two-sided), index monotone, rate inside its bounds, one floating segment per pool, accrual equals the independently integrated rate path, excess bounds (both sides) | `test/invariants/FloatingDebtInvariants.t.sol` |
-| Negative controls | The detector is run against the base accrual rule and must fail | Pasted in the PR |
-| Hook consumer | A consumer contract drives the REAL Cdp, Debt and CDT through the hook. Every assertion is a balance or ledger delta (validation §7.2, §7.3) | `test/FixedRateHook.t.sol` |
-| Invariant ids | Appended after the last id. Never re-ordered | `contracts/invariants/Invariants.sol`, `CdpInvariants.sol` |
-| Spec sync | `specs/verbose/01-credit-core.md`, `specs/SPEC_MAP.md` port rows, `specs/SOLIDITY_PORT_GUIDE.md`, `specs/CAPITAL_LOSS_SURFACE.md`, a Quint lift module under `specs/quint/solidity_lift/` | |
+| Class detector | Stateful fuzz on the real Cdp against an independent model (the observer integrates the published rate). Six invariants: the index is the integral of the published rate; every position's interest equals the model to the wei; the interest ledger is conserved; interest paid equals interest routed; the rate is inside its bounds; one floating segment per pool. Two variants (k = 1 / yr and k = 0), 256 runs × 50 calls each, plus a scripted test that proves every handler action lands | `test/invariants/FloatingDebtInvariants.t.sol` |
+| Index rules | Late touch charges the published rate; permissionless poke; index integral; constant-rate equivalence (fuzz); two-sided split-window bound (fuzz); source down (hold, and strict on a draw); code-less source; one-block spike bound; peg pool; no back-charge | `test/FloatingDebt.t.sol` |
+| Real-registry seam | The accrual-only path reads the REAL `CuratorRegistry` through the low-level call | `test/CdpAvoidanceRateIntegration.t.sol::test_Q85_RealRegistry_ExistingDebtAccruesAtRegistryRate` |
+| Hook consumer | A consumer contract is wired as the module of the REAL Cdp and calls it only through `IFixedRateDebt`. Every value assertion is a balance or ledger delta (validation §7.2, §7.3). 14 tests, one a two-sided fuzz of the excess bounds and conservation | `test/FixedRateHook.t.sol` |
+| Negative controls | Ten mutants of `Cdp.sol`, each run against the suites and each killed: M1 new rate over the elapsed window; M2 no-debt snapshot not moved; M3 exits do not refresh; M4 excess before the pool; M5 excess ignores floating; M6 surcharge on fixed principal; M7 ungated convert; M8 interest not booked on the ledger; M9 a segment per draw; M10 gap ledger blind to floating. Outputs are in the PR | PR description |
+| Model | `quint typecheck` passes; `quint run --invariant=safety` (2,000 samples × 40 steps) finds no violation; two mutants of the model are caught | `specs/quint/solidity_lift/floating_debt.qnt` |
+| Invariant ids | Appended after the last id. Never re-ordered: `CDP_rate_index_integrates_published_rate`, `CDP_floating_rate_bounded`, `CDP_floating_segments_single`, `CDP_interest_ledger_conserved`, `CDP_fixed_excess_bounded` | `contracts/invariants/Invariants.sol`, `CdpInvariants.sol` |
+| Spec sync | `specs/verbose/01-credit-core.md` (§1.1, §2.A.3, §2.A.3a, §2.A.4, §2.A.7, §3.D, §4.A.1, §5, §7, V-C-12, V-C-16, V-C-40 to V-C-47), `specs/verbose/04-infrastructure.md` §5.0a, `specs/SPEC_MAP.md` (six `CDP.port.*` rows), `specs/SOLIDITY_PORT_GUIDE.md`, `specs/CAPITAL_LOSS_SURFACE.md` §Q85, `specs/FLOOR_LOAN_GUARANTOR.md` (FG-9 note), `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` | |
+
+Not covered by a test (read from the code only):
+
+- Fixed principal on a position with carry coverage. Both gap legs take the same coverage share; no test drives
+  a covered fixed-rate position.
+- A liquidation or a bad-debt write-off of a position with unpaid excess. Those paths use the unchanged drains and
+  forward no interest, so no excess is paid; no test drives them with fixed principal.
+- Not run: the whole-repo `forge test` and coverage (out of memory on this machine), Halmos, Certora, Lean, a
+  `slither-mutate` campaign (ten hand-written mutants were run instead).
 
 Follow-ups, not in this PR:
 
 - Replace the two segment lists by scalars and delete the six drain loops (size pass).
-- Delete `CdpInternal.computeBorrowRate` and `CdpInternal.segmentInterest` if nothing else needs them. They are
-  library code that the Cdp no longer calls.
+- Delete `CdpInternal.computeBorrowRate`. It is library code that the Cdp no longer calls
+  (`CdpInternal.segmentInterest` is still used, for fixed segments).
+- Pack the rate state. A refresh reads `currentAdaptiveRate` and three `ratesConfig` words from cold storage.
+  Packing them would save about 8,000 gas per accrual. It changes the `ratesConfig()` getter, so it is not done here.
 - Lean: restate `accrued_additive` over an index delta.
 
 ---
@@ -449,6 +491,16 @@ Follow-ups, not in this PR:
 2. **Q77 page §D item 4** ("the module takes the difference from the seller layers") is superseded by the same
    ruling. This design does not implement it.
 3. **Register B6** (the smoothing constant) is open. §7 shows what `k = 0` costs once all debt floats.
+
+**Finding reported, not changed.**
+
+- **F1 — the deploy scripts set the rate ceiling to 200 %, above the 100 % hard cap.** `_applyConfigChange` rejects a
+  `cdp.max_adaptive_rate` above `MAX_INTEREST_RATE_BPS` (100 %). The constructor does not check it
+  (`contracts/Cdp.sol:1029-1032` at `ec2aac0`), and both deploy scripts pass `MAX_ADAPTIVE_RATE = 2e18`
+  (`script/DeployFullSystem.s.sol:204`, `:408`; `script/DeployLiquidationCore.s.sol:53`, `:139`). Register B3 says
+  "the only cap is the 100 % in the config". The ceiling can be lowered to 100 % by a timelocked change and can
+  never be raised back. It matters more now that the ceiling bounds the rate on all debt. It needs an owner
+  decision: 100 % or 200 % at deploy.
 
 **Questions for the owner.** Each states what exists today and what would change.
 
