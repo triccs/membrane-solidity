@@ -303,6 +303,9 @@
     "ISellRouterLite": [
       "UniswapV3SellWallRouter"
     ],
+    "ISellWallQuote": [
+      "UniswapV3SellWallRouter"
+    ],
     "ISellWallRouter": [
       "UniswapV3SellWallRouter"
     ],

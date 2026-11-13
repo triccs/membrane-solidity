@@ -54,7 +54,8 @@ interface IDeploymentVault is IDeployableVenue {
 
     /// @notice Permissionless: claim external reward tokens, swap to the
     ///         deposit token via the shared SellWallRouter, credit idle.
-    ///         The ONLY DEX swap in the system.
+    ///         Each sale is floored at oracle value less 3% (skipped when the
+    ///         oracle is unsafe). The ONLY DEX swap in the system.
     function compoundRewards() external;
 
     // =================================================================

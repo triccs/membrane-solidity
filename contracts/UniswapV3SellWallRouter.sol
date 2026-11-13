@@ -115,7 +115,10 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     /// @dev CDP, or a DeploymentVaultFactory-registered vault (§11.8.6).
     ///      Vault sells reuse the same oracle-floor bound; the surface adds
     ///      no fee-bypass or price authority — worst case a vault dumps its
-    ///      OWN reward tokens at the oracle-floored price.
+    ///      OWN reward tokens at the oracle-floored price (only 10% of oracle
+    ///      value at the 90% default — a vault caller must pass its own
+    ///      floor; DeploymentVaultBase.compoundRewards now sells through
+    ///      `sellToCdtFrom` with one).
     modifier onlyCdp() {
         if (msg.sender != cdp) {
             address f = vaultFactory;
@@ -193,9 +196,12 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     ///         Here it is provably the caller's own token.
     ///
     ///         The oracle floor is NOT bypassable: `effMin = max(minCdtOut,
-    ///         floor)`, so a caller passing 0 still gets full protection. That is
-    ///         what makes this callable from a permissionless crank with no
-    ///         sandwich vector and no admin-set slippage.
+    ///         floor)`. But that floor is only `1 - maxSlippage` of oracle value
+    ///         — 10% at the 90% default, which is sized for the liquidation sell
+    ///         wall (owner ruling 2026-10-28, board Q26-V1). A caller passing 0
+    ///         is therefore sandwichable down to ~10% of oracle value. A
+    ///         permissionless crank MUST pass its own tight floor (e.g.
+    ///         `expectedCdtFor` less a small bps tolerance), never 0.
     /// @param  tokenIn    token to sell (must be `setSwapConfig`-wired)
     /// @param  amountIn   amount pulled from `msg.sender`
     /// @param  minCdtOut  caller's own floor; can only TIGHTEN the oracle floor

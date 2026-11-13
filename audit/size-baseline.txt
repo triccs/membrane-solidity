@@ -30,11 +30,11 @@ Debt	7193
 DebtInvariants	57
 DecimalNormalizer	57
 DenomResolver	57
-DeploymentVault4626	22141
-DeploymentVaultAaveV3	21833
+DeploymentVault4626	22393
+DeploymentVaultAaveV3	22085
 DeploymentVaultFactory	8705
-DeploymentVaultUSDe	24180
-DeploymentVaultYearnV2	22413
+DeploymentVaultUSDe	24433
+DeploymentVaultYearnV2	22665
 DiscoCapVoting	3605
 DiscoVault	20058
 DiscoVaultFactory	22942

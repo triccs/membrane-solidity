@@ -68,6 +68,17 @@ jobs:
       - name: Share-mint-site gate
         run: python3 scripts/check-share-mint-sites.py
 
+      # Sell-wall min-out gate (bug-to-hardening N1 for board Q26-V1). The
+      # router's floor is 90% loose BY DESIGN for the liquidation sell wall
+      # (owner ruling 2026-10-28), so any OTHER caller passing minCdtOut = 0
+      # is sandwichable to ~10% of oracle value — compoundRewards was, with
+      # the suite green. Source only; the self-test proves it trips.
+      - name: Sell-wall min-out gate (self-test)
+        run: python3 scripts/check-sellwall-min-out.py --self-test
+
+      - name: Sell-wall min-out gate
+        run: python3 scripts/check-sellwall-min-out.py
+
       - name: Build
         run: forge build --sizes
         # Exits 1 BY DESIGN — the known-red trio (Cdp, LtvDisco, Transmuter) is
