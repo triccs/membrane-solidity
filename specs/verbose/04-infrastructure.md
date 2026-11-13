@@ -1552,6 +1552,16 @@ folded into `IRevDistRecordRevenue` + `IRevDistReserveAbsorber`).
 cross-Phase-D callees beyond what `IEmissionsVoting` covers for vote
 checks.
 
+### 5.0a `IFixedRateDebt.sol` — the Cdp fixed-rate hook (PORT-ONLY N4, Q85)
+
+[new 2026-11-13] `contracts/interfaces/IFixedRateDebt.sol` is the whole surface a
+fixed-rate (floor-loan) module needs on the frozen core: `fixedRateModule()`,
+`increaseDebtFixed`, `convertFixedToVariable`, `fixedRateGapOf`. `Cdp` INHERITS it
+(compile-time selector conformance) and `scripts/selector-conformance.json` maps it
+to `Cdp`. No in-repo contract calls it: the module is not built. The reference
+consumer is `test/FixedRateHook.t.sol::FixedRateConsumer`, wired as the module of
+the real Cdp. Behaviour: `specs/verbose/01-credit-core.md` §2.A.3a and §7.7.
+
 ### 5.1 `ICarryCoverage.sol` — legacy vault observer surface (PORT-ONLY N4)
 
 `contracts/interfaces/ICarryCoverage.sol` remains a small observer interface

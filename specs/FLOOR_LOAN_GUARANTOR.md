@@ -53,6 +53,28 @@ IDs are stable. Deprecate with `[deprecated]`; never reuse or renumber.
 - **Smoothing and floating index.** The floating rate A (FG-9) reads the Cdp adaptive rate.
   Its smoothing constant is still under owner design (board Q53, Q58). FG-9 holds for any value.
 
+## FG-9 and the owner ruling of 2026-11-13 (reported conflict, board Q85 and Q81)
+
+FG-9 above says guarantors "pay A − F when A is above F", from the owner direction of
+2026-11-01 (option B). The owner ruled on 2026-11-13: "guarantors don't pay the difference…
+if fixed is ever under floating, it all goes to the normal revenue distributor; if it's ever
+over, the excess goes to the guarantors." The newer ruling governs.
+
+- **What is built (board Q85, `docs/Q85-FLOATING-DEBT-DESIGN.md` §5).** The Cdp fixed-rate
+  hook follows the 2026-11-13 ruling. The borrower's interest is the fixed rate only (FG-9,
+  first two sentences hold). On a cash interest payment the fixed-over-floating excess goes to
+  the fixed-rate module and the rest goes to the normal revenue distributor. Guarantors are
+  never charged.
+- **What this changes in FG-9.** "The revenue split receives A" holds only while F is at or
+  above A. When A is above F the revenue split receives F. The shortfall per position is
+  readable on-chain: `Cdp.fixedRateGapOf` → `max(floatingAccrued − fixedAccrued, 0)`.
+- **What is not decided.** Who carries that shortfall is open (board Q81). The predicate
+  `inv_rate_gap_on_guarantors` and its test still encode the 2026-11-01 rule. They are NOT
+  changed here, because their final form depends on Q81. The design §5 gap account and
+  "the lender leg is capped at the funded amount" are superseded in the same way.
+- **Stress surcharge.** A fixed-rate borrower pays no liquidity-stress surcharge (Q85
+  decision D4, from "the borrower pays the all-in rate F").
+
 ## Sources
 
 - Board (`triccs/membrane-board`): Q42 (2026-11-01 task, owner directions and the

@@ -937,3 +937,43 @@ in the *what looks wrong → why intentional → source* shape.
   fake-market residual as an unknown finding — flag it only if the permissionless-wiring gate ships
   WITHOUT the `isValidMarket` check. → Source: ESA-R7; `docs/EXPIRY-SERIES-ADAPTER-DESIGN.md`;
   `specs/CAPITAL_LOSS_SURFACE.md` §ESA.
+
+## Floating debt index and fixed-rate hook (board Q85; owner rulings 2026-11-12 and 2026-11-13)
+
+- **All floating debt pays ONE rate, read from ONE cumulative index.** Looks like a parity gap:
+  Rust keeps a rate and a `rate_index` per collateral asset and weights them by collateral value
+  (`membrane-core` @ `c87c2ff`, `contracts/cdp/src/rates.rs:345-456`, `:765-844`). Intentional:
+  the port reads one avoidance-rate destination for every asset (HP-35, 2026-07-21), so per-asset
+  rates differed only by refresh timing. Owner 2026-11-13: "All debt is supposed to float except
+  fixed rates; the rate smoothing was the added predictability." Do NOT flag: the single
+  `currentAdaptiveRate` / `rateLastAccruedAt` / `rateIndex`; the additive (not multiplicative)
+  index; simple interest; the unused `CAsset.rate_index` / `peg_rate_index` fields.
+  → Source: `docs/Q85-FLOATING-DEBT-DESIGN.md` §2 (decision D1); SPEC_MAP `CDP.port.floating_*`.
+- **A refresh integrates the OLD rate over the elapsed window.** Looks like a divergence: Rust
+  applies the NEW smoothed rate to the elapsed window (`rates.rs:386`, `:427-430`). Intentional:
+  a refresh must not re-price time that already passed (memo §2.1, §7). Do NOT flag.
+- **A rate source that cannot be read HOLDS the rate on repay / close / liquidate, and REVERTS a
+  draw.** Looks like a silent fallback that breaks the revert-vs-no-op policy. Intentional: before
+  Q85 only a draw refreshed the rate; with a refresh on every accrual a hard revert would stall
+  every repayment and liquidation (owner frame: a liquidation must never stall). The hold emits
+  `AdaptiveRateHeld`. Do NOT flag the tolerant branch; DO flag any change that makes a DRAW
+  tolerant. → Source: memo §2.2 (decision D2).
+- **`Cdp.increaseDebtFixed` / `convertFixedToVariable` / `fixedRateGapOf` / `setFixedRateModule`
+  and `IFixedRateDebt` are PORT-ONLY (N4).** Looks like the fixed-rate feature that was removed on
+  2026-08-17 coming back. It is not: no protocol pricing, no term, no rollover, no cap ledger. It
+  is the Cdp-side hook for a floor-loan module that is NOT built (owner 2026-11-12, register G12
+  and G13). Parity audits must NOT flag it as `membrane-core` drift. Both mutators are callable by
+  the SET-ONCE `fixedRateModule` only and revert while it is unwired (the deploy default), so the
+  surface is dormant until a module is wired. DO verify, before any module is wired: the module
+  is the only caller; a draw needs the owner's `positionOperator` approval.
+  → Source: memo §5; `specs/CAPITAL_LOSS_SURFACE.md` §Q85.
+- **On fixed-rate debt the pool can receive LESS than the floating rate.** Looks like lost lender
+  revenue. It is the owner's rule of 2026-11-13: "guarantors don't pay the difference… if fixed
+  is ever under floating, it all goes to the normal revenue distributor; if it's ever over, the
+  excess goes to the guarantors." The shortfall is readable per position (`fixedRateGapOf`). WHO
+  carries it is an OPEN owner question (board Q81) — do not flag the shortfall as a bug, and do
+  not treat it as settled either. The fixed-over-floating excess is paid pool-first, cumulatively,
+  with no claw-back, as a plain CDT transfer to the module (no callback).
+- **A fixed-rate borrower pays no liquidity-stress surcharge.** Looks like a missed charge.
+  Intentional (memo decision D4, from FG-9 "the borrower pays the all-in rate F"); flagged for
+  owner confirmation in the memo §12.
