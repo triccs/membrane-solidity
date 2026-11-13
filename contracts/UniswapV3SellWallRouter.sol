@@ -193,12 +193,16 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     ///         Here it is provably the caller's own token.
     ///
     ///         The oracle floor is NOT bypassable: `effMin = max(minCdtOut,
-    ///         floor)`, so a caller passing 0 still gets full protection. That is
-    ///         what makes this callable from a permissionless crank with no
-    ///         sandwich vector and no admin-set slippage.
+    ///         floor)`, so a caller passing 0 still gets the oracle floor. That
+    ///         floor is NOT sandwich protection at the default `maxSlippage` of
+    ///         90% (owner-ruled intentional): it only blocks a near-total loss,
+    ///         so a sandwich can still take up to ~90% of `expectedCdt`. A
+    ///         caller (crank or user) MUST pass its own `minCdtOut` floor to be
+    ///         protected; `minCdtOut` can only tighten the oracle floor.
     /// @param  tokenIn    token to sell (must be `setSwapConfig`-wired)
     /// @param  amountIn   amount pulled from `msg.sender`
-    /// @param  minCdtOut  caller's own floor; can only TIGHTEN the oracle floor
+    /// @param  minCdtOut  caller's own floor; can only TIGHTEN the oracle floor.
+    ///                    Pass a real floor: 0 leaves sandwich room (see above).
     /// @return cdtOut     CDT delivered to `msg.sender`
     function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut)
         external

@@ -1741,3 +1741,40 @@ contract UsdcBlacklistAuction_CustodyGuardsTest is UsdcBlacklistAuctionBase {
         assertTrue(cdp.isPositionCollateralFrozen(pid), "...and re-arms the auction door");
     }
 }
+
+/// @notice POC PR24-TREASURY (owner decision pending —
+///         docs/OWNER-DECISIONS-2026-10-29.md §4). Asserts the CURRENT
+///         behaviour: with `protocolTreasury` unset (DeployFullSystem never
+///         calls `Cdp.setProtocolTreasury`) and Cdp ownership renounced, the
+///         unsold-auction terminal reverts at `PositionCustody.detach(0)`
+///         (`Cdp.sol:5036` falls back to `owner == address(0)`). The frozen
+///         position can then never be routed to bad debt. WILL FLIP when the
+///         treasury is wired (deploy) or the fallback is changed.
+contract UsdcBlacklistAuction_TreasuryUnsetPocTest is UsdcBlacklistAuctionBase {
+    function test_POC_PR24_UnsetTreasuryAfterRenounceBricksBadDebtRoute() public {
+        (uint256 pid, address clone) = _openUsdcPosition(ALICE, 100e18, true);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, USDC, 50e18);
+
+        // Deploy-script state: treasury never set, then ownership renounced.
+        vm.startPrank(OWNER);
+        cdp.setProtocolTreasury(address(0));
+        cdp.renounceOwnership();
+        vm.stopPrank();
+        assertEq(cdp.owner(), address(0), "owner renounced");
+        assertEq(cdp.protocolTreasury(), address(0), "treasury unset");
+
+        usdc.blacklist(clone);
+        auction.startBlacklistAuction(pid);
+        vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
+
+        // CURRENT: the terminal reverts ZeroAddress from the clone's detach.
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        auction.concludeUnsoldBlacklistAuction(pid);
+
+        // And nothing can fix it post-renounce: setProtocolTreasury is onlyOwner.
+        vm.prank(OWNER);
+        vm.expectRevert();
+        cdp.setProtocolTreasury(TREASURY);
+    }
+}
