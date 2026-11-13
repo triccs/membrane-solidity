@@ -1965,10 +1965,12 @@ contract Transmuter is
     // transmute — the 1:1 CDT↔paired swap (Rust:937-1094, audit P-1)
     // =================================================================
 
-    /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Applies
-    ///         `config.usage_fee` to non-allowlisted callers. Allowlisted
-    ///         callers (governance-set + CDP) pay no fee. CDT→paired_asset
-    ///         direction is restricted to the contract itself or the CDP.
+    /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Buying CDT
+    ///         (paired→CDT) is fee-free (Q26-FEE-ASYM); `config.usage_fee`
+    ///         applies only to a non-exempt CDT→paired swap, and that
+    ///         direction is currently restricted to the contract itself or
+    ///         the CDP (both exempt). Rust divergence registered in
+    ///         KNOWN-BY-DESIGN (Transmuter section).
     /// @dev    Rust source: `contract.rs:937-1094` `execute_transmute`.
     ///         Volume window + transmute history append per Rust:1026-1043.
     ///         Fee distribution branch on `send_swap_fee`:
@@ -1989,8 +1991,8 @@ contract Transmuter is
         nonReentrant
         returns (uint256 received, uint256 fee)
     {
-        // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
-        // curve + the STEP-2b monotone floor + accumulator increment ON.
+        // Public path: STEP-1 gate ON, buy fee zero (Q26-FEE-ASYM), the
+        // STEP-2b monotone floor + accumulator increment ON.
         return _transmuteCore(cdtIn, amount, recipient, true, false, true);
     }
 
@@ -2002,9 +2004,9 @@ contract Transmuter is
     ///                     (HP-12: vaults reach CDT→USDC ONLY via drawForVault).
     /// @param  feeExempt   force zero fee (vault draw/retire; matches the CDP
     ///                     fee-exemption on the existing self/CDP path).
-    /// @param  publicPath  true ⇒ this is the end-user swap: apply the HP-13
-    ///                     utilization-curve fee on !cdtIn, enforce the STEP-2b
-    ///                     monotone LP floor, and increment the accumulator.
+    /// @param  publicPath  true ⇒ this is the end-user swap: enforce the
+    ///                     STEP-2b monotone LP floor and increment the
+    ///                     accumulator (buying CDT is fee-free).
     ///                     false ⇒ vault-internal flow: the retire path is
     ///                     EXEMPT from both the floor and the accumulator
     ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
@@ -2033,21 +2035,25 @@ contract Transmuter is
 
         // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
         //          contract itself, and fee-exempt vault flows bypass the fee.
-        //          For the public USDC→CDT path the flat `usage_fee` is
-        //          REPLACED by the HP-13 utilization curve (=usage_fee at u=0,
-        //          so existing flat-fee behaviour is preserved when no USDC LP
-        //          has been swapped in). usage_fee==0 or ≥1.0 are both
-        //          error-cases for non-exempt callers (Rust's strict policy).]
+        //          Buying CDT (paired→CDT, !cdtIn) is FREE (owner ruling
+        //          2026-10-28, board Q26-FEE-ASYM: entry flow carries no lender
+        //          risk while USDC holds its peg). Today only the STEP-2b LP
+        //          floor bounds it; the T25 USDC depeg breaker is ruled but
+        //          NOT built, so a USDC discount is a free arbitrage into
+        //          tranche capital until it lands. A non-exempt CDT→paired swap
+        //          pays the flat `usage_fee` (T27: no utilization curve), but
+        //          no such path exists yet: STEP 1 limits CDT→paired to self
+        //          and the CDP, both exempt. It applies once the T22 public
+        //          exit opens. Until then swaps earn no usage fee.
+        //          usage_fee==0 or ≥1.0 are error-cases on that leg.]
         bool exempt = feeExempt
             || swapAllowlist[msg.sender]
             || msg.sender == config.cdp_contract
             || msg.sender == address(this);
 
         uint256 effectiveOffered = amount;
-        if (!exempt) {
-            uint256 uf = (!cdtIn && publicPath)
-                ? _currentUtilizationFeeWad()
-                : config.usage_fee;
+        if (!exempt && cdtIn) {
+            uint256 uf = config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
             // floor multiply
@@ -2118,7 +2124,8 @@ contract Transmuter is
             //
             // The audit's B-2 "siphon" framing assumed stake must be
             // exit-guaranteed in CDT; that is not the design. Staker
-            // protections are (a) the usage fee, (b) the USDC LP floor
+            // protections are (a) the usage fee (none on this buy leg since
+            // Q26-FEE-ASYM, 2026-10-28; T25 breaker pending), (b) the USDC LP floor
             // (STEP 2b), and (c) the P-19 deposit-alignment gate in
             // `enterVault` STEP 4c, which steers composition by gating
             // what may ENTER. The interim bound (escrow + ALL of
@@ -2415,26 +2422,13 @@ contract Transmuter is
         return _currentUtilizationFeeWad();
     }
 
-    /// @notice HP-13 congestion curve. Utilization `u = swappedIn / deposited`
-    ///         (WAD, ∈ [0,1] by the STEP-2b floor). Fee scales convexly:
-    ///         `fee = baseFee + (MAX_USAGE_FEE − baseFee)·u²`, computed with
-    ///         floor `mulDiv` (u² = u·u/1e18). Monotone in u, equals
-    ///         `baseFee` at u=0 (reduces to the flat fee, preserving legacy
-    ///         behaviour and existing fixtures) and `MAX_USAGE_FEE` at u=1;
-    ///         never exceeds the cap. Curve params are code constants
-    ///         (`config.usage_fee` as the floor, `MAX_USAGE_FEE` as the
-    ///         ceiling). Cites HP-13 / CAPITAL_LOSS_SURFACE HP-A5.
-    function _currentUtilizationFeeWad() internal view returns (uint256) {
-        uint256 baseFee = config.usage_fee;
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 deposited = cumulativePairedDeposited;
-        if (deposited == 0) return baseFee; // u = 0
-        uint256 wad = MembraneConstants.DECIMAL_FRACTIONAL;
-        uint256 u = MembraneMath.mulRatio(cumulativePairedSwappedIn, wad, deposited);
-        if (u > wad) u = wad; // defensive clamp (floor guarantees u ≤ 1e18)
-        uint256 uSq = MembraneMath.mulRatio(u, u, wad); // u²/1e18, WAD
-        if (maxFee <= baseFee) return baseFee; // usage_fee is capped at MAX_USAGE_FEE
-        return baseFee + MembraneMath.mulRatio(maxFee - baseFee, uSq, wad);
+    /// @notice The public USDC→CDT (buy) fee rate: zero. T27 (2026-10-10)
+    ///         removed the HP-13 utilization curve and the owner ruling of
+    ///         2026-10-28 (Q26-FEE-ASYM) made buying free. Kept as a seam
+    ///         because the redemption φ quote reads it through
+    ///         `currentUtilizationFeeWad()` and floors it at 50 bp.
+    function _currentUtilizationFeeWad() internal pure returns (uint256) {
+        return 0;
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.

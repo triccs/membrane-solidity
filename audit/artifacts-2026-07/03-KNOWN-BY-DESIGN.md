@@ -28,6 +28,15 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   withdrawal branches (`CDT` yes; `PROPORTIONAL`/`PAIRED`-fallback no) IS a real bug. The design says
   "reserve `seniorRefillEscrow` from all outflows"; the code only does it in the CDT branch. That
   inconsistency is a finding, not the by-design PSM behavior. Keep the distinction.
+- **Buying CDT is fee-free; the usage fee applies only to a non-exempt CDT→paired swap (SOLIDITY
+  DIVERGENCE from Rust `contract.rs:968-995` and `specs/quint/organs/transmuter.qnt:542-543`, which
+  charge `usage_fee` in both directions).** → OWNER RULINGS T27 (2026-10-10: drop the HP-13 utilization
+  curve, flat fee) and Q26-FEE-ASYM (2026-10-28: buy fee exactly 0; entry flow carries no lender risk
+  while USDC holds its peg). Do NOT flag the missing buy-side fee as parity drift. Known consequences,
+  owner-visible: (a) no usage-fee revenue until a non-exempt CDT→paired path (T22) exists, (b) the
+  lifetime LP floor can be consumed for gas only via buy → `RedemptionEngine.redeem` loops (fix
+  direction: a net/live floor), (c) the T25 USDC depeg breaker is ruled but not built.
+  Source: board Q26-FEE-ASYM, Q26-T27PR; `Transmuter._transmuteCore` STEP 2.
 
 ## Founder economics (PORT-ONLY — exist only in membrane-solidity)
 
@@ -223,7 +232,7 @@ shape.
   flag the strict guards as over-restrictive. → Source: owner requirement (state-vs-balance).
 
 - **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
-  `transmute()` path (paying the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
+  `transmute()` path (this conversion is FREE since the 2026-10-28 owner ruling Q26-FEE-ASYM — so the July-21 conversion-cost penalty is currently zero; was the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
   RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
   cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
   penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a

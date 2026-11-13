@@ -68,6 +68,7 @@ interface ITransmuterLiquidityView {
     function seniorRefillEscrow() external view returns (uint256);
     function cumulativePairedDeposited() external view returns (uint256);
     function cumulativePairedSwappedIn() external view returns (uint256);
+    function currentUtilizationFeeWad() external view returns (uint256);
 }
 
 /// @dev Minimal in-repo CDP surface for the R4 coverage auto-poke. Ported
@@ -1537,18 +1538,28 @@ contract CuratorVault is
         if (gasleft() < TRANSMUTER_TAIL_GAS_FLOOR) return cdtBufferLedger;
         // Paired-asset instance: conversion capped by the Transmuter's LIVE
         // bounds — mirror transmute STEP 2b (LP floor) + STEP 4 (escrow-only,
-        // post-P-19), then haircut by the max usage fee (conservative: never
-        // over-promise the LE). The `drawTracker` address IS the Transmuter.
+        // post-P-19), then haircut by the LIVE buy fee (owner 2026-10-28:
+        // follow the swap fee; zero since Q26-FEE-ASYM). A failed quote falls
+        // back to MAX_USAGE_FEE, so the view never over-promises the LE.
+        // The `drawTracker` address IS the Transmuter.
         ITransmuterLiquidityView tr = ITransmuterLiquidityView(address(drawTracker));
         uint256 lpDeposited = tr.cumulativePairedDeposited();
         uint256 lpSwapped = tr.cumulativePairedSwappedIn();
         uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
         uint256 convertible =
             depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        // code.length guard: a high-level call to a code-less address reverts in
+        // this frame before `catch` can see it (scripts/trycatch-codesize.json).
+        uint256 buyFee = MembraneConstants.MAX_USAGE_FEE;
+        if (address(tr).code.length > 0) {
+            try tr.currentUtilizationFeeWad() returns (uint256 f) {
+                if (f < buyFee) buyFee = f;
+            } catch {
+                buyFee = MembraneConstants.MAX_USAGE_FEE; // failed quote: never over-promise
+            }
+        }
         uint256 netCdt = convertible
-            - convertible.mulDiv(
-                MembraneConstants.MAX_USAGE_FEE, MembraneConstants.DECIMAL_FRACTIONAL
-            );
+            - convertible.mulDiv(buyFee, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 trCdtBal = cdt.balanceOf(address(drawTracker));
         uint256 escrow = tr.seniorRefillEscrow();
         uint256 trInstant = trCdtBal > escrow ? trCdtBal - escrow : 0;

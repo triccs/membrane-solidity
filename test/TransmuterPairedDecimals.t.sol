@@ -197,7 +197,7 @@ contract TransmuterPairedDecimalsTest is Test {
         tr.exitVault(BOB, BOB, a, new bool[](1), v, Transmuter.WithdrawAs.PAIRED);
     }
 
-    /// Public paired→CDT swap: 100 USDC buys 99 CDT (1% fee), not 99e-12 CDT.
+    /// Public paired→CDT swap: 100 USDC buys 100 CDT (fee-free), not 100e-12 CDT.
     function test_transmute_pairedToCdtScalesUp() public {
         _enter(ALICE, 500e18, 0, ETH, 500e18);
         _enter(BOB, 0, 500e6, ETH, 500e18); // LP floor budget 500 USDC
@@ -206,7 +206,7 @@ contract TransmuterPairedDecimalsTest is Test {
         usdc.approve(address(tr), 100e6);
         tr.transmute(false, 100e6, SWAPPER);
         vm.stopPrank();
-        assertEq(cdt.balanceOf(SWAPPER) - c0, 99e18);
+        assertEq(cdt.balanceOf(SWAPPER) - c0, 100e18);
     }
 
     /// CDP-side CDT→paired: 50 CDT buys 50 USDC base-unit-correct; dust below

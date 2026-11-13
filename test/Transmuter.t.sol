@@ -1480,26 +1480,24 @@ contract TransmuterTest is Test {
         cdt.mint(address(tr), amount);
     }
 
-    /// @notice paired→CDT direction by a non-allowlisted user with usage_fee
-    ///         applied. Fee accumulates in undistributedFees (send_swap_fee=false).
-    function test_transmute_pairedToCdt_chargesUsageFee() public {
-        // Default usage_fee = 1e16 (1%). send_swap_fee = false. Seed CDT.
+    /// @notice paired→CDT (buying CDT) by a non-allowlisted user is FEE-FREE
+    ///         (owner ruling 2026-10-28, Q26-FEE-ASYM), even with usage_fee = 1%.
+    function test_transmute_pairedToCdt_isFeeFree() public {
         _seedCdt(1_000e18);
+        uint256 aliceCdtBefore = cdt.balanceOf(ALICE);
 
         vm.startPrank(ALICE);
         paired.approve(address(tr), 100e18);
         (uint256 received, uint256 fee) = tr.transmute(false, 100e18, ALICE);
         vm.stopPrank();
 
-        assertEq(fee, 1e18);
-        assertEq(received, 99e18);
-        // Paired came in (no usage fee on the paired side, so contract holds
-        // the full 100e18 of paired).
+        assertEq(fee, 0);
+        assertEq(received, 100e18);
+        assertEq(cdt.balanceOf(ALICE) - aliceCdtBefore, 100e18);
         assertEq(paired.balanceOf(address(tr)), 100e18);
-        // CDT went out: 99 to ALICE (the contract's 1_000 seed minus 99).
-        assertEq(cdt.balanceOf(address(tr)), 1_000e18 - 99e18);
-        // Fee accumulated in pendingPairedRevenue (fee was charged in paired).
-        assertEq(tr.pendingPairedRevenue(), 1e18);
+        assertEq(cdt.balanceOf(address(tr)), 1_000e18 - 100e18);
+        // No fee ⇒ no paired revenue booked.
+        assertEq(tr.pendingPairedRevenue(), 0);
     }
 
     /// @notice CDT→paired direction is restricted to CDP or self.
@@ -1586,20 +1584,20 @@ contract TransmuterTest is Test {
         _enter(ALICE, ASSET, false, 100e18);
 
         // BOB swaps 50 paired → CDT. Under the interim bound this
-        // reverted; under the design-correct bound it succeeds (1% fee).
+        // reverted; under the design-correct bound it succeeds (buying is fee-free).
         vm.startPrank(BOB);
         paired.approve(address(tr), 50e18);
         (uint256 received, uint256 fee) = tr.transmute(false, 50e18, BOB);
         vm.stopPrank();
-        assertEq(fee, 0.5e18);
-        assertEq(received, 49.5e18);
+        assertEq(fee, 0);
+        assertEq(received, 50e18);
 
         // Books unchanged: stake is a value claim on the pool.
         (, uint256 stake) = tr.trancheStates(ASSET, false);
         assertEq(stake, 100e18);
         assertEq(tr.totalTrancheStaked(), 100e18);
         // Denomination mix shifted: CDT out, paired in.
-        assertEq(cdt.balanceOf(address(tr)), 100e18 - 49.5e18);
+        assertEq(cdt.balanceOf(address(tr)), 100e18 - 50e18);
         assertEq(paired.balanceOf(address(tr)), 50e18);
     }
 
@@ -1623,11 +1621,11 @@ contract TransmuterTest is Test {
         vm.startPrank(BOB);
         paired.approve(address(tr), 210e18);
         vm.expectRevert(Transmuter.InsufficientPairedBalance.selector);
-        tr.transmute(false, 105e18, BOB); // received would be 103.95 > 100
-        // …and one inside the free balance succeeds (received 99 ≤ 100).
+        tr.transmute(false, 105e18, BOB); // received would be 105 > 100
+        // …and one inside the free balance succeeds (received 100 ≤ 100).
         (uint256 received,) = tr.transmute(false, 100e18, BOB);
         vm.stopPrank();
-        assertEq(received, 99e18);
+        assertEq(received, 100e18);
         // Escrow untouched.
         assertEq(tr.seniorRefillEscrow(), 60e18);
         assertGe(cdt.balanceOf(address(tr)), 60e18);
@@ -1728,7 +1726,7 @@ contract TransmuterTest is Test {
         vm.prank(OWNER);
         tr.setCompositionTarget(0.5e18, 0.1e18);
 
-        // BOB swaps 40 paired → CDT (fee 1%): balances CDT 10.4 / paired 90.
+        // BOB swaps 40 paired → CDT (fee-free): balances CDT 10 / paired 90.
         vm.startPrank(BOB);
         paired.approve(address(tr), 40e18);
         tr.transmute(false, 40e18, BOB);
@@ -1743,12 +1741,12 @@ contract TransmuterTest is Test {
         a[0] = ASSET;
         j[0] = false;
         v[0] = 100e18;
-        // Post-swap balances: CDT 10.4 / paired 90 → new ratio
-        // 10.4/200.4 with the 100-paired deposit.
+        // Post-swap balances: CDT 10 / paired 90 → new ratio
+        // 10/200 with the 100-paired deposit.
         vm.expectRevert(
             abi.encodeWithSelector(
                 Transmuter.DepositMisaligned.selector,
-                uint256(10.4e18) * 1e18 / 200.4e18,
+                uint256(10e18) * 1e18 / 200e18,
                 0.5e18,
                 0.1e18
             )
@@ -1756,7 +1754,7 @@ contract TransmuterTest is Test {
         tr.enterVault(CAROL, 0, 100e18, a, j, v, bytes32(0));
         vm.stopPrank();
 
-        // Re-aligning CDT deposit is admitted: 80 CDT → 90.4/180 ≈ 0.502.
+        // Re-aligning CDT deposit is admitted: 80 CDT → 90/180 = 0.5.
         _enterMixed(CAROL, 80e18, 0);
     }
 

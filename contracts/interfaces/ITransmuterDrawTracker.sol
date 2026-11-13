@@ -32,7 +32,8 @@ interface ITransmuterDrawTracker {
     function drawnOf(address vault) external view returns (uint256);
     function retiredOf(address vault) external view returns (uint256);
 
-    /// @notice Public-path USDC→CDT fee at current recall-budget utilization
-    ///         (HP-13 congestion curve), WAD.
+    /// @notice Public-path USDC→CDT (buy) fee, WAD. Zero since the owner
+    ///         ruling of 2026-10-28 (Q26-FEE-ASYM); T27 had already dropped
+    ///         the HP-13 congestion curve.
     function currentUtilizationFeeWad() external view returns (uint256);
 }

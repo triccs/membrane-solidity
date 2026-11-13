@@ -2761,8 +2761,7 @@ the fee source (§9.4). Flags:
   `drawForVault` (registry already authorized; HP-12: a listed vault reaches
   CDT→USDC ONLY through `drawForVault`, never through the public gate).
 - `feeExempt` — force zero fee (vault draw + retire; mirrors the CDP exemption).
-- `publicPath` — true ⇒ apply the HP-13 utilization-curve fee on `!cdtIn`,
-  enforce the STEP-2b monotone LP floor, and increment
+- `publicPath` — true ⇒ enforce the STEP-2b monotone LP floor and increment
   `cumulativePairedSwappedIn`. false ⇒ vault-internal: the retire path is EXEMPT
   from both the floor and the accumulator (HP-23 — budget is `retiredOf ≤ drawnOf`).
 
@@ -2782,25 +2781,21 @@ the fee source (§9.4). Flags:
   `retiredOf[v] ≤ drawnOf[v]` (`InvariantViolation_RetireGtDraw`). Emits `VaultRetired`.
 - **`currentUtilizationFeeWad() → uint256`** — view over §9.4.
 
-### 9.4 HP-13 utilization curve (`_currentUtilizationFeeWad`)
+### 9.4 Public fees (`_currentUtilizationFeeWad`) — T27 + Q26-FEE-ASYM
 
-```
-u   := cumulativePairedSwappedIn × 1e18 / max(cumulativePairedDeposited, 1)   // WAD, ∈ [0,1] by the STEP-2b floor
-fee := baseFee + (MAX_USAGE_FEE − baseFee) × u²                              // u² via mulDiv (u·u/1e18)
-```
+Owner ruling T27 (2026-10-10) dropped the HP-13 utilization curve and its 5%
+ceiling. Owner ruling 2026-10-28 (board Q26-FEE-ASYM): **buying CDT
+(paired→CDT) is free** — entry flow carries no lender risk while USDC holds its
+peg. A non-exempt CDT→paired swap pays the flat `usage_fee` (deploy default
+`5e14`, 5 bp). `_currentUtilizationFeeWad()` returns 0 (the buy fee) and is
+kept only as the seam the redemption φ quote reads (`RedemptionEngine` takes
+`max(50 bp, quote)`, so φ sits at its 50 bp floor).
+The STEP-2b LP floor stays the capacity bound. `MAX_USAGE_FEE` (`5e16`) remains
+the governance cap on `usage_fee`.
 
-`baseFee = config.usage_fee`, ceiling `MembraneConstants.MAX_USAGE_FEE`
-(`5e16`). Floor `mulRatio` (OZ `mulDiv`, floor rounding). Monotone in `u`;
-equals `baseFee` at `u=0` and `MAX_USAGE_FEE` at `u=1`; never exceeds the cap
-(`baseFee ≤ MAX_USAGE_FEE` is a config invariant, so `MAX−base ≥ 0`). Applied on
-the PUBLIC USDC→CDT path only (`!cdtIn && publicPath`) in place of the flat
-`usage_fee`; the CDT→USDC public path does not exist for non-exempt callers, and
-LP/vault flows are unaffected. **Reconciliation:** at `u=0` the curve reduces
-EXACTLY to the flat `usage_fee`, and `u=0` holds whenever no USDC LP has been
-swapped in (`cumulativePairedDeposited==0 ⇒` early-return `baseFee`, else
-`swappedIn==0`), so every existing flat-fee fixture stays green — the curve only
-diverges upward once the recall budget is being consumed. Cites HP-13 /
-`CAPITAL_LOSS_SURFACE.md` HP-A5.
+*Superseded (HP-13, 2026-09-11):* `fee = usage_fee + (MAX_USAGE_FEE − usage_fee)·u²`,
+`u = cumulativePairedSwappedIn / cumulativePairedDeposited`, applied on the public
+USDC→CDT path only.
 
 ### 9.5 Added invariants
 
@@ -2809,7 +2804,7 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-41 | `retiredOf[v] ≤ drawnOf[v]` for every touched vault (per-call assert) | `retireForVault` |
 | VO-42 | `drawnOf[v]` / `retiredOf[v]` monotone non-decreasing | `drawForVault`, `retireForVault` |
 | VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
-| VO-44 | `_currentUtilizationFeeWad()` monotone in `u`, `∈ [usage_fee, MAX_USAGE_FEE]`, `== usage_fee` at `u=0` | `_currentUtilizationFeeWad` |
+| VO-44 | `_currentUtilizationFeeWad() == 0` at every `u`; a public paired→CDT swap pays no fee (Q26-FEE-ASYM; was the HP-13 monotone curve) | `_currentUtilizationFeeWad` |
 | VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
 
 ---
