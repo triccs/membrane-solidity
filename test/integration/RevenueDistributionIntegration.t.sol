@@ -349,7 +349,7 @@ contract RevenueDistributionIntegrationTest is Test {
 
         vm.startPrank(LP);
         mbrn.approve(address(disco), type(uint256).max);
-        disco.submitDeposit(ATOM, 0, DISCO_DEPOSIT, LP, address(0));
+        disco.submitDeposit(ATOM, 90, DISCO_DEPOSIT, LP, address(0));
         vm.stopPrank();
 
         // Sanity: all three sinks are live BEFORE the test body runs.

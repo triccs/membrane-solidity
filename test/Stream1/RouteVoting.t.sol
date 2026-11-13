@@ -210,7 +210,7 @@ contract RouteVotingTest is Test {
         // NormalMockERC20.transferFrom always succeeds; VT accounting is
         // internal to LtvDisco, so no real funding/approve is needed here.
         vm.startPrank(voter);
-        depositKey = disco.submitDeposit(ASSET, 0, amount, address(0), address(0));
+        depositKey = disco.submitDeposit(ASSET, 90, amount, address(0), address(0));
         if (weight > 0) disco.voteRoute(ASSET, routeIdx, weight);
         vm.stopPrank();
     }

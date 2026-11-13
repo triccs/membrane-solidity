@@ -450,7 +450,7 @@ abstract contract RealWiringFixture is Test {
         mbrn.mint(who, amount);
         vm.startPrank(who);
         mbrn.approve(address(disco), amount);
-        disco.submitDeposit(asset, 0, amount, who, address(0));
+        disco.submitDeposit(asset, 90, amount, who, address(0));
         vm.stopPrank();
     }
 

@@ -30,7 +30,7 @@ the audit reports under `audit/`.
 | `vault_token_supply`   | Share count for a tranche; ERC-4626-style.                                  |
 | `total_staked`         | CDT-equivalent stake backing the shares.                                    |
 | Rate                   | `r(asset, j) := total_staked × DECIMAL_FRACTIONAL / vault_token_supply`.    |
-| Disco loss index `λ(a)`| Per-asset slash accumulator ∈ `[0, 1e18]`. Caps at 1e18 = "fully slashed".  |
+| Disco slot rate         | Q83: each `(asset, slot)` is a share pool; a deposit is worth `vt × slot.mbrn / slot.vt`. A slash lowers `slot.mbrn`, highest slot first. The per-asset loss index `λ(a)` is **[deprecated]** (deleted by Q83). |
 | Effective bal          | `raw × (1 - λ(a))` for Disco; `shares × r(asset, j) / 1e18` for Transmuter. |
 | Hard-cap (BD §2.4)     | `mbrn_used ≤ mbrn_allocated ≤ mbrn_under_asset_snapshot` per asset.         |
 | Global recap           | `BAD_DEBT_WATERFALL.md §5.2` — while any hole is open, 100% of revenue fills the LARGEST open claim across ALL assets first (`Transmuter.refillLargestFirst`, `totalOutstandingHole` gate). Legacy per-asset FIFO `refillSeniorClaim` kept for the held-ledger flush. |
@@ -70,10 +70,11 @@ the audit reports under `audit/`.
 
 ### 0.4 What is intentionally elided
 
-- **Slot data on Disco**: per port plan decision #4 the per-slot vector
-  from the Rust source is omitted; off-chain indexers reconstruct slots
-  from `DepositSubmitted` events. Only the `(minLTV, maxLTV, active)`
-  range is on-chain per `AssetQueue`.
+- ~~**Slot data on Disco**: per port plan decision #4 the per-slot vector
+  from the Rust source is omitted.~~ **REVERSED by Q83 / defect R57
+  (owner ruling 2026-11-13, "Disco obviously needs to be fixed").** The
+  slot ladder is on-chain: see §4.10. Memo:
+  `docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`.
 - **Compound-swap reply chain on Disco**: collapsed to synchronous
   claim per port plan decision #2. The legacy `compoundClaims` slot is
   removed (audit LTV-Mn-03).
@@ -411,19 +412,28 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => uint256) depositLTVIntent`                              | deposit-key → live intent ID (or 0)                      |
 | `mapping(bytes32 => uint256) nextDepositId`                                 | per-asset deposit-id counter                             |
 | `mapping(bytes32 => AssetAuction) assetAuction`                             | per-asset snapshot + freeze (BD §2.1)                    |
-| `mapping(bytes32 => uint256) depositLossIndex`                              | per-asset slash accumulator (DECIMAL_FRACTIONAL, cap=1e18) |
-| `mapping(bytes32 => uint256) assetTotalMbrn`                                | raw MBRN total                                           |
+| ~~`mapping(bytes32 => uint256) depositLossIndex`~~                          | **[deprecated — DELETED by Q83]** replaced by the per-slot pools (`_slots`) |
+| `mapping(bytes32 => uint256) assetTotalMbrn`                                | live MBRN total `== Σ_s _slots[a][s].mbrn` (D-INV-11)    |
 | `mapping(bytes32 => uint256) comparativeSupplyOf`                           | mirror; consumed by Collateral.currentMaxLTV             |
 | `mapping(bytes32 => uint256) excessYieldOf`                                 | accumulated CDT routed by RevDist via `addExcessYield`   |
-| `mapping(bytes32 => uint256) revenuePoolOf`                                 | accumulated CDT routed by RevDist                        |
-| `mapping(address => mapping(bytes32 => uint256)) revenueClaimedOf`          | per-user watermark                                       |
-| `mapping(bytes32 => uint256) assetTotalVT`                                  | per-asset VT supply                                      |
-| `mapping(bytes32 => uint256) lastVTRate`                                    | last rate snapshot (`MBRN × 1e18 / VT`)                  |
+| `mapping(bytes32 => uint256) revenuePoolOf`                                 | CUMULATIVE CDT booked (counter, Q83; claims use `revPerVt`) |
+| `mapping(address => mapping(bytes32 => uint256)) revenueClaimedOf`          | CUMULATIVE gross CDT claimed per user (counter, Q83)     |
+| `mapping(bytes32 => uint256) assetTotalVT`                                  | Σ live-epoch slot VT (NOT a stake measure after a slash) |
+| ~~`mapping(bytes32 => uint256) lastVTRate`~~                                | **[deprecated — DELETED by Q83]** now `SlotPool.lastRate` per slot |
 | `mapping(bytes32 => bytes32) assetOfDeposit`                                | depositKey → asset                                       |
 | `mapping(bytes32 => AssetQueue) assetQueues`                                | LTVP-Major onboarding row                                |
 | `mapping(address => AffiliateData[]) _affiliates`                           | cap = 10 per user                                        |
 | `mapping(bytes32 => uint256) assetLtvSupplyFloor`                           | LTV-M-03 floor (raises `MIN_DISCO_LTV_SUPPLY`, never lowers) |
-| `mapping(address => mapping(bytes32 => uint256)) _userVtTotal`              | LTV-Mn-01 cached aggregate                               |
+| ~~`mapping(address => mapping(bytes32 => uint256)) _userVtTotal`~~          | **[deprecated — DELETED by Q83]** stake is `_stakeOf` (Σ effective MBRN per deposit) |
+| `mapping(bytes32 => mapping(uint256 => SlotPool)) _slots` (Q83)             | `(asset, slot)` pool `{mbrn, vt, revPerVt, lastRate, epoch}`; view `slotOf` |
+| `mapping(bytes32 => uint256) slotBitmap` (Q83)                              | bit `s` ⇔ `_slots[a][s].mbrn > 0`                        |
+| `mapping(bytes32 => uint256) ltvWeightedMbrn` (Q83)                         | `Σ_s s × _slots[a][s].mbrn` — the LTV numerator          |
+| `mapping(bytes32 => DepositSlot) depositSlotOf` (Q83)                       | depositKey → `{slot, epoch}` (the live slot)             |
+| `mapping(bytes32 => uint256) _depositRevSnap` (Q83)                         | depositKey → slot `revPerVt` at last settlement          |
+| `mapping(bytes32 => uint256) depositPendingVt` (Q83)                        | depositKey → VT reserved by active unstake requests      |
+| `mapping(bytes32 => mapping(uint256 => mapping(uint64 => uint256))) _epochEndRevPerVt` (Q83) | accumulator at the moment a slot epoch was wiped |
+| `mapping(bytes32 => LtvTrack) _ltvTrack` (Q83)                              | rate-limited reading `{applied, checkpointAt, seeded}`; view `ltvTrackOf` |
+| `mapping(bytes32 => uint256) completedUnstakePayout` (Q83)                  | requestKey → MBRN paid at completion (read by DiscoVault) |
 
 **Stream 1 / Phase O additions** (`LtvDisco.sol` near L2100-L2210):
 
@@ -1068,16 +1078,26 @@ check, and outer atomic rollback remain the safety boundary
   (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
   manager machinery removed from the base organs). Preconditions:
   `amount ≥ config.minimumDeposit`, `¬assetAuction[asset].active`,
-  `assetQueue.active` if queue exists, `depositLossIndex[asset] < 1e18`.
-  ERC-4626-style mint with `vtMinted = amount × 1e18 / (1e18 − λ)`
-  (LTV-C-02 fix — fresh deposits land 1:1 effective MBRN post-haircut).
+  and (Q83) `slot` enterable: `1 ≤ slot ≤ MAX_DISCO_SLOT (90)`, and inside
+  the queue band with `assetQueue.active` if a queue exists (else
+  `InvalidSlot` / `AssetQueueInactive`). `slot` is the deposit's LTV vote
+  in whole percent. ERC-4626-style mint AT THE SLOT RATE:
+  `vtMinted = amount × slot.vt / slot.mbrn` (1:1 into an empty pool) —
+  LTV-C-02: fresh deposits land 1:1 effective MBRN. Writes
+  `depositSlotOf[key]`, `_depositRevSnap[key] = slot.revPerVt` (C2: no
+  claim on earlier revenue), checkpoints the LTV reading before and
+  reseats it after. `AssetFullySlashed` is **[deprecated]** — a wiped
+  slot restarts at a new epoch.
   Cap: `_userDepositKeys[user][asset].length < 100` (the former
   `_managedDepositKeys` cap is deleted with the manager machinery).
 - **`depositOnBehalf(asset, slot, amount, recipient, affiliate) → depositId`**
   (`:L847`). The `manager` param is DELETED (§6 ruling above).
   Acquisition-only; delegates to `submitDeposit(..., address(0))`
   — the `revenueDestination` slot is hardcoded zero, never the passed
-  `affiliate`. **Owner ruling 2026-08-20 ("no dormant flows"):** the
+  `affiliate`. Q83: `slot == 0` (what `Acquisition.submitDeposit`
+  forwards) is mapped to `_neutralSlot(asset)` — the slot at the asset's
+  current stake-weighted LTV — so the deposit does not move the reading
+  (owner decision D-4 in the memo). **Owner ruling 2026-08-20 ("no dormant flows"):** the
   `affiliate` param was previously silently dropped (LtvDisco.sol:859-886 fix).
   It now REGISTERS `affiliate` for `recipient` through the same list +
   guards `setAffiliate` uses (§2.2 affiliate) — cap
@@ -1098,12 +1118,23 @@ check, and outer atomic rollback remain the safety boundary
 - **`cancelUnstake(requestKey)`** (`:L934`). Caller-self.
 - **`acquisitionUnstake(depositKey, vtAmount)`** (`:L946`). Acquisition-only
   bypass of cooldown.
-- **`moveDeposit(depositKey, newSlot, isLowerLTV)`** (`:L989`). Higher-LTV
-  emits event only; lower-LTV → revert (use intent flow).
-- **`requestLowerLTVMove(depositKey, asset, srcSlot, dstSlot, vtAmount) → id`**
-  (`:L1001`).
-- **`executeLowerLTVMove(id)`** (`:L1031`).
-- **`cancelLowerLTVMove(id)`** (`:L1044`).
+- **`moveDeposit(depositKey, newSlot, isLowerLTV)`**. Q83: a REAL move of
+  the whole deposit to a HIGHER slot, immediate (`_moveDepositSlot`).
+  Direction is derived from `depositSlotOf` — `isLowerLTV` or
+  `newSlot < current` ⇒ `LowerLTVMoveDirectForbidden`; `newSlot ==
+  current` ⇒ `InvalidSlot`. Reverts `AssetFrozenForAuction`,
+  `DepositHasPendingUnstake`, `DepositWipedOut`. Auto-claims revenue.
+  Drops a pending lower-LTV intent of the same deposit.
+- **`requestLowerLTVMove(depositKey, asset, srcSlot, dstSlot, vtAmount) → id`**.
+  Q83: `asset`/`srcSlot` must match the deposit (`IntentMismatch`),
+  `dstSlot < srcSlot` and enterable, `vtAmount ∈ {0} ∪ [d.vaultTokens, ∞)`
+  (`PartialMoveUnsupported`). One intent per deposit (a new one replaces
+  the old). The stake stays in `srcSlot` — for the LTV AND the slash —
+  until execution.
+- **`executeLowerLTVMove(id)`**. Permissionless in `[unlockTime,
+  expireTime]`. Q83: moves the stake (`_moveDepositSlot`); blocked while
+  the asset's auction is active; a no-op clear if the deposit is gone.
+- **`cancelLowerLTVMove(id)`**.
 - **`updateDeposit(depositKey, newOwner, newRevenueDest, clearRevenueDest)`**
   (`:L1867`). The `newManager` / `clearManager` params are DELETED
   (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
@@ -1167,13 +1198,24 @@ consolidates into wrapper-vault families).
 
 #### Views (`:L1561-L1621`)
 
+- `targetAverageLTV(asset) → uint256` (Q83) — the stake-weighted mean of
+  the slot LTVs, `ltvWeightedMbrn × 1e16 / assetTotalMbrn`, clamped into
+  the queue band and under `MAX_LTV_HARD_CAP`; 0 below the supply floor.
 - `queryAverageLTV(asset) → uint256` — Disco's reading consumed by
-  Collateral.currentMaxLTV. `raw < max(assetLtvSupplyFloor, MIN_DISCO_LTV_SUPPLY) ⇒ 0`
+  Collateral.currentMaxLTV. Q83: `targetAverageLTV` RATE-LIMITED to
+  `MAX_LTV_MOVE_PER_PERIOD` (5 pp) per `LTV_GLIDE_PERIOD_S` (14 d) from the
+  last checkpoint (`_ltvTrack`), 0 while unseeded (see §4.10).
+  `raw < max(assetLtvSupplyFloor, MIN_DISCO_LTV_SUPPLY) ⇒ 0`
   (LTV-M-03, reopened→closed 2026-09-02: the per-asset floor defaulted to 0 and was
   never set by any deploy script, so the gate never fired; the 1,000-MBRN code
   constant in `lib/Constants.sol` is the renounce-proof hard floor the governance
   floor may only raise).
 - `comparativeSupply(asset)`.
+- Q83 views: `slotOf(asset, slot)`, `slotRevenueWeights(asset)`,
+  `depositVotingBalanceOf(key)`, `pendingRevenueOf(user, asset)`,
+  `ltvTrackOf(asset)`, and the public getters `slotBitmap`,
+  `ltvWeightedMbrn`, `depositSlotOf`, `depositPendingVt`,
+  `completedUnstakePayout`.
 - `userBalanceOf(user, asset)`.
 - `depositBalanceOf(depositKey)`.
 - `isAssetFrozen(asset)`.
@@ -2005,16 +2047,17 @@ key := keccak256(abi.encode(asset, slot, user, depositId))
 
 ### 4.2 Per-asset model
 
-```
-assetTotalMbrn[asset]            — raw MBRN supply (live)
-assetTotalVT[asset]              — share supply
-depositLossIndex[asset]          — slash accumulator ∈ [0, 1e18]
-effective_balance(user, asset)   := userVT × (1 − λ) / 1e18
+**Q83: superseded by the per-slot model of §4.10.** The asset-level totals
+remain as sums over the slots:
 
-invariant (port simplification):
-    raw_total = assetTotalMbrn[asset]
-    raw_total / VT_total ≈ (1 − λ) post any slash
 ```
+assetTotalMbrn[asset]            == Σ_s _slots[asset][s].mbrn
+assetTotalVT[asset]              == Σ_s _slots[asset][s].vt        (live epochs)
+effective_balance(deposit)       := d.vaultTokens × slot.mbrn / slot.vt   (0 if its epoch was wiped)
+effective_balance(user, asset)   := Σ over the user's deposits (≤ 100)
+```
+
+`depositLossIndex[asset]` and `λ` are **[deprecated]** (deleted).
 
 ### 4.2bis Fee-sacrifice fold-back — `_claimRevenueInternal` STEP 3.5 (owner design 2026-08-20)
 
@@ -2123,17 +2166,23 @@ double-count on covered paths and double-call CDP on others
 
 ### 4.5 Rate-assurance pattern
 
+Q83: the hook is PER SLOT (Rust `RATE_ASSURANCE` is keyed `(asset, slot)`,
+`state.rs:33-34`).
+
 ```
-_assertVTRateNonDecreasing(asset):
-    vt   := assetTotalVT[asset]
-    if vt == 0: lastVTRate[asset] := 0; return
-    rate := assetTotalMbrn[asset] × 1e18 / vt
-    if assetAuction[asset].active:                                  // legitimate slash path
-        lastVTRate[asset] := rate; return
-    if rate < lastVTRate[asset]:
-        revert VtRateDecreased(asset, prev, rate)
-    lastVTRate[asset] := rate
+_assertSlotRate(asset, p):                       // p = _slots[asset][slot]
+    if p.vt == 0: p.lastRate := 0; return
+    rate := p.mbrn × 1e18 / p.vt
+    if rate < p.lastRate:
+        revert VtRateDecreased(asset, p.lastRate, rate)
+    p.lastRate := rate
 ```
+
+Called at the tail of `submitDeposit`, `completeUnstake`,
+`acquisitionUnstake` and (for both pools) `_moveDepositSlot`. The one legal
+decrease — a slash — writes the new baseline itself in `sendMBRNForSale`.
+`_assertVTRateNonDecreasing` and `lastVTRate` are **[deprecated]**; the
+"10 wired paths" list below is historical.
 
 **Pass-B-C-3:** removed the unmotivated `rate > 100 × DECIMAL_FRACTIONAL`
 ceiling that confused units (MBRN/VT ratio is not an interest rate)
@@ -2184,23 +2233,67 @@ sendMBRNForSale(asset, mbrnAmount, buyer):
     require newUsed ≤ a.mbrnUnderAssetSnapshot                          // ★ hard cap 2 (defense-in-depth)
     a.mbrnUsed := newUsed
 
-    // STEP 3: pro-rata slash
-    snapshot := a.mbrnUnderAssetSnapshot
-    delta    := snapshot == 0 ? 0 : mbrnAmount × 1e18 / snapshot
-    newIdx   := min(depositLossIndex[asset] + delta, 1e18)
-    depositLossIndex[asset] := newIdx
+    // STEP 3 (Q83): SLOT-ORDERED slash — highest occupied slot first
+    _ltvCheckpoint(asset)
+    remaining := mbrnAmount
+    for s from MAX_DISCO_SLOT down to 1 while remaining > 0, slots in slotBitmap only:
+        take := min(remaining, slot[s].mbrn)
+        slot[s].mbrn -= take                     // via _setSlotMbrn: totals, numerator, bitmap
+        remaining   -= take
+        if slot[s].vt > 0 and (slot[s].mbrn == 0 or slot[s].mbrn × 1e9 < slot[s].vt):
+            _epochEndRevPerVt[asset][s][epoch] := slot[s].revPerVt      // wipe
+            assetTotalVT -= slot[s].vt; slot[s].vt := 0; slot[s].epoch += 1
+        else: slot[s].lastRate := new rate
+        emit SlotSlashed(asset, s, take, wiped)
+    require remaining == 0
 
-    // STEP 4: drain live raw MBRN
-    assetTotalMbrn[asset]    -= min(mbrnAmount, assetTotalMbrn[asset])
-    comparativeSupplyOf[asset] := assetTotalMbrn[asset]
-
-    // STEP 5: external (CEI)
+    // STEP 4: external (CEI)
     mbrn.safeTransfer(buyer, mbrnAmount)
-    emit MBRNSentForSale(asset, buyer, mbrnAmount, newIdx)
+    emit MBRNSentForSale(asset, buyer, mbrnAmount, assetTotalMbrn[asset])
 
-    // STEP 6: rate witness
-    _assertVTRateNonDecreasing(asset)
+    // STEP 5: drop the reading if the asset fell below the supply floor
+    _ltvReseat(asset)
 ```
+
+### 4.10 LTV slot ladder (Q83 / defect R57)
+
+Owner ruling 2026-11-13 ("Disco obviously needs to be fixed"). Memo:
+`docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`. Rust: `contracts/ltv_disco/src/execute.rs`
+(`create_queue :211-287`, `submit_deposit :366-578`, `move_deposit :923-1108`,
+`calculate_slot_weights :133-204`, `add_bad_debt :1755-1838`), `query.rs:613-647`.
+Quint: `organs/ltv_disco.qnt:13-20, :243-257, :1181-1300`.
+
+```
+slot                    — LTV vote in whole percent, 1..MAX_DISCO_SLOT (90)
+SlotPool{mbrn, vt, revPerVt, lastRate, epoch}   per (asset, slot)
+
+deposit:   vt := amount × p.vt / p.mbrn  (1:1 if p.vt == 0);  p.vt += vt; p.mbrn += amount
+redeem:    mbrn := vt × p.mbrn / p.vt                          (floor, pool-favouring)
+target:    ltvWeightedMbrn × 1e16 / assetTotalMbrn             (0 below the supply floor)
+reading:   glide(applied, target, now − checkpointAt), |move| ≤ 5pp × dt / 14d
+           checkpoint BEFORE every change of slot MBRN / floor / band; reseat AFTER
+           first reading seeded at Collateral.currentMaxLTV(asset) (= temp_ltv)
+           inside the Collateral onboarding window: checkpointAt := window end, so the
+           reading is HELD at temp_ltv until the window ends (no banked allowance, R70);
+           `_bootstrapAsset` pins an already-seeded reading the same way
+move up:   immediate, whole deposit, src pool rate → dst pool rate
+move down: requestLowerLTVMove → ltvSwitchingPeriod → executeLowerLTVMove (window);
+           stake stays in the source slot for the LTV and the slash until executed
+slash:     highest occupied slot first (§4.9 STEP 3); wiped slot ⇒ epoch += 1
+revenue:   share(slot) = (√(above + mbrn) − √above) / √total,  above = MBRN in higher slots
+           p.revPerVt += share × 1e27 / p.vt;  claim = Σ deposits vt × (acc − snapshot) / 1e27
+stake:     _stakeOf(user, asset) = Σ deposits effective MBRN (net of depositPendingVt for votes)
+```
+
+PORT DIVERGENCES (register: `03-KNOWN-BY-DESIGN.md` "LtvDisco LTV slots"):
+(1) the revenue split applies the Rust `1/√(deposits above)` curve per token,
+not per slot — the Rust per-slot weight lets a dust slot take a full slot
+weight; (2) the reading is rate-limited inside LtvDisco (5 pp / 14 d, the
+owner-ruled LTV change cap of 2026-09-22, which lives in `Collateral` on
+`master` and is absent from this line); (3) moves take the whole deposit (the
+key stays stable); (4) `depositOnBehalf` maps slot 0 to the neutral slot;
+(5) the slash is applied per auction fill, where the port already slashed
+(Rust slashes at `add_bad_debt`).
 
 ---
 
@@ -2543,8 +2636,8 @@ claimed.
 
 | ID                                  | Predicate                                                                | Site                                  | Mode    |
 |-------------------------------------|--------------------------------------------------------------------------|---------------------------------------|---------|
-| `D-INV-1` rate-assurance            | post-action `MBRN/VT ratio ≥ prev` (auction-active exempt)               | `_assertVTRateNonDecreasing`          | runtime |
-| `D-INV-2` loss-index saturation     | `depositLossIndex[asset] ≤ 1e18`                                          | `sendMBRNForSale` clamp                | runtime |
+| `D-INV-1` rate-assurance            | post-action slot `mbrn/vt` rate ≥ prev (a slash re-baselines)           | `_assertSlotRate` (per slot, Q83)     | runtime |
+| ~~`D-INV-2` loss-index saturation~~ | **[deprecated]** — the loss index is deleted (Q83)                        | —                                      | —       |
 | `D-INV-3` hard-cap snapshot         | `assetAuction[a].mbrnUsed ≤ mbrnAllocated ≤ mbrnUnderAssetSnapshot`       | `sendMBRNForSale` STEP 2               | runtime |
 | `D-INV-4` freeze idempotency        | `queueAuction` while `active=true` reverts; `clearBadDebtFreeze` no-op when already lifted | `_queueAuctionInternal`, `clearBadDebtFreeze` | runtime |
 | `D-INV-5` per-user deposit cap      | `|_userDepositKeys[u][a]| ≤ 100`                                          | `submitDeposit`                        | runtime |
@@ -2552,7 +2645,12 @@ claimed.
 | `D-INV-7` affiliate cap             | `|_affiliates[u]| ≤ 10`                                                   | `setAffiliate`                          | runtime |
 | `D-INV-8` affiliate self-relabel    | `_affiliates[u][i].affiliateAddress != u`                                 | `setAffiliate` Pass-B-C-1 guard        | runtime |
 | `D-INV-9` `assetTotalVT` consistency | `assetTotalVT[a] == Σ over keys k with assetOfDeposit[k]==a of backingDeposits[k].vaultTokens` | submit/unstake/_removeDeposit | handler |
-| `D-INV-10` `_userVtTotal` cache      | `_userVtTotal[u][a] == Σ over keys k in _userDepositKeys[u][a] of backingDeposits[k].vaultTokens` | LTV-Mn-01 sites               | handler |
+| ~~`D-INV-10` `_userVtTotal` cache~~  | **[deprecated]** — the cache is deleted (Q83); stake is `_stakeOf`       | —                             | —       |
+| `D-INV-11` slot sum (Q83)            | `Σ_s _slots[a][s].mbrn == assetTotalMbrn[a]` and `mbrn.balanceOf(disco) == Σ_a assetTotalMbrn[a]` (EQUALITIES) | `_setSlotMbrn` (sole writer) | handler (`invariant_slot_book_is_exact`, `invariant_mbrn_backs_deposit_principal`) |
+| `D-INV-12` LTV numerator (Q83)       | `Σ_s s × _slots[a][s].mbrn == ltvWeightedMbrn[a]`; bit `s` of `slotBitmap[a]` ⇔ `_slots[a][s].mbrn > 0` | `_setSlotMbrn` | handler |
+| `D-INV-13` target in range (Q83)     | `targetAverageLTV(a) == 0 ∨ min occupied slot ≤ target/1e16 ≤ max occupied slot` | `targetAverageLTV` | handler |
+| `D-INV-14` reading rate limit (Q83)  | between two reads of an existing reading, `|Δ| ≤ 5pp × Δt / 14d` (both directions) | `_glide`, `_ltvCheckpoint` | handler (`invariant_reading_is_rate_limited`) |
+| `D-INV-15` revenue backing (Q83)     | `cdt.balanceOf(disco) == Σ revenuePoolOf − Σ revenueClaimedOf ≥ Σ pendingRevenueOf` | `_distributeRevenue`, `_claimRevenueInternal` | handler |
 
 ### 8.3 RevenueDistributor
 
@@ -2725,7 +2823,10 @@ distinct from tranche stake. Tracked as P-19 follow-up.
 
 ### 10.6 LtvDisco port elisions
 
-- Slot-vector data (per port plan decision #4) — off-chain only.
+- ~~Slot-vector data (per port plan decision #4) — off-chain only.~~
+  REVERSED by Q83 (§4.10). Still not ported: partial moves, `update_queue`
+  band changes, inactive-slot revenue exclusion, deposit top-up
+  (`docs/Q83-DISCO-LTV-SLOTS-DESIGN.md` §10).
 - Compound-swap reply chain (decision #2 + LTV-Mn-03) — synchronous claim.
 - Rust time-decay affiliate-fee split — replaced by equal split
   across `_affiliates[user]` (port-side SPEC DIVERGENCE).
@@ -2763,13 +2864,13 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-16 | Disco `assetAuction[a].active` flips true via `_queueAuctionInternal`, false via `clearBadDebtFreeze` | `_queueAuctionInternal`, `clearBadDebtFreeze`                       | easy      |
 | VO-17 | `_queueAuctionInternal` rejects when `active=true` (idempotent guard)                                 | `_queueAuctionInternal`                                              | trivial   |
 | VO-18 | `sendMBRNForSale` dual hard-cap: `newUsed ≤ mbrnAllocated ∧ ≤ mbrnUnderAssetSnapshot`                 | `sendMBRNForSale`                                                    | trivial   |
-| VO-19 | `depositLossIndex[a]` is monotone non-decreasing and saturates at 1e18                               | `sendMBRNForSale`                                                    | easy      |
-| VO-20 | `submitDeposit` reverts when `depositLossIndex[a] == 1e18` (`AssetFullySlashed`)                     | `submitDeposit`                                                      | trivial   |
-| VO-21 | `submitDeposit` mint formula yields effective balance ≥ `amount × (1 − ε)` post-haircut              | `submitDeposit` STEP 2 + `_effectiveBalance`                          | medium    |
-| VO-22 | `_userVtTotal[u][a] == Σ over k in _userDepositKeys[u][a] of d.vaultTokens`                          | every Disco mutator that touches `vaultTokens`                       | hard      |
+| ~~VO-19~~ | ~~`depositLossIndex[a]` is monotone non-decreasing and saturates at 1e18~~ **[deprecated — Q83]** | — | — |
+| ~~VO-20~~ | ~~`submitDeposit` reverts when `depositLossIndex[a] == 1e18` (`AssetFullySlashed`)~~ **[deprecated — Q83]** | — | — |
+| VO-21 | `submitDeposit` mint at the slot rate yields effective balance ∈ `[amount − 1, amount]` (+ the slot's orphan dust, if any) | `submitDeposit` STEP 3 + `_toVt` / `_toMbrn`                          | medium    |
+| ~~VO-22~~ | ~~`_userVtTotal[u][a] == Σ …`~~ **[deprecated — Q83]** | — | — |
 | ~~VO-23~~ | ~~`_managedDepositKeys[m].length ≤ 256`~~ | **DELETED** — per-user manager machinery removed (§6, RULED 2026-08-23) | — |
 | VO-24 | `setAffiliate` reverts when `affiliate == user`                                                       | `setAffiliate`                                                       | trivial   |
-| VO-25 | `_assertVTRateNonDecreasing(asset)` post every Disco mutator (auction-active exempt)                  | 10 wired paths                                                        | medium    |
+| VO-25 | `_assertSlotRate(asset, slot)` after every deposit / unstake / move on the touched slot(s); a slash re-baselines | `submitDeposit`, `completeUnstake`, `acquisitionUnstake`, `_moveDepositSlot` | medium    |
 | VO-26 | `assetAuction[a].active ⇒ requestUnstake / completeUnstake / submitDeposit revert`                   | all three sites                                                        | easy      |
 | VO-27 | Auction `buySuppliedMBRN` depth bound 3                                                              | `buySuppliedMBRN` while-loop                                          | trivial   |
 | VO-28 | Auction `_getDiscountRatio` saturates at `DISCOUNT_CAP = 99e16`                                       | `_getDiscountRatio`                                                   | trivial   |
@@ -2908,6 +3009,14 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
 | VO-44 | `_currentUtilizationFeeWad()` monotone in `u`, `∈ [usage_fee, MAX_USAGE_FEE]`, `== usage_fee` at `u=0` | `_currentUtilizationFeeWad` |
 | VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
+| VO-58 | (Q83) `Σ_s _slots[a][s].mbrn == assetTotalMbrn[a]` and `Σ_s s·mbrn == ltvWeightedMbrn[a]` after every mutator (EQUALITY — attacker wants the book ABOVE the slots) | `_setSlotMbrn` (sole writer of slot `mbrn`) |
+| VO-59 | (Q83) `targetAverageLTV(a) == floor(Σ_s s·1e16·mbrn_s / Σ_s mbrn_s)` — Rust `query_average_ltvs` (query.rs:613-647) | `targetAverageLTV` |
+| VO-60 | (Q83) `queryAverageLTV` at time `t₂` differs from its value at `t₁` by at most `5e16·(t₂−t₁)/14d`, both directions, across any interleaving of mutators; a mutator changes it by 0 in its own block | `_glide`, `_ltvCheckpoint`, `_ltvReseat` |
+| VO-61 | (Q83) a slash of `X` leaves each slot with exactly the Rust `add_bad_debt` walk result (highest slot emptied first, execute.rs:1789-1807) and `Σ` reduced by exactly `X` — for ANY number of auctions (closes the additive-index defect, board Q4) | `sendMBRNForSale` STEP 3 |
+| VO-62 | (Q83) a deposit under a pending lower-LTV intent is slashed in its SOURCE slot; `executeLowerLTVMove` reverts while `assetAuction[a].active` | `requestLowerLTVMove`, `executeLowerLTVMove`, `_moveDepositSlot` |
+| VO-63 | (Q83) `Σ slot shares ≤ amount` and a slot's share depends only on `(above, mbrn, total)` (split-invariance) | `_distributeRevenue` |
+| VO-64 | (Q83) a deposit whose slot epoch was wiped has effective balance 0, vote stake 0, and claims exactly the revenue accrued up to the wipe | `_depositMbrn`, `_pendingRevenue`, `_epochEndRevPerVt` |
+| VO-65 | (Q83, R70) while `Collateral.isAssetInOnboarding(a)`, `queryAverageLTV(a) == Collateral.assets(a).temp_ltv` (or 0 when that is 0) and `_ltvTrack[a].checkpointAt == onboarding_window_end`; `Collateral.currentMaxLTV(a)` is equal in the last second of the window and the first second after it | `_ltvReseat`, `_ltvPinToOnboarding`, `_ltvElapsed`, `_ltvCheckpoint` |
 
 ---
 
