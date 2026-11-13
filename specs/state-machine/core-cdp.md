@@ -217,6 +217,7 @@ stateDiagram-v2
 - [App position health display](app.md#app-position-health-display) Hidden: Cdp.positionCollateral currentLtv/avgMaxBorrowLtv/avgMaxLtv are read but never rendered
 - [App carry (deployed debt)](app.md#app-carry-deployed-debt) AllocatedToCuratorVault: allocation binds to the Cdp position
 - [App allowance, permit & operator consent](app.md#app-allowance-permit--operator-consent) OperatorSet: router may increaseDebt/withdraw on the owner's position
+- [Position measured cost and income tracker](app.md#position-measured-cost-and-income-tracker) MeasuredComplete: Reads position quantities only; tracker does not sign transactions or alter custody/debt
 
 **Forbidden (must never happen):**
 

@@ -1,10 +1,14 @@
 # Membrane state machine — membrane-solidity + membrane-app
 
+The canonical editable model is maintained in `triccs/membrane-board/state-machines/`.
+Follow the [shared maintenance procedure](https://github.com/triccs/membrane-board/blob/main/state-machines/README.md).
+Code-repo copies are CI mirrors.
+
 Pinned: membrane-solidity `16e12329`, R40 items re-done at `82d6ba69` (the only `contracts/` change since), membrane-app (`The-Membrane/membrane-app`) `27753ea1` — 2026-10-16.
 
 Source of truth: [`machines.json`](machines.json). Everything below the
-"generated" marker is rendered from it by `python3 scripts/state-machine.py render`.
-Edit the JSON, not the tables.
+"generated" marker is rendered from it by `python3 state-machines/machine.py render`
+from the membrane-board checkout. Edit `state-machines/machines.json` here, not a CI mirror or the tables.
 
 ## How this was asked for (deepen-prompt, applied 2026-10-16)
 
@@ -50,20 +54,29 @@ say whether it is right."
 
 ## How to use it
 
+Run these commands from the **membrane-board** checkout. Supply the source checkout
+that the model should describe. Add `--app` when app references must be checked.
+
 ```bash
-python3 scripts/state-machine.py check                       # contracts side (CI-safe, no app clone)
-python3 scripts/state-machine.py check --app ../membrane-app # also resolve app: refs
-python3 scripts/state-machine.py check --strict              # also fail on unmodeled / landed-assumption
-python3 scripts/state-machine.py coverage                    # every in-scope mutating fn -> machine
-python3 scripts/state-machine.py render                      # after editing machines.json
+python3 state-machines/machine.py list
+python3 state-machines/machine.py get position
+python3 state-machines/machine.py check --solidity ../membrane-solidity
+python3 state-machines/machine.py check --solidity ../membrane-solidity --app ../membrane-app
+python3 state-machines/machine.py check --solidity ../membrane-solidity --strict
+python3 state-machines/machine.py render
 ```
+
+Edit the canonical `state-machines/machines.json`. Follow [README.md](https://github.com/triccs/membrane-board/blob/main/state-machines/README.md)
+to compare and export its CI mirror. The code repository's `scripts/state-machine.py check`
+validates that mirror inside its own checkout. It does not maintain the shared model.
 
 When an ASSUMED trigger lands in code, `check` says "promote to CURRENT". Change
 its `status`, replace `basis` with a `ref`, and render. A planned change to a
 function that already exists (a new guard, a new fee) is an ASSUMED transition
 with `"modifies": true`: the checker then requires the function to exist and
 does not ask for promotion. Delete the item when the change lands. When a design is
-retired, delete its ASSUMED items. Do not leave them as history.
+retired, remove its ASSUMED items from the active model and preserve the decision
+and retry conditions in linked knowledge and a tagged board entry.
 
 ## How far to trust it (measured 2026-10-16)
 
@@ -211,6 +224,7 @@ Trigger `Contract.fn` = external entry point on that contract. Other triggers
 | [App lockdrop / vesting](app.md#app-lockdrop--vesting) | app | 3 / 0 | 3 / 0 |
 | [App nav claim-all aggregator](app.md#app-nav-claim-all-aggregator) | app | 3 / 0 | 3 / 0 |
 | [App allowance, permit & operator consent](app.md#app-allowance-permit--operator-consent) | app | 6 / 0 | 5 / 1 |
+| [Position measured cost and income tracker](app.md#position-measured-cost-and-income-tracker) | app | 0 / 7 | 0 / 11 |
 
 ## Composition between domains
 
@@ -222,7 +236,7 @@ flowchart LR
     m_peg_capital["Peg, Transmuter, tranches, LTV Disco, oracle, revenue"]
     m_system_gov["Deployment, admin, governance, vaults, curators, incentives"]
     m_app["membrane-app (frontend)"]
-    m_app -->|18| m_core_cdp
+    m_app -->|19| m_core_cdp
     m_app -->|7| m_peg_capital
     m_app -->|12| m_system_gov
     m_core_cdp -->|33| m_core_cdp
