@@ -14,7 +14,13 @@ import {IPositionCustody} from "./lib/PositionCustody.sol";
 ///         deployed with `address(0)` for the oracle and falls back to
 ///         `temp_ltv` for `currentMaxLTV`.
 interface IDiscoOracle {
-    /// @notice Disco's averaged LTV read for `asset`. Returns 0 if unavailable.
+    /// @notice Disco's LTV reading for `asset`. Returns 0 if unavailable.
+    /// @dev    Q83 / R57: this is the STAKE-WEIGHTED mean of the LTV slots
+    ///         Disco stakers chose for the asset (each MBRN votes for the
+    ///         slot it sits in and is first-loss ahead of every lower slot),
+    ///         rate-limited inside LtvDisco to 5 pp per 14 days. Before Q83
+    ///         it was `MBRN / VT` capped at the hard cap — i.e. the hard cap
+    ///         for every asset that had never been slashed.
     function queryAverageLTV(bytes32 asset) external view returns (uint256);
 }
 
@@ -371,8 +377,14 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     // -----------------------------------------------------------------
 
     /// @notice Current max-LTV for `asset`. During the onboarding window
-    ///         returns `temp_ltv`; afterward returns the Disco-averaged value
-    ///         (or `temp_ltv` as a fallback when the oracle is unset).
+    ///         returns `temp_ltv`; afterward returns the Disco reading — the
+    ///         stake-weighted slot LTV its stakers voted, rate-limited (Q83) —
+    ///         or `temp_ltv` as a fallback when the oracle is unset or Disco
+    ///         has no reading (stake below the supply floor).
+    /// @dev    LtvDisco calls this view once per asset to seed its reading at
+    ///         the value returned here while it still reports 0 (see
+    ///         `LtvDisco._ltvReseat`). It must stay a pure read of
+    ///         `discoOracle` + stored params for that to be re-entrancy-free.
     function currentMaxLTV(bytes32 asset) public view returns (uint256 ltv) {
         if (!assetExists[asset]) revert AssetNotRegistered(asset);
         AssetParams memory p = assets[asset];

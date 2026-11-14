@@ -143,7 +143,7 @@ contract DiscoCapVotingTest is Test {
     ///      voting weight to `user` (owner defaults to msg.sender).
     function _deposit(address user, bytes32 asset, uint256 amount) internal returns (bytes32 key) {
         vm.prank(user);
-        key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
+        key = disco.submitDeposit(asset, 90, amount, address(0), address(0));
     }
 
     function _commit() internal {

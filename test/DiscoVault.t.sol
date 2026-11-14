@@ -152,6 +152,9 @@ contract MockDisco {
     mapping(bytes32 => BackingDeposit) public backingDeposits;
     mapping(bytes32 => UnstakeRequest) public unstakeRequests;
     mapping(bytes32 => uint256) public depositLossIndex;
+    /// @dev Q83: the real LtvDisco records the exact MBRN a completed unstake
+    ///      paid; the vault books a third-party completion from it.
+    mapping(bytes32 => uint256) public completedUnstakePayout;
     mapping(address => mapping(bytes32 => uint256)) public vtOf; // (user, asset)
     mapping(address => mapping(bytes32 => uint256)) public claimableCdt;
     uint256 public nextId;
@@ -212,6 +215,7 @@ contract MockDisco {
         vtOf[d.user][asset] -= burn;
         address user = r.user;
         delete unstakeRequests[requestKey];
+        completedUnstakePayout[requestKey] = payout;
         if (payout > 0) mbrn.safeTransfer(user, payout);
     }
 
@@ -988,5 +992,172 @@ contract DiscoVaultFactoryTest is Test {
         vm.expectRevert(CuratorRegistry.TooManyFactories.selector);
         registry.addFactory(oneMore);
         vm.stopPrank();
+    }
+}
+
+// =====================================================================
+// Q83 / R57 — DiscoVault against the REAL LtvDisco (no MockDisco).
+//
+// `MockDisco` above is the only other implementer of `ILtvDiscoBacking` the
+// vault is tested against, so every path Q83 changed in the vault is also
+// driven here through the real contract (membrane-validation-and-qa §7.2):
+// the slot a backing deposit sits in, a real slot move, the slot-ordered
+// slash showing up in `totalAssets`, and a third-party unstake completion
+// booked from `completedUnstakePayout`.
+// =====================================================================
+
+import {LtvDisco, IAuctionForLtvDisco} from "../contracts/LtvDisco.sol";
+
+contract RealDiscoMockAuction is IAuctionForLtvDisco {
+    function startMBRNSale(uint256, bytes32, uint256) external {}
+}
+
+contract DiscoVaultRealDiscoTest is Test {
+    MockToken mbrn;
+    MockToken cdtTok;
+    MockRegistry registry;
+    MockPoints points;
+    LtvDisco disco;
+    DiscoVault vault;
+    RealDiscoMockAuction auction;
+
+    address OWNER = address(0xA11CE);
+    address GOV = address(0xB0B);
+    address CURATOR = address(0xC0FFEE);
+    address LP = address(0x1111);
+    address OTHER = address(0x2222);
+    address CDP = address(0xCD9);
+    address BUYER = address(0xBEEF);
+
+    bytes32 constant DENOM = bytes32("wstETH");
+
+    function setUp() public {
+        vm.warp(1_700_000_000);
+        mbrn = new MockToken("MBRN");
+        cdtTok = new MockToken("CDT");
+        registry = new MockRegistry();
+        points = new MockPoints(mbrn);
+        registry.setPointsSystem(address(points));
+        auction = new RealDiscoMockAuction();
+
+        LtvDisco.Config memory cfg = LtvDisco.Config({
+            minimumDeposit: 1e18,
+            unstakingPeriod: 14 days,
+            unstakeExecutionWindow: 2 days,
+            ltvSwitchingPeriod: 14 days,
+            ltvSwitchingExecutionWindow: 2 days,
+            managerFeeChangePeriod: 14 days,
+            managerFeeChangeExecutionWindow: 2 days,
+            affiliateFee: 0,
+            maxManagementFee: 25e16
+        });
+        disco = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdtTok)), cfg);
+        address[] memory noQuotes;
+        vm.prank(OWNER);
+        disco.initialize(
+            address(0), address(auction), CDP, address(0), address(0), address(0), address(0), address(0),
+            noQuotes, address(0), address(0), address(0)
+        );
+
+        vault = new DiscoVault(
+            DiscoVault.CoreParams({
+                owner: OWNER,
+                mbrn: address(mbrn),
+                name: "Disco MBRN",
+                symbol: "dMBRN",
+                registry: address(registry),
+                disco: address(disco),
+                cdt: address(cdtTok)
+            })
+        );
+        vm.prank(OWNER);
+        vault.setCurator(CURATOR);
+
+        mbrn.mint(LP, 1_000_000e18);
+        mbrn.mint(OTHER, 1_000_000e18);
+        vm.startPrank(LP);
+        mbrn.approve(address(vault), type(uint256).max);
+        vault.deposit(1000e18, LP);
+        vm.stopPrank();
+        vm.prank(OTHER);
+        mbrn.approve(address(disco), type(uint256).max);
+    }
+
+    function _slotMbrn(uint256 slot) internal view returns (uint256 m) {
+        (m,,,) = disco.slotOf(DENOM, slot);
+    }
+
+    /// @notice The slot the curator opens at is the backing's real LTV vote,
+    ///         and a slot move really moves the stake (it was an event only).
+    function test_Real_backingSlotIsRealAndMoves() public {
+        vm.prank(CURATOR);
+        bytes32 key = vault.openBacking(DENOM, 60, 600e18);
+        assertEq(_slotMbrn(60), 600e18);
+        assertEq(vault.totalAssets(), 1000e18, "opening backing is totalAssets-neutral");
+
+        vm.prank(CURATOR);
+        vault.moveBackingSlot(key, 70);
+        assertEq(_slotMbrn(60), 0);
+        assertEq(_slotMbrn(70), 600e18, "the stake is in slot 70 now");
+        assertEq(vault.totalAssets(), 1000e18, "a move loses no value");
+
+        // Lower: the 14-day intent, then anyone executes.
+        vm.prank(CURATOR);
+        uint256 id = vault.requestBackingSlotLower(key, DENOM, 70, 40, 0);
+        assertEq(_slotMbrn(70), 600e18, "still in slot 70 during the wait");
+        vm.warp(vm.getBlockTimestamp() + 14 days);
+        disco.executeLowerLTVMove(id);
+        assertEq(_slotMbrn(40), 600e18);
+        assertEq(vault.totalAssets(), 1000e18);
+    }
+
+    /// @notice A slash takes the HIGHEST slot first: a vault that placed its
+    ///         backing above another staker carries the whole loss, and
+    ///         `totalAssets` shows exactly that loss.
+    function test_Real_slotOrderedSlashHitsTheVaultBook() public {
+        vm.prank(CURATOR);
+        vault.openBacking(DENOM, 80, 600e18);
+        vm.prank(OTHER);
+        bytes32 otherKey = disco.submitDeposit(DENOM, 50, 600e18, address(0), address(0));
+
+        vm.prank(CDP);
+        disco.queueAuction(DENOM, 150e18);
+        vm.prank(address(auction));
+        disco.sendMBRNForSale(DENOM, 150e18, BUYER);
+        vm.prank(address(auction));
+        disco.clearBadDebtFreeze(DENOM, 150e18);
+
+        assertEq(vault.totalAssets(), 850e18, "400 idle + (600 - 150) backing");
+        assertEq(disco.depositBalanceOf(otherKey), 600e18, "the lower slot lost nothing");
+    }
+
+    /// @notice A third party completes the vault's unstake; the vault books
+    ///         the EXACT MBRN the disco recorded as paid (it used to estimate
+    ///         it from the per-asset loss index, which no longer exists).
+    function test_Real_thirdPartyCompletionIsBookedFromRecordedPayout() public {
+        vm.prank(CURATOR);
+        bytes32 key = vault.openBacking(DENOM, 80, 600e18);
+
+        vm.prank(CDP);
+        disco.queueAuction(DENOM, 150e18);
+        vm.prank(address(auction));
+        disco.sendMBRNForSale(DENOM, 150e18, BUYER);
+        vm.prank(address(auction));
+        disco.clearBadDebtFreeze(DENOM, 150e18);
+
+        vm.prank(CURATOR);
+        bytes32 req = vault.requestBackingWithdraw(DENOM, key, 600e18);
+        vm.warp(vm.getBlockTimestamp() + 14 days);
+
+        uint256 held = mbrn.balanceOf(address(vault));
+        disco.completeUnstake(req); // anyone
+        assertEq(mbrn.balanceOf(address(vault)) - held, 450e18, "MBRN actually arrived");
+        assertEq(disco.completedUnstakePayout(req), 450e18);
+        assertEq(vault.totalAssets(), 850e18, "unsynced proceeds valued at the exact payout");
+
+        uint256 credited = vault.syncBackingWithdraw(req);
+        assertEq(credited, 450e18);
+        assertEq(vault.idleLedger(), 850e18, "400 idle + 450 booked");
+        assertEq(vault.totalAssets(), 850e18);
     }
 }

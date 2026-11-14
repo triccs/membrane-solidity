@@ -379,7 +379,7 @@ contract FrontendLensClaimPreviewTest is Test {
     ///         satisfies the conservation identity.
     function test_previewClaimRevenue_matchesRealClaim_allSacrifices() public {
         vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         vm.prank(ALICE);
         disco.setAffiliate(ALICE, AFF, bytes32("ref"));
 
@@ -417,7 +417,7 @@ contract FrontendLensClaimPreviewTest is Test {
     ///         byte-identical to the legacy claim.
     function test_previewClaimRevenue_zeroSacrifice_matchesRealClaim() public {
         vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         vm.prank(ALICE);
         disco.setAffiliate(ALICE, AFF, bytes32("ref"));
 

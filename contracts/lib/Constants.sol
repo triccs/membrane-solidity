@@ -198,6 +198,35 @@ library MembraneConstants {
     uint256 internal constant MIN_DISCO_LTV_SUPPLY = 1000e18;
 
     // -----------------------------------------------------------------
+    // Disco LTV slots (Q83 / defect R57 — port of the Rust slot ladder,
+    // membrane-core `contracts/ltv_disco/src/execute.rs:211-287`).
+    // Memo: docs/Q83-DISCO-LTV-SLOTS-DESIGN.md.
+    // -----------------------------------------------------------------
+
+    /// @notice 1 percentage point — the width of one Disco LTV slot. A
+    ///         deposit's `slot` is its LTV vote in whole percent (Rust
+    ///         `slot: u8`, `packages/membrane/src/ltv_disco.rs:516-521`), so
+    ///         the slot's LTV in WAD is `slot * DISCO_SLOT_STEP`.
+    uint256 internal constant DISCO_SLOT_STEP = 1e16;
+
+    /// @notice Highest Disco LTV slot = `MAX_LTV_HARD_CAP / DISCO_SLOT_STEP`
+    ///         (90). A slot is an index into a `uint256` bitmap, so this must
+    ///         stay below 256.
+    uint256 internal constant MAX_DISCO_SLOT = 90;
+
+    /// @notice 5 percentage points (ABSOLUTE) — the most the Disco LTV reading
+    ///         may move per `LTV_GLIDE_PERIOD_S`, in either direction.
+    /// @dev    Same value and name as the owner-ruled Collateral LTV glide on
+    ///         `master` (OWNER RULING 2026-09-22, "It should be a 5% change
+    ///         cap"). That glide is NOT on this line, so the Disco reading
+    ///         carries the bound itself; see the memo §7.
+    uint256 internal constant MAX_LTV_MOVE_PER_PERIOD = 5e16;
+
+    /// @notice 14 days — the period over which one `MAX_LTV_MOVE_PER_PERIOD`
+    ///         is delivered, linearly (same value and name as on `master`).
+    uint256 internal constant LTV_GLIDE_PERIOD_S = 14 days;
+
+    // -----------------------------------------------------------------
     // Founder vest + revenue share (PORT-ONLY: no Rust analogue).
     // MBRN has no hard max supply (the debt auction may mint past the
     // soft cap), so the founder allocation is supply-PROPORTIONAL, not

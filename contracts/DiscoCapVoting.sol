@@ -27,7 +27,10 @@ interface ILtvDiscoCapViews {
             uint256 startTime,
             bool exists
         );
-    function pendingUnstakeVt(address user, bytes32 asset) external view returns (uint256);
+    /// @dev Q83: a deposit's effective MBRN at its LTV-slot rate, net of the
+    ///      VT reserved by its active unstake requests; 0 for a deposit whose
+    ///      slot was wiped by a slash.
+    function depositVotingBalanceOf(bytes32 key) external view returns (uint256);
 }
 
 /// @title  ICdpCapSink
@@ -51,18 +54,19 @@ interface ICdpCapSink {
 ///         voter proposes a supply cap for a `bytes32` collateral denom; the
 ///         applied cap is the deposit-weighted average of live proposals,
 ///         where weight is the voter's TIME-COMMITTED LtvDisco stake in that
-///         asset. The averaging primitive mirrors LtvDisco's deposit-weighted
-///         LTV (`assetTotalMbrn / assetTotalVT`) and CuratorRegistry's
+///         asset. The averaging primitive mirrors LtvDisco's stake-weighted
+///         slot LTV (Σ slot·mbrn / Σ mbrn, Q83) and CuratorRegistry's
 ///         AUM-weighted avoidance rate (Σ w·x / Σ w).
 ///
 ///         PORT-ONLY (N4): no Rust/CosmWasm analogue — honey-pot redesign,
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41. No `.qnt` edit.
 ///
 ///         This is a SEPARATE contract by design: LtvDisco is EIP-170-red and
-///         has no on-chain per-entity proposal storage or depositor
-///         enumeration (the Rust per-slot vote vector lives off-chain, port
-///         plan decision #4). The proposal ledger + voter set therefore live
-///         here; LtvDisco is only READ, so its runtime size is unchanged.
+///         has no on-chain per-entity CAP-proposal storage or depositor
+///         enumeration. The proposal ledger + voter set therefore live here;
+///         LtvDisco is only READ. (Q83 put the LTV slot ladder itself back
+///         on-chain in LtvDisco — port plan decision #4 is reversed — but a
+///         cap proposal is a free number per voter, not a slot.)
 ///
 ///         Guardrails (all four, HP-41):
 ///         (a) vote weight from time-committed / locked deposits ONLY — a
@@ -243,23 +247,25 @@ contract DiscoCapVoting {
     // -----------------------------------------------------------------
 
     /// @notice (a) A voter's TIME-COMMITTED voting weight for `asset`: the sum
-    ///         of raw vault tokens across their deposits that are committed
-    ///         (age ≥ COMMITMENT_PERIOD_S), minus VT reserved by a pending
-    ///         unstake. The per-asset loss index is a common factor across all
-    ///         of an asset's deposits, so it cancels in the weighted average —
-    ///         raw VT is the correct, cheaper weight basis.
+    ///         of the EFFECTIVE MBRN of their deposits that are committed
+    ///         (age ≥ COMMITMENT_PERIOD_S), each net of the VT reserved by its
+    ///         own pending unstakes.
+    /// @dev    Q83: was raw vault tokens minus the user-level pending total.
+    ///         That was valid only while one loss index covered every deposit
+    ///         of an asset. LTV slots are separate share pools, so after a
+    ///         slash one vault token is worth a different amount of MBRN in
+    ///         each slot — and vault tokens minted in a heavily slashed slot
+    ///         would be cheap weight. Effective MBRN is the stake at risk.
     function committedWeight(address voter, bytes32 asset) public view returns (uint256 w) {
         uint256 n = disco.userDepositKeysLength(voter, asset);
         for (uint256 i = 0; i < n; ++i) {
             bytes32 key = disco.userDepositKeysAt(voter, asset, i);
-            (,,, uint256 vt,, uint256 startTime, bool exists) = disco.backingDeposits(key);
+            (,,,,, uint256 startTime, bool exists) = disco.backingDeposits(key);
             if (!exists) continue;
             // (a) fresh deposits carry no weight.
             if (startTime + COMMITMENT_PERIOD_S > block.timestamp) continue;
-            w += vt;
+            w += disco.depositVotingBalanceOf(key);
         }
-        uint256 pend = disco.pendingUnstakeVt(voter, asset);
-        w = w > pend ? w - pend : 0;
     }
 
     /// @notice The vote surface for a voter — proposal and live committed weight.

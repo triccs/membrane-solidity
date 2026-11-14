@@ -251,27 +251,39 @@ The auction fills asynchronously. Each `BuySuppliedMBRN`:
 - transfers MBRN to the buyer at the **current discount**,
 - **enforces the hard-cap invariant** `mbrn_used + M ≤ mbrn_allocated` (which
   by construction is `≤ mbrn_under_asset_snapshot[asset]`); reverts otherwise,
-- **slashes Disco's deposits** for the asset:
+- **slashes Disco's deposits** for the asset, **highest LTV slot first**
+  (Q83 / defect R57, owner ruling 2026-11-13; Rust `add_bad_debt`,
+  `contracts/ltv_disco/src/execute.rs:1789-1807`; SPEC_MAP
+  `DI.inv_bad_debt_slashing_order`):
 
 ```
-slash_index_delta          = mbrn_paid_out / mbrn_under_asset_snapshot[asset]
-deposit_loss_index[asset] += slash_index_delta
+remaining = mbrn_paid_out
+for slot from highest LTV down, occupied slots only:
+    take           = min(remaining, slot.mbrn)
+    slot.mbrn     -= take                # the slot's share rate falls
+    remaining     -= take
+    if slot.mbrn == 0 (or its rate fell below 1e-9): slot.epoch += 1   # wiped
 ```
 
-The `slash_index_delta` denominator is the snapshotted capacity from §2.1,
-not the live deposits — depositor withdrawals are frozen for the duration so
-the live total can only equal the snapshot minus what the auction has
-already slashed (i.e., `live = snapshot × (1 − loss_index)`).
+Each `(asset, slot)` is its own share pool; a deposit is worth
+`vt × slot.mbrn / slot.vt`. Depositor withdrawals AND slot moves are frozen
+for the duration, so the slots always hold `snapshot − already sold`.
 
-`deposit_loss_index[asset]` is a per-asset accumulator (denominated in
-MBRN-units / MBRN-units → unitless ratio). Per-user effective deposit
-balances are computed as `raw_balance × (1 − deposit_loss_index[asset])`, or
-equivalently a share-rate decrement.
+**SUPERSEDED (was the port design until 2026-11-13):** a per-asset
+`deposit_loss_index[asset] += mbrn_paid_out / snapshot`, i.e. a pro-rata
+haircut over every depositor of the asset. Two reasons it is gone: (1) it
+made a 50 % LTV voter pay for a 90 % vote — stakers were not first-loss for
+the LTV they voted; (2) the index was ADDITIVE over a snapshot that was
+already post-slash, so every auction after the first slashed more than was
+sold and stranded the difference (board task Q4). Whether the loss order
+is by slot (this text) or pro-rata is owner decision D-2 in
+`docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`.
 
 The auction terminates when EITHER:
 
-- **(a) MBRN supply exhausted:** `mbrn_used == mbrn_allocated`, i.e.
-  `deposit_loss_index[asset] == 1.0` (all asset deposits fully slashed). The
+- **(a) MBRN supply exhausted:** `mbrn_used == mbrn_allocated`, i.e. every
+  slot the allocation reached is emptied (all asset deposits fully slashed
+  when the allocation equals the snapshot). The
   asset's `AssetBadDebtAllocation` is removed from `mbrn_sale.asset_allocations`
   with `cdt_fulfilled < cdt_bad_debt` — the gap is the **uncovered carry**
   (§2.3).
@@ -280,8 +292,10 @@ The auction terminates when EITHER:
   (depositor balance not slashed) returns to the pool — depositors keep that
   remainder.
 
-Loss is socialized across all depositors of the asset: every depositor
-bears a pro-rata haircut proportional to MBRN paid out before termination.
+Loss is NOT socialized across the asset's depositors (Q83): the stakers in
+the highest LTV slot bear it first, pro-rata WITHIN their slot; a lower slot
+is touched only once every higher slot is empty. A staker with a pending
+lower-LTV move is still in the higher slot until the move executes.
 
 ### 2.3 Auction shortfall — synchronous flow-down at termination
 
@@ -331,7 +345,7 @@ accruing in step 5's ledger).
 - Termination: MBRN-under-asset exhausted OR bad debt covered.
 - MBRN funding source: Disco's per-asset deposit pool (port-only).
 - **Hard cap:** `mbrn_used[asset] ≤ mbrn_allocated[asset] ≤ mbrn_under_asset_snapshot[asset]` always. Enforced by per-asset withdrawal freeze for the auction's lifetime + per-fill check on `BuySuppliedMBRN`.
-- Slash target: `backing_deposits[asset]` and `user_deposits[asset]`, pro-rata via the loss index.
+- Slash target: `backing_deposits[asset]`, **highest LTV slot first**, pro-rata within a slot via the slot's share rate (Q83; the per-asset loss index is deleted).
 - Cascade reservation at 1:1 parity. Auction fills async at discount.
 - At termination, `shortfall = reservedCdt − cdt_fulfilled` flows back into the cascade starting at step 3 (junior → senior → haircut claim).
 - No `uncovered_carry`, no inter-event state.
@@ -533,7 +547,7 @@ runtime invariant model.
 |---|---|---|
 | Reserve absorption | Operator calls `WithdrawReserve` then `FulfillBadDebt` with CDT | Auto, CDP-callable `absorbFromReserve(amount)`. `WithdrawReserve` removed. |
 | Disco MBRN auction | Disco's MBRN sold at discount via `StartMBRNSale` → `BuySuppliedMBRN` → `SendMBRNForSale`; MBRN treasury source untracked | **Mechanism preserved** per spec; **MBRN funded by Disco deposits** in the port. Auction termination: MBRN-under-asset exhausted OR bad-debt covered. No TWAP — discount curve is the sole price signal. Cascade-time reservation at 1:1 parity; auction-termination shortfall flows back into cascade at step 3 (junior → senior → haircut claim). No inter-event carry. |
-| Disco backing & user deposits | Untouched on bad debt | **Slashed pro-rata** via `deposit_loss_index[asset]` when the auction fills. Loss socialized across all depositors of the asset. |
+| Disco backing & user deposits | Slot totals slashed highest-LTV-first at `add_bad_debt` (`execute.rs:1789-1807`). (This row said "untouched on bad debt" until 2026-11-13; that was wrong against the committed Rust.) | **Slashed highest-LTV-slot-first** when the auction fills (Q83 / R57). The fill, not `add_bad_debt`, is where the port slashes. |
 | Tranche absorption | `Transmuter.AssignBadDebt` called by CDP routes (non-cascading) | Cascading: junior slashed, then senior slashed, in one waterfall call. |
 | Residual coverage | Auction continues until residual fulfilled (or auction expires, leaving stale state) | Residual after senior slash becomes a snapshot-based haircut claim, refilled by future revenue. |
 | Operator role in absorption | Required (manual reserve sweep) | None. CDP triggers the entire cascade. |

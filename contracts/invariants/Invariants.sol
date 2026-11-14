@@ -211,6 +211,10 @@ library Invariants {
         CC_weekly_cap_respected,
         CC_cap_zero_before_activation,
         CC_anti_depeg_floor,
+        // --- LTV Disco slots (3) — Q83 / R57, APPENDED (ids above unchanged)
+        DI_slot_mbrn_sums_to_asset_total,
+        DI_ltv_numerator_matches_slots,
+        DI_ltv_target_within_occupied_slots,
         // --- Sentinel (must remain last)
         _SENTINEL_END
     }

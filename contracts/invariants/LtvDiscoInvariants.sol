@@ -26,7 +26,73 @@ pragma solidity ^0.8.24;
 ///         - inv_affiliate_fee_capped             : cheap     | revert
 ///         - inv_owner_governance_distinct        : cheap     | revert
 ///         - inv_no_unilateral_capital_loss_path_DI : cheap   | revert (composite)
+///         Q83 / R57 — LTV slot ladder (PORT-side lift of the Rust slot
+///         totals, membrane-core `packages/membrane/src/ltv_disco.rs:437-463`;
+///         the Quint module keeps slots abstract, qnt:182-192):
+///         - inv_slot_mbrn_sums_to_asset_total      : expensive | handler (≤90 slots)
+///         - inv_ltv_numerator_matches_slots        : expensive | handler (≤90 slots)
+///         - inv_ltv_target_within_occupied_slots   : expensive | handler (≤90 slots)
 library LtvDiscoInvariants {
+    /// @notice One LTV slot as the predicates see it: its percent and MBRN.
+    struct SlotView {
+        uint256 slot;
+        uint256 mbrn;
+    }
+
+    /// COST: expensive (iterates slots) | FAIL-MODE: handler
+    /// @notice Σ slot MBRN == the asset total. EQUALITY, both directions:
+    ///         above ⇒ phantom stake (votes, quorum); below ⇒ stranded MBRN
+    ///         nobody can exit with (the additive-index defect, board Q4).
+    function inv_slot_mbrn_sums_to_asset_total(SlotView[] memory slots, uint256 assetTotalMbrn)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 sum;
+        for (uint256 i = 0; i < slots.length; i++) {
+            sum += slots[i].mbrn;
+        }
+        return sum == assetTotalMbrn;
+    }
+
+    /// COST: expensive (iterates slots) | FAIL-MODE: handler
+    /// @notice Σ slot × MBRN == the stored LTV numerator. EQUALITY: a
+    ///         numerator above the slots is an LTV raised without stake.
+    function inv_ltv_numerator_matches_slots(SlotView[] memory slots, uint256 ltvWeightedMbrn)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 weighted;
+        for (uint256 i = 0; i < slots.length; i++) {
+            weighted += slots[i].slot * slots[i].mbrn;
+        }
+        return weighted == ltvWeightedMbrn;
+    }
+
+    /// COST: expensive (iterates slots) | FAIL-MODE: handler
+    /// @notice The stake-weighted target lies between the lowest and the
+    ///         highest OCCUPIED slot (WAD = slot × 1e16). A target of 0 means
+    ///         "no reading" (no stake, or below the supply floor) and holds
+    ///         trivially. Attacker direction: ABOVE the highest occupied slot
+    ///         — an LTV nobody staked for.
+    function inv_ltv_target_within_occupied_slots(SlotView[] memory slots, uint256 targetLtvWad)
+        internal
+        pure
+        returns (bool)
+    {
+        if (targetLtvWad == 0) return true;
+        uint256 lo = type(uint256).max;
+        uint256 hi;
+        for (uint256 i = 0; i < slots.length; i++) {
+            if (slots[i].mbrn == 0) continue;
+            if (slots[i].slot < lo) lo = slots[i].slot;
+            if (slots[i].slot > hi) hi = slots[i].slot;
+        }
+        if (hi == 0) return false; // a reading with no occupied slot
+        return targetLtvWad >= lo * 1e16 && targetLtvWad <= hi * 1e16;
+    }
+
     struct PendingFeeChange {
         uint256 newFee;
         uint256 windowStart;
