@@ -59,7 +59,7 @@ contract LtvDiscoHandler is Test {
     /// @dev Q83: the slot is fuzzed over the whole ladder (1..90) so the
     ///      slot-ordered slash, the per-slot revenue split and the
     ///      stake-weighted target are all reachable.
-    function submitDeposit(uint8 sel, uint8 slotSeed, uint256 amount) external {
+    function submitDeposit(uint8 sel, uint8 slotSeed, uint256 amount) external observesReading {
         amount = bound(amount, 1e18, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         uint256 slot = 1 + (uint256(slotSeed) % 90);
@@ -75,6 +75,39 @@ contract LtvDiscoHandler is Test {
     bytes32[] internal _keys;
     bytes32[] internal _requests;
     uint256[] internal _intents;
+    // -----------------------------------------------------------------
+    // Reading rate-limit ghost (Q83).
+    // WHY HERE and not in the invariant function: Foundry does not commit
+    // state written by an `invariant_*` function, so a "last reading" kept
+    // in the test contract is always 0 and the check is vacuous (found by
+    // the negative control: the mutant with `_ltvCheckpoint` disabled
+    // survived). Handler calls ARE committed, so the comparison lives here.
+    // After EVERY action the reading is compared with the reading after the
+    // previous action: it may differ by at most 5pp x elapsed / 14d (+1 wei).
+    // A reading of 0 (no reading: below the supply floor) resets the chain.
+    // -----------------------------------------------------------------
+    mapping(bytes32 => uint256) public lastReading;
+    mapping(bytes32 => uint256) public lastSeenAt;
+    uint256 public rateLimitBreaches;
+    uint256 public readingComparisons;
+
+    modifier observesReading() {
+        _;
+        uint256 nowTs = vm.getBlockTimestamp();
+        for (uint256 i = 0; i < 2; ++i) {
+            bytes32 asset = i == 0 ? ATOM : OSMO;
+            uint256 r = disco.queryAverageLTV(asset);
+            uint256 prev = lastReading[asset];
+            if (r != 0 && prev != 0) {
+                ++readingComparisons;
+                uint256 allowance = (5e16 * (nowTs - lastSeenAt[asset])) / 14 days + 1;
+                if (r > prev + allowance || r + allowance < prev) ++rateLimitBreaches;
+            }
+            lastReading[asset] = r;
+            lastSeenAt[asset] = nowTs;
+        }
+    }
+
     // Ghost landing counters (read in afterInvariant — `fail_on_revert =
     // false` + try/catch would otherwise make a dead handler look green).
     uint256 public depositsLanded;
@@ -83,7 +116,7 @@ contract LtvDiscoHandler is Test {
     uint256 public unstakesLanded;
 
     /// @dev Move a deposit to a HIGHER slot (immediate).
-    function moveUp(uint256 keySeed, uint8 slotSeed) external {
+    function moveUp(uint256 keySeed, uint8 slotSeed) external observesReading {
         if (_keys.length == 0) return;
         bytes32 k = _keys[keySeed % _keys.length];
         (uint8 cur,) = disco.depositSlotOf(k);
@@ -96,7 +129,7 @@ contract LtvDiscoHandler is Test {
     }
 
     /// @dev Start a lower-LTV move (the 14-day intent).
-    function requestLower(uint256 keySeed, uint8 slotSeed) external {
+    function requestLower(uint256 keySeed, uint8 slotSeed) external observesReading {
         if (_keys.length == 0) return;
         bytes32 k = _keys[keySeed % _keys.length];
         (uint8 cur,) = disco.depositSlotOf(k);
@@ -109,28 +142,28 @@ contract LtvDiscoHandler is Test {
         } catch {}
     }
 
-    function executeLower(uint256 seed) external {
+    function executeLower(uint256 seed) external observesReading {
         if (_intents.length == 0) return;
         try disco.executeLowerLTVMove(_intents[seed % _intents.length]) {
             ++movesLanded;
         } catch {}
     }
 
-    function completeUnstake(uint256 seed) external {
+    function completeUnstake(uint256 seed) external observesReading {
         if (_requests.length == 0) return;
         try disco.completeUnstake(_requests[seed % _requests.length]) {
             ++unstakesLanded;
         } catch {}
     }
 
-    function queueAuction(uint8 sel, uint256 residual) external {
+    function queueAuction(uint8 sel, uint256 residual) external observesReading {
         residual = bound(residual, 1, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(cdp);
         try disco.queueAuction(asset, residual) returns (uint256) {} catch {}
     }
 
-    function sendMBRNForSale(uint8 sel, uint256 amount) external {
+    function sendMBRNForSale(uint8 sel, uint256 amount) external observesReading {
         amount = bound(amount, 1, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(auction);
@@ -139,19 +172,19 @@ contract LtvDiscoHandler is Test {
         } catch {}
     }
 
-    function clearBadDebtFreeze(uint8 sel, uint256 cdtFulfilled) external {
+    function clearBadDebtFreeze(uint8 sel, uint256 cdtFulfilled) external observesReading {
         cdtFulfilled = bound(cdtFulfilled, 0, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(auction);
         try disco.clearBadDebtFreeze(asset, cdtFulfilled) {} catch {}
     }
 
-    function tick(uint256 dt) external {
+    function tick(uint256 dt) external observesReading {
         dt = bound(dt, 1, 7 days);
         vm.warp(vm.getBlockTimestamp() + dt);
     }
 
-    function requestUnstake(uint256 amount) external {
+    function requestUnstake(uint256 amount) external observesReading {
         if (!_hasDepositKey) return;
         amount = bound(amount, 1, 1e22);
         vm.prank(user);
@@ -165,7 +198,7 @@ contract LtvDiscoHandler is Test {
     ///         `safeTransferFrom`), so this is what makes the CDT-backing
     ///         invariant actually stressable — without it `revenuePoolOf`
     ///         stays 0 forever and the invariant could never fail.
-    function addRevenue(uint8 sel, uint256 amount) external {
+    function addRevenue(uint8 sel, uint256 amount) external observesReading {
         amount = bound(amount, 1, 1e21);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(revdist);
@@ -174,7 +207,7 @@ contract LtvDiscoHandler is Test {
 
     /// @notice Claim revenue for the depositor. Real CDT leaves the disco and
     ///         lands on `user` (or is a no-op when there is nothing owed).
-    function claimRevenue(uint8 sel) external {
+    function claimRevenue(uint8 sel) external observesReading {
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         try disco.claimRevenueForUser(user, asset) returns (uint256) {} catch {}
     }
@@ -316,29 +349,13 @@ contract LtvDiscoInvariants is Test {
         }
     }
 
-    // Reading rate limit: |Δreading| ≤ 5pp × Δt / 14d between two looks at a
-    // reading that existed at both. Stored in the test contract (persists
-    // within a run).
-    mapping(bytes32 => uint256) internal _lastReading;
-    mapping(bytes32 => uint256) internal _lastSeenAt;
-
     /// @notice The reading moves at most 5 pp per 14 days, in BOTH
     ///         directions. Attacker directions: UP (borrow more) and DOWN
-    ///         (liquidate borrowers).
-    function invariant_reading_is_rate_limited() public {
-        uint256 nowTs = vm.getBlockTimestamp();
-        for (uint256 i = 0; i < 2; ++i) {
-            bytes32 asset = i == 0 ? ATOM : OSMO;
-            uint256 r = disco.queryAverageLTV(asset);
-            uint256 prev = _lastReading[asset];
-            if (r != 0 && prev != 0) {
-                uint256 allowance = (5e16 * (nowTs - _lastSeenAt[asset])) / 14 days + 1;
-                assertLe(r, prev + allowance, "reading rose faster than 5pp/14d");
-                assertGe(r + allowance, prev, "reading fell faster than 5pp/14d");
-            }
-            _lastReading[asset] = r;
-            _lastSeenAt[asset] = nowTs;
-        }
+    ///         (liquidate borrowers). The comparison runs in the handler
+    ///         after every action (`observesReading`); this asserts that no
+    ///         action ever broke the bound.
+    function invariant_reading_is_rate_limited() public view {
+        assertEq(handler.rateLimitBreaches(), 0, "the reading moved faster than 5pp per 14d");
     }
 
     // -----------------------------------------------------------------
@@ -447,6 +464,8 @@ contract LtvDiscoInvariants is Test {
         invariant_slot_book_is_exact();
         invariant_ltv_target_within_occupied_slots();
         invariant_mbrn_backs_deposit_principal();
+        assertGt(handler.readingComparisons(), 10, "the rate-limit observer compared readings");
+        invariant_reading_is_rate_limited();
     }
 
     /// @notice The library predicates that depend only on config
