@@ -222,7 +222,6 @@ abstract contract RealWiringFixture is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(discounts);
         cp.oracle = address(oracle);
-        cp.liqFee = 1e16;
         cp.affiliateFeeMax = 1e16;
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;
@@ -246,7 +245,7 @@ abstract contract RealWiringFixture is Test {
             delayWindowM: 60
         });
         auction = new Auction(OWNER, GOV, IERC20(address(cdt)), acfg);
-        engine = new LiquidationEngine(OWNER, GOV, 1e16, 8 hours, CDT_DENOM);
+        engine = new LiquidationEngine(OWNER, GOV, 8 hours, CDT_DENOM);
 
         LtvDisco.Config memory dcfg = LtvDisco.Config({
             minimumDeposit: 0,

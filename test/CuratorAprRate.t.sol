@@ -439,6 +439,9 @@ contract CuratorAprRateRegistryTest is Test {
         assertTrue(reg.inRedemptionSet(VAULT), "positive live exposure remains redeemable");
         assertEq(reg.redemptionBucketAum(0), 100e18, "sub-$5 exposure is retained in live AUM");
         assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "ineligible depth does not reset last");
+        // Q58-B negative control: a publication with no selected depth is not
+        // a discovery, so Cdp must not anchor on the seed.
+        assertFalse(reg.avoidanceRateDiscovered(), "Q58: ineligible depth is not a discovered rate");
     }
 
     /// @notice The vault that CROSSES the 9% boundary is filled PARTIALLY and its
@@ -464,6 +467,7 @@ contract CuratorAprRateRegistryTest is Test {
         assertFalse(reg.redemptionExposed(address(cdtVault)), "CDT vault is not exposed");
         assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "hold-last on the seed");
         assertEq(reg.avoidanceRate(), 1e16, "1% genesis pin (A11)");
+        assertFalse(reg.avoidanceRateDiscovered(), "Q58: hold-last on the seed is not a discovery");
     }
 
     /// @notice The genesis seed is a SEED, not a FLOOR: once a qualifying slice

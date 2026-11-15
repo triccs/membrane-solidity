@@ -579,7 +579,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         queue.initialize(address(engine));
         queue.addQueue(USDS, 3, 1_000_000e18, IERC20(address(usdsToken)));
         queue.addQueue(VOL90, 3, 1_000_000e18, IERC20(address(vol90Token)));
-        engine.initialize(address(cdp), address(0), address(cdp), address(queue), address(cdp), OWNER, address(0));
+        engine.initialize(address(cdp), address(0), address(cdp), address(queue), address(cdp), address(0));
         engine.setCdtToken(IERC20(address(cdt)));
         engine.setCollateralToken(USDS, IERC20(address(usdsToken)));
         engine.setCollateralToken(VOL90, IERC20(address(vol90Token)));

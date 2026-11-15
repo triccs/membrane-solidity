@@ -175,7 +175,6 @@ contract ContainmentChainRecallTest is RealWiringFixture {
             address(0), // feeExtractor
             address(0), // liqQueue
             address(cdp), // positionView — the REAL Cdp
-            address(0), // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

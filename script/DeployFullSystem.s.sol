@@ -203,7 +203,6 @@ contract DeployFullSystem is Script {
     uint256 internal constant AFFILIATE_FEE_MAX = 1e16;
     uint256 internal constant MAX_ADAPTIVE_RATE = 2e18;
     uint256 internal constant BORROW_LIMIT_PCT = 1e17;
-    uint256 internal constant LIQ_FEE = 1e16;
     uint256 internal constant LIQUIDATION_DELAY_S = 8 hours;
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
     uint256 internal constant LQ_MIN_BID = 5e18;
@@ -449,7 +448,6 @@ contract DeployFullSystem is Script {
         cp.debtContract = address(s.debt);
         cp.systemDiscounts = address(s.discounts); // wired (was address(0) in core)
         cp.oracle = address(s.oracle);
-        cp.liqFee = LIQ_FEE;
         cp.affiliateFeeMax = AFFILIATE_FEE_MAX;
         cp.debtMinimum = DEBT_MINIMUM;
         cp.liquidationStatLimit = 100;
@@ -491,7 +489,7 @@ contract DeployFullSystem is Script {
         s.liqQueue = new LiqQueue(owner, gov, IERC20(address(s.cdt)), qcfg, address(s.liqEscrow));
         s.liqEscrow.setQueue(address(s.liqQueue));
 
-        s.engine = new LiquidationEngine(owner, gov, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
+        s.engine = new LiquidationEngine(owner, gov, LIQUIDATION_DELAY_S, bytes32("CDT"));
         // 2026-08-12 liquidation-parameter study: $100 chunks are toxic at
         // small sizes (keeper no-show -> drift past the seize-all frontier).
         // $2,000 floor keeps every chunk worth servicing; the engine also
@@ -800,7 +798,6 @@ contract DeployFullSystem is Script {
                 address(s.cdp), // feeExtractor
                 address(s.liqQueue),
                 address(s.cdp), // positionView
-                owner, // protocolFeeRecipient
                 address(s.transmuter) // transmuterAssign
             );
         // AAW-R3: permissionless bootstrap calls all three organs as Disco.

@@ -101,7 +101,12 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///      `new LiquidationEngine(OWNER, GOV, 1e16, 8 hours, CDT_DENOM)`
     ///      (RealWiringFixture.sol:244) — `liqFee_ = 1e16`. NOTE: `_step9_feeTransfer`
     ///      reads the ENGINE's `liqFee`, not `Cdp.liqFee` (which is also 1e16).
-    uint256 internal constant ENGINE_LIQ_FEE = 1e16;
+    ///      Q89 merge (2026-11-15): PR #35 (Q58, owner 2026-11-09) deleted the
+    ///      protocol liquidation fee. The rate is 0 on the merged branch, so
+    ///      the protocol leg of every expectation below is exactly 0 and the
+    ///      protocol sink must receive nothing. The keeper-fee arithmetic is
+    ///      unchanged.
+    uint256 internal constant ENGINE_LIQ_FEE = 0;
 
     // ---- organs -----------------------------------------------------
     MembraneToken internal usdsToken;
@@ -215,7 +220,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
             address(cdp), // feeExtractor  <- real fee settlement
             address(queue), // liqQueue
             address(cdp), // positionView
-            PROTO, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

@@ -474,8 +474,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         ≤ MAX_AFFILIATE_FEE.
     uint256 public affiliateFeeMax;
 
-    /// @notice Liquidation-fee bp (DECIMAL_FRACTIONAL). Must be ≤ MAX_LIQ_FEE.
-    uint256 public liqFee;
+    // Q58 (owner 2026-11-09): `liqFee` / `cdp.liq_fee` DELETED — the protocol
+    // takes no liquidation fee. The Quint `config.liq_fee` mirror is fed 0.
 
     /// @notice Liquidation-stat ring buffer length cap.
     uint256 public liquidationStatLimit;
@@ -735,6 +735,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         lowest-bucket AUM-weighted rate (HP-35b).
     address public avoidanceRateSource;
 
+    /// @notice Q58-B (owner 2026-11-09): per-asset latch, set by the first
+    ///         adaptive-rate refresh after the wired source reports a
+    ///         DISCOVERED rate (`avoidanceRateDiscovered()`). That refresh
+    ///         jumps straight to the discovered rate instead of smoothing up
+    ///         from the genesis seed or the config fallback (board Q53: at
+    ///         k = 1/yr the seed stayed > 100 bp low for 149 days). Later
+    ///         refreshes smooth as before.
+    mapping(bytes32 => bool) public adaptiveRateAnchored;
+
     /// @notice R16 — SET-ONCE LiquidityStressController whose cumulative
     ///         surcharge index is charged on UNCOVERED principal at every
     ///         accrual (no segment-rate lag). `address(0)` = no surcharge.
@@ -841,7 +850,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error DebtCapExceeded();
     error AmountAboveDebt(uint256 amount, uint256 debt);
     error CollateralRateAssuranceFailed(bytes32 asset, uint256 expected, uint256 actual);
-    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
     error AffiliateFeeAboveCap(uint256 attempted, uint256 cap);
     error AffiliateLimitReached();
     error AffiliateFeeAboveMax(uint256 attempted, uint256 cap);
@@ -983,6 +991,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
     event AvoidanceRateSourceSet(address indexed source);
+    event AdaptiveRateAnchored(bytes32 indexed denom, uint256 rate);
     event StressControllerSet(address indexed controller);
     event StressSurchargeAccrued(uint256 indexed positionId, uint256 uncoveredPrincipal, uint256 surcharge);
     event SupplyCapVoterSet(address indexed voter);
@@ -1074,7 +1083,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         address debtContract;
         address systemDiscounts;
         address oracle;
-        uint256 liqFee;
         uint256 affiliateFeeMax;
         uint256 debtMinimum;
         uint256 liquidationStatLimit;
@@ -1084,9 +1092,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     constructor(ConstructorParams memory p) {
         _initAccessControl(p.owner, p.governance);
-        if (p.liqFee > MembraneConstants.MAX_LIQ_FEE) {
-            revert LiqFeeAboveCap(p.liqFee, MembraneConstants.MAX_LIQ_FEE);
-        }
         if (p.affiliateFeeMax > MembraneConstants.MAX_AFFILIATE_FEE) {
             revert AffiliateFeeAboveCap(p.affiliateFeeMax, MembraneConstants.MAX_AFFILIATE_FEE);
         }
@@ -1094,7 +1099,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         debtContract = Debt(p.debtContract);
         systemDiscounts = SystemDiscounts(p.systemDiscounts);
         oracle = IOracleMin(p.oracle);
-        liqFee = p.liqFee;
         affiliateFeeMax = p.affiliateFeeMax;
         // Deploy default: 0 is the sentinel for "use the protocol default"
         // (MembraneDeploymentDefaults.DEBT_MINIMUM, ~$100 — sized above Ethereum
@@ -1115,7 +1119,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // this speed a 50% destination delta converges ~70% over a
             // year of continuous refreshes. Governance tunes via the
             // timelocked config-change path. Setting to zero disables
-            // smoothing (rate jumps direct to destination).
+            // smoothing (rate jumps direct to destination) — enforced in
+            // `CdpInternal.adaptiveSmoothRate` STEP 2a since Q58-A.
             adjustmentSpeed: MembraneConstants.DECIMAL_FRACTIONAL
         });
 
@@ -2048,6 +2053,56 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         shares = _increaseDebt(positionId, borrowAsset, amount, false, vault);
     }
 
+    /// @dev Q89 merge (2026-11-15): extracted verbatim from `_increaseDebt`
+    ///      STEP 9 (curator line, fresh-mint carry) to keep that function under
+    ///      the via-IR stack limit once `master`'s pre-op solvency pair shares
+    ///      its frame. Behaviour is unchanged: the minted CDT is already held
+    ///      by this contract when this runs.
+    function _routeInitialCarry(StoredPosition storage p, uint256 positionId, address carryVault, uint256 amount)
+        internal
+        returns (uint256 carryShares)
+    {
+        uint256 coverageBefore = _positionCoverage(p);
+        (uint256 retainedCdt, uint256 convertedCdt) =
+            ICuratorAllocatorCoverage(curatorAllocator).previewInitialCarrySplit(carryVault, amount);
+        if (retainedCdt > amount || convertedCdt != amount - retainedCdt) {
+            revert InvalidCarrySplit(retainedCdt, convertedCdt, amount);
+        }
+        IERC20 cdt = IERC20(address(debtContract.cdt()));
+        uint256 pairedAssets;
+        if (convertedCdt != 0) {
+            cdt.approve(address(transmuterForPeg), 0);
+            cdt.approve(address(transmuterForPeg), convertedCdt);
+            pairedAssets = ITransmuterCarryDraw(address(transmuterForPeg))
+                .drawCarryForVault(carryVault, convertedCdt);
+            cdt.approve(address(transmuterForPeg), 0);
+        }
+        if (retainedCdt != 0) Tokenfactory.send(cdt, carryVault, retainedCdt);
+        carryShares = ICuratorAllocatorCoverage(curatorAllocator).finalizeInitialCarryAllocation(
+            positionId, p.owner, carryVault, pairedAssets, retainedCdt, amount
+        );
+
+        // The new principal was borrowed and deployed in one frame, so
+        // it is eligible for zero interest from this borrow boundary.
+        // Add only the newly measured coverage; never retroactively
+        // grant old undeployed debt the free interval.
+        uint256 coverageAfter = _positionCoverage(p);
+        uint256 addedCoverage = coverageAfter > coverageBefore ? coverageAfter - coverageBefore : 0;
+        if (addedCoverage > amount) addedCoverage = amount;
+        uint256 nextCovered = p.coveredAtLastAccrual + addedCoverage;
+        p.coveredAtLastAccrual = nextCovered < coverageAfter ? nextCovered : coverageAfter;
+        emit InitialCarryAllocated(
+            p.owner,
+            positionId,
+            carryVault,
+            amount,
+            convertedCdt,
+            retainedCdt,
+            pairedAssets,
+            carryShares
+        );
+    }
+
     /// @notice Shared implementation for both `increaseDebt` overloads. The
     ///         3-arg external path calls it with `pegDebt=false`; the 4-arg
     ///         path forwards the caller's toggle. Variable-rate only.
@@ -2194,45 +2249,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             address mintTo = (pegDebt || carryVault != address(0)) ? address(this) : p.owner;
             debtContract.mintBorrow(mintTo, amount);
             if (carryVault != address(0)) {
-                uint256 coverageBefore = _positionCoverage(p);
-                (uint256 retainedCdt, uint256 convertedCdt) =
-                    ICuratorAllocatorCoverage(curatorAllocator).previewInitialCarrySplit(carryVault, amount);
-                if (retainedCdt > amount || convertedCdt != amount - retainedCdt) {
-                    revert InvalidCarrySplit(retainedCdt, convertedCdt, amount);
-                }
-                IERC20 cdt = IERC20(address(debtContract.cdt()));
-                uint256 pairedAssets;
-                if (convertedCdt != 0) {
-                    cdt.approve(address(transmuterForPeg), 0);
-                    cdt.approve(address(transmuterForPeg), convertedCdt);
-                    pairedAssets = ITransmuterCarryDraw(address(transmuterForPeg))
-                        .drawCarryForVault(carryVault, convertedCdt);
-                    cdt.approve(address(transmuterForPeg), 0);
-                }
-                if (retainedCdt != 0) Tokenfactory.send(cdt, carryVault, retainedCdt);
-                carryShares = ICuratorAllocatorCoverage(curatorAllocator).finalizeInitialCarryAllocation(
-                    positionId, p.owner, carryVault, pairedAssets, retainedCdt, amount
-                );
-
-                // The new principal was borrowed and deployed in one frame, so
-                // it is eligible for zero interest from this borrow boundary.
-                // Add only the newly measured coverage; never retroactively
-                // grant old undeployed debt the free interval.
-                uint256 coverageAfter = _positionCoverage(p);
-                uint256 addedCoverage = coverageAfter > coverageBefore ? coverageAfter - coverageBefore : 0;
-                if (addedCoverage > amount) addedCoverage = amount;
-                uint256 nextCovered = p.coveredAtLastAccrual + addedCoverage;
-                p.coveredAtLastAccrual = nextCovered < coverageAfter ? nextCovered : coverageAfter;
-                emit InitialCarryAllocated(
-                    p.owner,
-                    positionId,
-                    carryVault,
-                    amount,
-                    convertedCdt,
-                    retainedCdt,
-                    pairedAssets,
-                    carryShares
-                );
+                // Q89 merge: the carry branch (curator line) lives in
+                // `_routeInitialCarry`. Inline, it shared a frame with
+                // `master`'s pre-op solvency pair (STEP 0.5) and the via-IR
+                // stack overflowed by one slot. Body moved verbatim.
+                carryShares = _routeInitialCarry(p, positionId, carryVault, amount);
             } else if (pegDebt) {
                 // Approve the Transmuter to pull our freshly-minted CDT.
                 IERC20 cdt = IERC20(address(debtContract.cdt()));
@@ -5629,7 +5650,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         CdpInvariants.Config memory c;
         c.owner = owner;
         c.governance = governance;
-        c.liq_fee = liqFee;
+        c.liq_fee = 0; // Q58: protocol liquidation fee deleted (structurally zero)
         c.affiliate_fee_max = affiliateFeeMax;
         c.liquidation_stat_limit = liquidationStatLimit;
         // [/STEP 2]
@@ -6318,9 +6339,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          fallback `baseInterestRate` (pre-W3 state). A wired source
         //          that reverts propagates deliberately — no try/catch.]
         address src = avoidanceRateSource;
-        uint256 destination = src != address(0)
-            ? IAvoidanceRateSource(src).avoidanceRate()
-            : ratesConfig.baseInterestRate;
+        uint256 destination = ratesConfig.baseInterestRate;
+        bool anchorNow;
+        if (src != address(0)) {
+            destination = IAvoidanceRateSource(src).avoidanceRate();
+            // Q58-B launch anchor: the first refresh after discovery jumps
+            // to the discovered rate (bootstrap path, STEP 3).
+            anchorNow = !adaptiveRateAnchored[denom] && IAvoidanceRateSource(src).avoidanceRateDiscovered();
+        }
         // [/STEP 1]
 
         // [STEP 2: clamp destination into [min, max] before smoothing, as the
@@ -6337,7 +6363,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint64 lastTs = rateLastAccruedAt[denom];
         uint256 elapsed = lastTs == 0 ? 0 : (nowTs > lastTs ? nowTs - lastTs : 0);
         uint256 smoothed = CdpInternal.adaptiveSmoothRate(
-            currentAdaptiveRate[denom],
+            anchorNow ? 0 : currentAdaptiveRate[denom],
             destination,
             elapsed,
             ratesConfig.minAdaptiveRate,
@@ -6348,6 +6374,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         currentAdaptiveRate[denom] = smoothed;
         rateLastAccruedAt[denom] = nowTs;
+        if (anchorNow) {
+            adaptiveRateAnchored[denom] = true;
+            emit AdaptiveRateAnchored(denom, smoothed);
+        }
     }
 
     /// @notice Read the CDT credit price for the CPC controller.
@@ -6428,11 +6458,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // -----------------------------------------------------------------
 
     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
-        if (fieldId == bytes32("cdp.liq_fee")) {
-            uint256 v = abi.decode(newValue, (uint256));
-            if (v > MembraneConstants.MAX_LIQ_FEE) revert LiqFeeAboveCap(v, MembraneConstants.MAX_LIQ_FEE);
-            liqFee = v;
-        } else if (fieldId == bytes32("cdp.affiliate_fee_max")) {
+        if (fieldId == bytes32("cdp.affiliate_fee_max")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v > MembraneConstants.MAX_AFFILIATE_FEE) {
                 revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_AFFILIATE_FEE);

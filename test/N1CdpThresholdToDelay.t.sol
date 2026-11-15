@@ -93,7 +93,6 @@ contract N1CdpThresholdToDelayTest is RealWiringFixture {
             address(cdp), // feeExtractor
             address(q), // liqQueue
             address(cdp), // positionView
-            OWNER, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

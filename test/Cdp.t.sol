@@ -98,6 +98,9 @@ contract MockDiscoQueue is ILtvDiscoQueueAuction {
 contract MockAvoidanceRateSource {
     uint256 public rate;
     bool public shouldRevert;
+    /// @dev Q58: `true` by default so legacy tests behave as a source that
+    ///      has already discovered a market rate. Launch tests flip it off.
+    bool public discovered = true;
 
     function setRate(uint256 r) external {
         rate = r;
@@ -107,9 +110,18 @@ contract MockAvoidanceRateSource {
         shouldRevert = v;
     }
 
+    function setDiscovered(bool v) external {
+        discovered = v;
+    }
+
     function avoidanceRate() external view returns (uint256) {
         require(!shouldRevert, "avoidance source down");
         return rate;
+    }
+
+    function avoidanceRateDiscovered() external view returns (bool) {
+        require(!shouldRevert, "avoidance source down");
+        return discovered;
     }
 }
 
@@ -519,7 +531,6 @@ contract CdpTest is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(mockOracle);
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         // 1 wei = effectively no minimum (these tests use small debts). NOTE: 0
         // is now the sentinel for "use MembraneDeploymentDefaults.DEBT_MINIMUM"
@@ -648,15 +659,6 @@ contract CdpTest is Test {
     // -----------------------------------------------------------------
     // Constructor
     // -----------------------------------------------------------------
-
-    function test_Constructor_RejectsLiqFeeAboveCap() public {
-        Cdp.ConstructorParams memory badCp;
-        badCp.owner = OWNER;
-        badCp.governance = GOV;
-        badCp.liqFee = MembraneConstants.MAX_LIQ_FEE + 1;
-        vm.expectRevert();
-        new Cdp(badCp);
-    }
 
     function test_Constructor_RejectsAffiliateFeeAboveCap() public {
         Cdp.ConstructorParams memory badCp;
@@ -952,6 +954,137 @@ contract CdpTest is Test {
         vm.prank(LIQ);
         vm.expectRevert();
         cdp.increaseDebt(pid3, ATOM, 10e18);
+    }
+
+    // -----------------------------------------------------------------
+    // Q58 (owner 2026-11-09) — adaptive-rate k = 0 semantics + launch anchor
+    // -----------------------------------------------------------------
+
+    // REGRESSION (Q58-A, board Q53 "k = 0 mismatch"): the config comment says
+    // `cdp.adjustment_speed = 0` disables smoothing and the rate jumps straight
+    // to the destination. Pre-fix `adaptiveSmoothRate` STEP 2 FROZE the rate at
+    // k = 0, so a governance change that trusted the comment would have pinned
+    // the borrow rate forever. Attacker/victim direction: a frozen rate below
+    // the market rate subsidises borrowers out of lender yield (rate too LOW);
+    // a frozen rate above it overcharges borrowers (rate too HIGH). The test
+    // drives the destination BOTH ways and asserts exact equality each time.
+    function test_Q58_AdjustmentSpeedZero_JumpsToDestination() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(5e16);
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 5e16, "bootstrap at destination");
+
+        _executeAfterTimelock(bytes32("cdp.adjustment_speed"), abi.encode(uint256(0)));
+
+        // Destination UP: k = 0 must land exactly on it in one refresh.
+        src.setRate(3e17);
+        skip(1 hours);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 3e17, "k=0: rate == destination (up)");
+
+        // Destination DOWN, same block (dt = 0): still exact, no freeze.
+        src.setRate(2e16);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 2e16, "k=0: rate == destination (down, dt=0)");
+    }
+
+    // REGRESSION (Q58-B, board Q53 launch risk): before the source has
+    // DISCOVERED a market rate it reports its genesis seed. Pre-fix, the Cdp
+    // bootstrapped to that seed and then smoothed toward the first discovered
+    // rate at k = 1/yr — 149 days > 100 bp low in the Q53 replay. Post-fix the
+    // first refresh after discovery ANCHORS the rate to the discovered value;
+    // after that, ordinary smoothing applies (smoothing constants unchanged).
+    function test_Q58_FirstDiscoveredRate_AnchorsAdaptiveRate() public {
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(1e16); // genesis-like seed
+        src.setDiscovered(false);
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 1e16, "pre-discovery: follows the seed");
+
+        // Discovery: the source now reports a real market rate of 2.7 %.
+        skip(7 days);
+        src.setRate(27e15);
+        src.setDiscovered(true);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 27e15, "first discovered rate anchors exactly");
+
+        // After the anchor, smoothing is unchanged: a later jump is damped.
+        skip(1 days);
+        src.setRate(1e17);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        uint256 r = cdp.currentAdaptiveRate(ATOM);
+        assertGt(r, 27e15, "smoothing still moves toward destination");
+        assertLt(r, 1e17, "smoothing still damps after the anchor (k unchanged)");
+    }
+
+    // REGRESSION (Q58-B, unwired start): the Cdp may accrue on the config
+    // fallback (`baseInterestRate`, 5 %) before the source is wired. The first
+    // refresh after the wired source has discovered a rate must anchor to it,
+    // not smooth from the 5 % fallback.
+    function test_Q58_FallbackThenWiredDiscoveredSource_Anchors() public {
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 5e16, "unwired: config fallback");
+
+        MockAvoidanceRateSource src = new MockAvoidanceRateSource();
+        src.setRate(2e16); // discovered = true by default
+        vm.prank(OWNER);
+        cdp.setAvoidanceRateSource(address(src));
+
+        skip(1 days);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertEq(cdp.currentAdaptiveRate(ATOM), 2e16, "anchors to the discovered rate");
+    }
+
+    // CLASS DETECTOR (Q58, N1 artifact 2): every documented branch of
+    // `adaptiveSmoothRate` holds for ALL inputs, not one hand-picked case.
+    //  (a) k = 0  => result == clamp(destination)        (the Q58-A class)
+    //  (b) result always within [min, max]
+    //  (c) result never overshoots the destination (within clamps)
+    //  (d) k > 0, dt = 0, prior > 0 => result == clamp(prior)
+    function testFuzz_Q58_AdaptiveSmoothRate_DocumentedBranches(
+        uint96 cur,
+        uint96 dest,
+        uint32 dt,
+        uint96 lo,
+        uint96 hiRaw,
+        uint64 speed
+    ) public pure {
+        uint256 hi = uint256(hiRaw) < uint256(lo) ? uint256(lo) : uint256(hiRaw);
+        uint256 cDest = dest < lo ? lo : (dest > hi ? hi : dest);
+
+        uint256 r0 = CdpInternal.adaptiveSmoothRate(cur, dest, dt, lo, hi, 0);
+        assertEq(r0, cDest, "k=0 must jump to the clamped destination");
+
+        uint256 r = CdpInternal.adaptiveSmoothRate(cur, dest, dt, lo, hi, speed);
+        assertGe(r, lo, "below min clamp");
+        assertLe(r, hi, "above max clamp");
+        if (cur != 0 && speed != 0) {
+            uint256 cCur = cur < lo ? lo : (cur > hi ? hi : cur);
+            if (dt == 0) {
+                assertEq(r, cCur, "k>0, dt=0: no movement");
+            } else if (dest >= cur) {
+                assertLe(r, cDest < cCur ? cCur : cDest, "overshoot upward");
+            } else {
+                assertGe(r, cDest > cCur ? cCur : cDest, "overshoot downward");
+            }
+        }
     }
 
     // NOTE (2026-07-21, Stage 2 removal): the CPC under-peg rate-bump
@@ -2246,9 +2379,6 @@ contract CdpTest is Test {
     }
 
     function test_ApplyConfigChange_AllFields() public {
-        _executeAfterTimelock(bytes32("cdp.liq_fee"), abi.encode(uint256(2e16)));
-        assertEq(cdp.liqFee(), 2e16);
-
         _executeAfterTimelock(bytes32("cdp.affiliate_fee_max"), abi.encode(uint256(3e16)));
         assertEq(cdp.affiliateFeeMax(), 3e16);
 
@@ -2259,11 +2389,14 @@ contract CdpTest is Test {
         assertEq(cdp.liquidationStatLimit(), 50);
     }
 
-    function test_ApplyConfigChange_RejectAboveLiqFeeCap() public {
+    /// @notice Q58 (owner 2026-11-09): `cdp.liq_fee` is deleted. A request
+    ///         for it fails closed at execution, so no governance path can
+    ///         re-introduce a protocol liquidation fee on the Cdp.
+    function test_Q58_ApplyConfigChange_LiqFeeFieldDeleted() public {
         vm.prank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.liq_fee"), abi.encode(MembraneConstants.MAX_LIQ_FEE + 1));
+        cdp.requestConfigChange(bytes32("cdp.liq_fee"), abi.encode(uint256(2e16)));
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Cdp.UnknownConfigField.selector, bytes32("cdp.liq_fee")));
         cdp.executeConfigChange(bytes32("cdp.liq_fee"));
     }
 

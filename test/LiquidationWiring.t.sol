@@ -188,7 +188,6 @@ contract LiquidationWiringTest is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(oracle);
-        cp.liqFee = 0;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;
@@ -197,7 +196,7 @@ contract LiquidationWiringTest is Test {
         cdp = new Cdp(cp);
         require(address(cdp) == predictedCdp, "cdp prediction");
 
-        engine = new LiquidationEngine(OWNER, GOV, 0, 1, CDT_DENOM);
+        engine = new LiquidationEngine(OWNER, GOV, 1, CDT_DENOM);
         swapRouter = new LW_SwapRouter(cdt);
         // Real adapter: CDP -> adapter -> (V3) swapRouter -> CDT to CDP.
         adapter = new UniswapV3SellWallRouter(
@@ -248,7 +247,6 @@ contract LiquidationWiringTest is Test {
             address(cdp),   // feeExtractor
             address(0),     // liqQueue (skip queue  sell wall covers)
             address(cdp),   // positionView
-            PROTOCOL,       // protocolFeeRecipient
             address(0)      // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));
