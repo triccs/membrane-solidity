@@ -417,14 +417,17 @@ rows Q85.FD-1 and Q85.FD-2. Verbose spec: `verbose/01-credit-core.md` §2.A.3a, 
 `FLOOR_LOAN_GUARANTOR.md` carries a dated note: FG-9's "guarantors pay A − F" is superseded by the
 owner ruling of 2026-11-13, and who carries the pool shortfall is open (board Q81).
 
-## Floor-loan guarantor invariants (pre-code, 2026-11-09)
+## Floor-loan and guarantor rules (pre-code, 2026-11-09; revision 2 of 2026-11-12)
 
-`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the guarantor rules FG-1 … FG-11
-(owner instruction 2026-11-09, board Q58). Executable predicates:
-`contracts/invariants/FloorGuarantorInvariants.sol`; two-sided tests:
-`test/invariants/FloorGuarantorInvariants.t.sol`. No floor-loan code exists yet. Any floor,
-guarantor, bucket or auction code MUST satisfy every FG rule and call the predicates;
-a design that breaks one needs a new dated owner ruling first.
+`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the floor-loan and guarantor rules
+FG-1 … FG-15 (owner instruction 2026-11-09, board Q58; revision 2 applies the owner rulings
+of 2026-11-12, board Q75). It also holds the loss order before and after, the auction and
+quote rules, the fixed-rate loan terms, a constants audit and the open owner decisions
+D1–D5. Executable predicates: `contracts/invariants/FloorGuarantorInvariants.sol`;
+two-sided tests: `test/invariants/FloorGuarantorInvariants.t.sol` (18 tests). No floor-loan
+code exists yet. Any floor, guarantor, bucket, auction, quote or vault code MUST satisfy
+every FG rule and call the predicates; a design that breaks one needs a new dated owner
+ruling first.
 
 ## Open spec questions
 
