@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FloorGuarantorInvariants as FG} from "../../contracts/invariants/FloorGuarantorInvariants.sol";
 
 /// @notice Two-sided tests for the PRE-CODE floor-loan guarantor predicates
-///         (FG-1 … FG-18, W-3, M-6, A-4, `specs/FLOOR_LOAN_GUARANTOR.md` revision 4, board Q58, Q75, Q77 and Q81). Each
+///         (FG-1 … FG-26, W-3, W-6, M-6, A-4, `specs/FLOOR_LOAN_GUARANTOR.md` revision 5, board Q58, Q75, Q77, Q81 and Q86). Each
 ///         predicate is driven to TRUE on a compliant input and to FALSE on
 ///         the input an attacker or a careless builder would produce (N10).
 contract FloorGuarantorInvariantsTest is Test {
@@ -546,5 +546,253 @@ contract FloorGuarantorInvariantsTest is Test {
         assertFalse(FG.inv_called_auction(1000, 0, 86400, 1999e18, 2000e18, true), "order under the minimum");
         assertFalse(FG.inv_called_auction(1000, 0, 86400, 2000e18, 2000e18, false), "order not binding");
         assertFalse(FG.inv_called_auction(1000, 0, 86400, 0, 0, true), "empty order");
+    }
+    // =================================================================
+    // Revision 5 (board Q86, owner rulings 2026-11-15 14:34): the risk ladder
+    // =================================================================
+
+    function _arr(uint256 a, uint256 b, uint256 c) internal pure returns (uint256[] memory x) {
+        x = new uint256[](3);
+        x[0] = a;
+        x[1] = b;
+        x[2] = c;
+    }
+
+    // FG-19 (awaiting approval). Owner example: with a maximum LTV of 85 %,
+    // "45 % LTV" and "52.9 % of the LTV" are one vote. Direction: the share is
+    // stored rounded down (0.529), so the stake lands one rung lower than its
+    // owner said, or a stake names a rung above the asset's maximum LTV.
+    function test_FG19_LadderTranslation() public pure {
+        uint256 share = FG.shareOfRung(45, 85e16);
+        assertTrue(FG.inv_ladder_translation(45, share, 85e16), "45 % and 45/85 are the same rung");
+        assertEq(FG.rungOfShare(share, 85e16), 45);
+        assertFalse(FG.inv_ladder_translation(45, 529e15, 85e16), "0.529 x 85 % = 44.965 %: rung 44, not 45");
+        assertFalse(FG.inv_ladder_translation(86, FG.shareOfRung(86, 85e16), 85e16), "rung above the maximum LTV");
+        assertFalse(FG.inv_ladder_translation(0, 0, 85e16), "rung zero");
+        assertFalse(FG.inv_ladder_translation(45, share, 0), "no maximum LTV");
+    }
+
+    function testFuzz_FG19_TranslationRoundTrip(uint256 rung, uint256 maxLtv) public pure {
+        maxLtv = bound(maxLtv, 5e16, 96e16);
+        rung = bound(rung, 1, maxLtv / FG.RUNG_STEP);
+        uint256 share = FG.shareOfRung(rung, maxLtv);
+        assertEq(FG.rungOfShare(share, maxLtv), rung);
+        assertTrue(FG.inv_ladder_translation(rung, share, maxLtv));
+        // one wei less of share is the rung below whenever the product was exact
+        if (share > 0 && (share - 1) * maxLtv / 1e18 < rung * FG.RUNG_STEP) {
+            assertFalse(FG.inv_ladder_translation(rung, share - 1, maxLtv), "share rounded down");
+        }
+    }
+
+    // FG-19. Direction: the Disco reading moves and a LOCKED stake is moved
+    // with it (the loss points of a signed loan would move), or free stake
+    // pinned to a share is left on its old rung (its owner must then manage it).
+    function test_FG19_LadderPin() public pure {
+        uint256 share = FG.shareOfRung(45, 85e16);
+        // the maximum LTV glides from 85 % to 80 %: free stake reads rung 42, the lock stays on 45
+        assertEq(FG.rungOfShare(share, 80e16), 42);
+        assertTrue(FG.inv_ladder_pin(share, 80e16, 42, 45, 45));
+        assertFalse(FG.inv_ladder_pin(share, 80e16, 42, 45, 42), "a locked stake moved with the Disco reading");
+        assertFalse(FG.inv_ladder_pin(share, 80e16, 45, 45, 45), "free stake did not follow the maximum LTV");
+        // up to 90 %: rung 47
+        assertTrue(FG.inv_ladder_pin(share, 90e16, 47, 45, 45));
+    }
+
+    function testFuzz_FG19_PinMovesAtMostFiveRungsPerGlide(uint256 rung, uint256 maxLtv, bool up) public pure {
+        maxLtv = bound(maxLtv, 10e16, 90e16);
+        rung = bound(rung, 1, maxLtv / FG.RUNG_STEP);
+        uint256 share = FG.shareOfRung(rung, maxLtv);
+        uint256 next = up ? maxLtv + 5e16 : maxLtv - 5e16; // PR #40: at most 5 pp per 14 days
+        uint256 after_ = FG.rungOfShare(share, next);
+        uint256 moved = after_ > rung ? after_ - rung : rung - after_;
+        assertLe(moved, 5, "a share-pinned stake moves at most 5 rungs per glide period");
+    }
+
+    // FG-20 (awaiting approval). Loan: debt 45,000 against a start value of
+    // 100,000 (45 % LTV), 8 % for 6 months: owed 46,800. It needs 1,000 of
+    // cover in each of rungs 1 to 46 and 800 in rung 47. Direction: a rung is
+    // left short (the loan opens with a hole that only a tranche can pay), or
+    // a reckless seller leaves the deep rungs empty.
+    function test_FG20_BandCover() public pure {
+        assertEq(FG.bandCover(1, 100_000e18, 46_800e18), 1_000e18);
+        assertEq(FG.bandCover(46, 100_000e18, 46_800e18), 1_000e18);
+        assertEq(FG.bandCover(47, 100_000e18, 46_800e18), 800e18);
+        assertEq(FG.bandCover(48, 100_000e18, 46_800e18), 0);
+        assertEq(FG.bandCover(0, 100_000e18, 46_800e18), 0);
+    }
+
+    function test_FG20_LadderCoverWhole() public pure {
+        uint256[] memory c = new uint256[](47);
+        for (uint256 i = 0; i < 46; ++i) {
+            c[i] = 1_000e18;
+        }
+        c[46] = 800e18;
+        assertTrue(FG.inv_ladder_cover_whole(c, 100_000e18, 46_800e18));
+        c[0] = 0;
+        assertFalse(FG.inv_ladder_cover_whole(c, 100_000e18, 46_800e18), "the deepest rung is empty");
+        c[0] = 1_000e18;
+        c[46] = 799e18;
+        assertFalse(FG.inv_ladder_cover_whole(c, 100_000e18, 46_800e18), "the top rung is short");
+        c[46] = 800e18;
+        c[10] = 2_000e18;
+        c[11] = 0;
+        assertFalse(FG.inv_ladder_cover_whole(c, 100_000e18, 46_800e18), "the sum is right but one rung is empty");
+        uint256[] memory d = new uint256[](25);
+        for (uint256 i = 0; i < 25; ++i) {
+            d[i] = 1_000e18;
+        }
+        assertFalse(FG.inv_ladder_cover_whole(d, 100_000e18, 46_800e18), "only the rungs below a 75 % fall are covered");
+    }
+
+    function testFuzz_FG20_BandsSumToOwed(uint256 startValue, uint256 ltv, uint256 rateTime) public pure {
+        startValue = bound(startValue, 1e18, 1e30);
+        ltv = bound(ltv, 1e16, 90e16);
+        rateTime = bound(rateTime, 0, 1e18); // F x T up to 100 %
+        uint256 debt = startValue * ltv / 1e18;
+        uint256 owed = debt + debt * rateTime / 1e18;
+        uint256 sum;
+        for (uint256 k = 1; k <= 200; ++k) {
+            sum += FG.bandCover(k, startValue, owed);
+        }
+        assertEq(sum, owed, "the bands of a loan sum to its maximum shortfall");
+    }
+
+    // FG-21 (owner 2026-11-15). Direction: a guarantor leaves when it is
+    // going to lose money (board Q81: stayers lost up to 9.4 x their share).
+    function test_FG21_PositionLockedUntilSettle() public pure {
+        assertTrue(FG.inv_position_locked_until_settle(false, 0));
+        assertTrue(FG.inv_position_locked_until_settle(true, 500));
+        assertFalse(FG.inv_position_locked_until_settle(false, 1), "stake left before the loan settled");
+    }
+
+    // FG-22 (owner 2026-11-15). Direction: the premium is paid out at the
+    // fill and the staker has been paid before the loss is known, or held
+    // revenue is paid out although the position still owed a loss.
+    function test_FG22_HeldRevenue() public pure {
+        assertTrue(FG.inv_held_revenue(false, 100, 0, 0));
+        assertFalse(FG.inv_held_revenue(false, 100, 0, 1), "paid before settlement");
+        assertTrue(FG.inv_held_revenue(true, 100, 0, 100), "no loss: all of it is paid");
+        assertTrue(FG.inv_held_revenue(true, 100, 60, 40), "the loss is taken from held revenue first");
+        assertFalse(FG.inv_held_revenue(true, 100, 60, 100), "paid in full although it owed a loss");
+        assertFalse(FG.inv_held_revenue(true, 100, 101, 0), "held revenue paid more loss than it held");
+    }
+
+    // FG-23. Three rungs of one loan, highest first, band 1,000 each.
+    // Direction: a deeper rung is charged while a higher rung still holds
+    // value, or the loss is not conserved.
+    function test_FG23_LadderWalk_NoSlash() public pure {
+        uint256[] memory band = _arr(1_000, 1_000, 1_000);
+        // no slash: both walks agree
+        assertTrue(FG.inv_ladder_walk(1_500, band, band, _arr(1_000, 500, 0), 0, true));
+        assertTrue(FG.inv_ladder_walk(1_500, band, band, _arr(1_000, 500, 0), 0, false));
+        assertFalse(FG.inv_ladder_walk(1_500, band, band, _arr(500, 500, 500), 0, true), "pro rata: the deep rung paid first loss");
+        assertFalse(FG.inv_ladder_walk(1_500, band, band, _arr(1_000, 400, 0), 0, true), "100 unpaid and not sent to the sink");
+        assertFalse(FG.inv_ladder_walk(1_500, band, band, _arr(1_000, 400, 0), 99, true), "sink under-reported");
+        assertTrue(FG.inv_ladder_walk(3_500, band, band, _arr(1_000, 1_000, 1_000), 500, true), "beyond every rung: the sink");
+    }
+
+    // A 25 % junior slash cut every rung's stake to 750 before settlement.
+    function test_FG23_LadderWalk_AfterSlash() public pure {
+        uint256[] memory band = _arr(1_000, 1_000, 1_000);
+        uint256[] memory avail = _arr(750, 750, 750);
+        // walk-down (awaiting approval): the next rung pays what the slashed rung cannot. Nothing reaches the sink.
+        assertTrue(FG.inv_ladder_walk(1_500, avail, band, _arr(750, 750, 0), 0, true));
+        assertFalse(FG.inv_ladder_walk(1_500, avail, band, _arr(750, 500, 0), 250, true), "walk-down: gap sent to the sink while a rung held value");
+        // band walk: each rung pays at most its own band. 250 of the first band reaches the sink.
+        assertTrue(FG.inv_ladder_walk(1_500, avail, band, _arr(750, 500, 0), 250, false));
+        assertFalse(FG.inv_ladder_walk(1_500, avail, band, _arr(750, 750, 0), 0, false), "band walk: a rung paid another rung's band");
+        // the whole loan is lost: both walks leave the slashed quarter for the sink
+        assertTrue(FG.inv_ladder_walk(3_000, avail, band, _arr(750, 750, 750), 750, true));
+        assertTrue(FG.inv_ladder_walk(3_000, avail, band, _arr(750, 750, 750), 750, false));
+        assertFalse(FG.inv_ladder_walk(3_000, avail, _arr(1_000, 1_000, 1_000), new uint256[](2), 750, true), "length mismatch");
+    }
+
+    function testFuzz_FG23_WalkConserves(uint64 shortfall, uint64 a0, uint64 a1, uint64 a2) public pure {
+        uint256[] memory band = _arr(uint256(a0) + 5, uint256(a1) + 5, uint256(a2) + 5);
+        uint256[] memory avail = _arr(a0, a1, a2);
+        uint256[] memory paid = new uint256[](3);
+        uint256 rem = shortfall;
+        for (uint256 i = 0; i < 3; ++i) {
+            paid[i] = rem < avail[i] ? rem : avail[i];
+            rem -= paid[i];
+        }
+        assertTrue(FG.inv_ladder_walk(shortfall, avail, band, paid, rem, true));
+        assertEq(paid[0] + paid[1] + paid[2] + rem, shortfall);
+        if (paid[2] > 0) {
+            paid[2] -= 1;
+            assertFalse(FG.inv_ladder_walk(shortfall, avail, band, paid, rem, true), "one wei lost");
+        }
+    }
+
+    // FG-24 (owner). Direction: the gap of a floor loan goes through
+    // `Cdp.recordPendingBadDebt`, which drains the reserve and sells Disco
+    // MBRN before any tranche (Cdp.sol:2934-2987 at bc943889), or senior pays
+    // while junior still has capital.
+    function test_FG24_Sink() public pure {
+        assertTrue(FG.inv_sink(100, 1_000, 100, 1_000, 0, 0, 0, 0, 0));
+        assertTrue(FG.inv_sink(1_500, 1_000, 1_000, 1_000, 500, 0, 0, 0, 0), "junior first, then senior");
+        assertTrue(FG.inv_sink(2_500, 1_000, 1_000, 1_000, 1_000, 500, 0, 0, 0), "the rest is the senior haircut hole");
+        assertFalse(FG.inv_sink(100, 1_000, 0, 1_000, 100, 0, 0, 0, 0), "senior paid before junior");
+        assertFalse(FG.inv_sink(100, 1_000, 60, 1_000, 0, 0, 40, 0, 0), "the reserve paid a floor gap");
+        assertFalse(FG.inv_sink(100, 1_000, 60, 1_000, 0, 0, 0, 40, 0), "Disco revenue paid a floor gap");
+        assertFalse(FG.inv_sink(100, 1_000, 100, 1_000, 0, 0, 0, 0, 1), "Disco MBRN was sold for a floor gap");
+        assertFalse(FG.inv_sink(2_500, 1_000, 1_000, 1_000, 1_000, 0, 0, 0, 0), "500 has no payer");
+    }
+
+    // FG-25 (awaiting approval). Direction: the seller keeps the held
+    // revenue and passes only the liability; a slashed position is sold to an
+    // empty shell so that nobody tops it up; stake leaves the tranche.
+    function test_FG25_PositionTransfer() public pure {
+        assertTrue(FG.inv_position_transfer(1_000, 1_000, 30, 30, 1_000, 0, 0));
+        assertFalse(FG.inv_position_transfer(1_000, 900, 30, 30, 1_000, 0, 0), "the lock shrank in the transfer");
+        assertFalse(FG.inv_position_transfer(1_000, 1_000, 30, 0, 1_000, 0, 0), "held revenue did not move with the stake");
+        assertFalse(FG.inv_position_transfer(1_000, 1_000, 30, 30, 1_000, 30, 0), "the seller kept a claim");
+        assertFalse(FG.inv_position_transfer(1_000, 1_000, 30, 30, 750, 0, 0), "a slashed position was passed on without a top-up");
+        assertFalse(FG.inv_position_transfer(1_000, 1_000, 30, 30, 1_000, 0, 1), "stake left the tranche");
+    }
+
+    // FG-9 revision 5 (owner 2026-11-15): "fixed 5, floating 4: four fifths
+    // to the pool, one fifth to guarantors". Direction: the pool is paid first
+    // and guarantors last (PR #39 as built), or guarantors are paid although
+    // floating is above fixed.
+    function test_FG9_ProRataOnEachPayment() public pure {
+        assertTrue(FG.inv_rate_leg_pro_rata(100, 5, 4, 80, 20));
+        assertFalse(FG.inv_rate_leg_pro_rata(100, 5, 4, 100, 0), "pool first: guarantors got nothing of a partial payment");
+        assertFalse(FG.inv_rate_leg_pro_rata(100, 5, 4, 79, 21), "one more to guarantors");
+        assertTrue(FG.inv_rate_leg_pro_rata(100, 4, 5, 100, 0), "floating above fixed: all to the pool");
+        assertFalse(FG.inv_rate_leg_pro_rata(100, 4, 5, 99, 1), "guarantors paid while lenders are short");
+        assertTrue(FG.inv_rate_leg_pro_rata(100, 0, 0, 100, 0), "nothing accrued at a fixed rate");
+        assertFalse(FG.inv_rate_leg_pro_rata(100, 5, 4, 80, 19), "the payment is not conserved");
+    }
+
+    function testFuzz_FG9_ProRataConserves(uint96 payment, uint96 fixedAcc, uint96 floatAcc) public pure {
+        uint256 g = (fixedAcc == 0 || floatAcc >= fixedAcc) ? 0 : uint256(payment) * (uint256(fixedAcc) - floatAcc) / fixedAcc;
+        assertTrue(FG.inv_rate_leg_pro_rata(payment, fixedAcc, floatAcc, uint256(payment) - g, g));
+        assertLe(g, payment);
+    }
+
+    // FG-26 (awaiting approval). Direction: a rate taker keeps its margin
+    // while lenders are short, or pays beyond the margin it locked.
+    function test_FG26_RateTaker() public pure {
+        assertTrue(FG.inv_rate_taker(30, 100, 30, 0));
+        assertTrue(FG.inv_rate_taker(130, 100, 100, 30), "beyond the margin lenders carry the rest");
+        assertFalse(FG.inv_rate_taker(30, 100, 0, 30), "the taker kept its margin and lenders were short");
+        assertFalse(FG.inv_rate_taker(130, 100, 130, 0), "the taker paid more than it locked");
+        assertTrue(FG.inv_rate_taker(0, 100, 0, 0));
+    }
+
+    // W-6 revision 5 and the Transmuter fix (owner 2026-11-15). Direction: a
+    // junior depositor executes one exit intent and exits at once for ever
+    // after (defect R25, confirmed by execution on master 82d6ba69), or files
+    // a new intent every two days so that one is always live.
+    function test_W6_ExitRight() public pure {
+        uint64 unlock = 14 days;
+        uint64 expire = 16 days;
+        assertTrue(FG.inv_exit_right(15 days, unlock, expire, 1_000, 1_000, 1));
+        assertTrue(FG.inv_exit_right(200 days, unlock, expire, 1_000, 0, 1), "nothing consumed");
+        assertFalse(FG.inv_exit_right(200 days, unlock, expire, 1_000, 1, 1), "a banked budget was used 184 days after its window");
+        assertFalse(FG.inv_exit_right(13 days, unlock, expire, 1_000, 1, 1), "exit before the notice ended");
+        assertFalse(FG.inv_exit_right(15 days, unlock, expire, 1_000, 1_001, 1), "more than was requested");
+        assertFalse(FG.inv_exit_right(15 days, unlock, expire, 1_000, 500, 2), "two live rights for one holder, asset and seat");
     }
 }

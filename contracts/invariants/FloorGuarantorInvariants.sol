@@ -56,6 +56,19 @@ pragma solidity ^0.8.24;
 ///         - FG-16 inv_tail_escrow_conserves              : cheap | revert
 ///         - FG-17 inv_tail_bound                         : cheap | revert
 ///         - W-3   inv_wrapper_hard_locks                 : cheap | revert
+///
+///         Revision 5 (owner rulings 2026-11-15 14:34, board Q86): the risk
+///         ladder. See the block at the end of this library.
+///         - FG-19 inv_ladder_translation, inv_ladder_pin : cheap | revert
+///         - FG-20 inv_ladder_cover_whole                 : O(rungs of the loan) | revert
+///         - FG-21 inv_position_locked_until_settle       : cheap | revert
+///         - FG-22 inv_held_revenue                       : cheap | revert
+///         - FG-23 inv_ladder_walk                        : O(rungs of the loan) | revert
+///         - FG-24 inv_sink                               : cheap | revert
+///         - FG-25 inv_position_transfer                  : cheap | revert
+///         - FG-9  inv_rate_leg_pro_rata                  : cheap | revert
+///         - FG-26 inv_rate_taker                         : cheap | revert
+///         - W-6   inv_exit_right                         : cheap | revert
 library FloorGuarantorInvariants {
     // -----------------------------------------------------------------
     // FG-10 launch terms (owner, board Q42 / design §3). Changing any of
@@ -577,5 +590,242 @@ library FloorGuarantorInvariants {
     ) internal pure returns (bool) {
         if (!callerOrderBinding || callerOrder < minOrder || callerOrder == 0) return false;
         return lastCalledTs == 0 || nowTs >= lastCalledTs + minInterval;
+    }
+    // =================================================================
+    // Revision 5 (2026-11-15, board Q86). Owner rulings of 2026-11-15 14:34:
+    // lock the capital that backs a loan; hold its revenue to the end of the
+    // period; a Disco-like risk ladder in the place of first-loss, backers
+    // and the tail book; an uncovered tail never reaches the Disco MBRN
+    // flow; fixed-over-floating interest is split pro rata on each payment.
+    // FG-19, FG-20, FG-23 (walk-down), FG-25 and FG-26 AWAIT OWNER APPROVAL
+    // in their details. See `specs/FLOOR_LOAN_GUARANTOR.md` revision 5.
+    // =================================================================
+
+    /// @notice One rung = one band of 1 % of the collateral value at
+    ///         origination (the Disco slot step).
+    uint256 internal constant RUNG_STEP = 1e16;
+
+    /// @notice FG-19: the rung of a stake that states a share of the asset's
+    ///         maximum LTV. `rung = floor(share * maxLtv / RUNG_STEP)`.
+    function rungOfShare(uint256 shareWad, uint256 maxLtvWad) internal pure returns (uint256) {
+        return (shareWad * maxLtvWad / WAD) / RUNG_STEP;
+    }
+
+    /// @notice FG-19: the share to store for a stake that names rung `rung`
+    ///         while the maximum LTV is `maxLtvWad`. Rounded up, so that
+    ///         `rungOfShare(shareOfRung(k, m), m) == k`.
+    function shareOfRung(uint256 rung, uint256 maxLtvWad) internal pure returns (uint256) {
+        uint256 num = rung * RUNG_STEP * WAD;
+        return num == 0 ? 0 : (num - 1) / maxLtvWad + 1;
+    }
+
+    /// @notice FG-19 (AWAITING OWNER APPROVAL): the two ways to state a rung
+    ///         map to the same rung at the statement. A stake stated as the
+    ///         floor LTV `rung * RUNG_STEP` and a stake stated as
+    ///         `shareWad` of `maxLtvWad` are on the same rung, and the rung
+    ///         is not above the maximum LTV.
+    function inv_ladder_translation(uint256 rung, uint256 shareWad, uint256 maxLtvWad) internal pure returns (bool) {
+        if (rung == 0 || maxLtvWad == 0 || shareWad > WAD) return false;
+        if (rung * RUNG_STEP > maxLtvWad) return false;
+        return rungOfShare(shareWad, maxLtvWad) == rung;
+    }
+
+    /// @notice FG-19: free stake pinned to a share follows the maximum LTV;
+    ///         locked stake never moves. `lockedRungBefore/After` is the
+    ///         rung of a lock, `freeRungAfter` the rung read for free stake.
+    function inv_ladder_pin(
+        uint256 shareWad,
+        uint256 maxLtvAfterWad,
+        uint256 freeRungAfter,
+        uint256 lockedRungBefore,
+        uint256 lockedRungAfter
+    ) internal pure returns (bool) {
+        if (lockedRungAfter != lockedRungBefore) return false;
+        return freeRungAfter == rungOfShare(shareWad, maxLtvAfterWad);
+    }
+
+    /// @notice FG-20: the cover that rung `rung` owes to a loan with start
+    ///         value `startValue` (collateral value at origination) and
+    ///         `owed = debt * (1 + F * T)`. The band is
+    ///         `((rung - 1) %, rung %]` of the start value, cut at `owed`.
+    function bandCover(uint256 rung, uint256 startValue, uint256 owed) internal pure returns (uint256) {
+        if (rung == 0) return 0;
+        uint256 top = rung * RUNG_STEP * startValue / WAD;
+        uint256 bot = (rung - 1) * RUNG_STEP * startValue / WAD;
+        if (top > owed) top = owed;
+        if (bot > owed) bot = owed;
+        return top - bot;
+    }
+
+    /// @notice FG-20 (AWAITING OWNER APPROVAL): the attachment rule of the
+    ///         ladder. A fill is whole only if every rung from 1 up to the
+    ///         loan's top band holds exactly its band, in held premium plus
+    ///         locked stake. `coverByRung[i]` is rung `i + 1`. The sum is the
+    ///         maximum shortfall. No rung above the top band is charged.
+    function inv_ladder_cover_whole(uint256[] memory coverByRung, uint256 startValue, uint256 owed)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 sum;
+        for (uint256 i = 0; i < coverByRung.length; ++i) {
+            if (coverByRung[i] != bandCover(i + 1, startValue, owed)) return false;
+            sum += coverByRung[i];
+        }
+        return sum == owed;
+    }
+
+    /// @notice FG-21 (owner 2026-11-15): stake that backs a loan is locked
+    ///         until that loan settles. `leftBeforeSettle` is any value of
+    ///         the position that left the tranche, moved seat, was drawn as
+    ///         a LiqQueue bid or was locked a second time before settlement.
+    function inv_position_locked_until_settle(bool settled, uint256 leftBeforeSettle) internal pure returns (bool) {
+        return settled || leftBeforeSettle == 0;
+    }
+
+    /// @notice FG-22 (owner 2026-11-15): the revenue of a position (its ask
+    ///         and its share of the rate excess) is held until the loan
+    ///         settles. It pays that position's own loss first. Nothing is
+    ///         paid out before settlement, and the pay-out plus the loss it
+    ///         paid equals what was held.
+    function inv_held_revenue(bool settled, uint256 held, uint256 lossPaidFromHeld, uint256 paidOut)
+        internal
+        pure
+        returns (bool)
+    {
+        if (!settled) return paidOut == 0 && lossPaidFromHeld == 0;
+        return lossPaidFromHeld <= held && paidOut == held - lossPaidFromHeld;
+    }
+
+    /// @notice FG-23: the loss walk of one loan. Index 0 is the HIGHEST rung
+    ///         of the loan (the first loss). `avail[i]` is what the rung
+    ///         holds for this loan at settlement: held revenue plus locked
+    ///         stake at its value now. `band[i]` is the rung's band cover at
+    ///         the fill.
+    ///         `walkDown == true` (AWAITING OWNER APPROVAL, board Q86 D5): a
+    ///         rung pays `min(remaining, avail)`, so a deeper rung pays for a
+    ///         higher rung that a slash cut, as a Disco slash walks the slots.
+    ///         `walkDown == false`: a rung pays at most its own band.
+    ///         What no rung paid goes to the sink (FG-24). The amounts sum to
+    ///         the shortfall, and no rung pays while a higher rung still
+    ///         holds value it must pay.
+    function inv_ladder_walk(
+        uint256 shortfall,
+        uint256[] memory avail,
+        uint256[] memory band,
+        uint256[] memory paid,
+        uint256 sinkPaid,
+        bool walkDown
+    ) internal pure returns (bool) {
+        if (avail.length != band.length || avail.length != paid.length) return false;
+        uint256 remaining = shortfall;
+        uint256 carried; // loss a band could not pay (band walk only)
+        for (uint256 i = 0; i < avail.length; ++i) {
+            uint256 due;
+            if (walkDown) {
+                due = remaining < avail[i] ? remaining : avail[i];
+                remaining -= due;
+            } else {
+                uint256 inBand = remaining < band[i] ? remaining : band[i];
+                due = inBand < avail[i] ? inBand : avail[i];
+                carried += inBand - due;
+                remaining -= inBand;
+            }
+            if (paid[i] != due) return false;
+        }
+        return sinkPaid == remaining + carried;
+    }
+
+    /// @notice FG-24 (owner 2026-11-12 20:19 and 2026-11-15): what the rungs
+    ///         of a loan cannot pay goes to the asset's junior tranche, then
+    ///         its senior tranche, through the Cdp floor entry. It never
+    ///         reaches the reserve, Disco revenue or the Disco MBRN auction.
+    function inv_sink(
+        uint256 gap,
+        uint256 juniorCapital,
+        uint256 juniorPaid,
+        uint256 seniorCapital,
+        uint256 seniorPaid,
+        uint256 seniorHaircut,
+        uint256 reservePaid,
+        uint256 discoRevenuePaid,
+        uint256 discoMbrnSold
+    ) internal pure returns (bool) {
+        if (reservePaid != 0 || discoRevenuePaid != 0 || discoMbrnSold != 0) return false;
+        uint256 j = gap < juniorCapital ? gap : juniorCapital;
+        if (juniorPaid != j) return false;
+        uint256 rest = gap - j;
+        uint256 s = rest < seniorCapital ? rest : seniorCapital;
+        if (seniorPaid != s) return false;
+        return seniorHaircut == rest - s;
+    }
+
+    /// @notice FG-25 (AWAITING OWNER APPROVAL): a locked position changes
+    ///         owner whole. The lock, the held revenue and the stake move
+    ///         together. The stake is worth at least the lock at the
+    ///         transfer (a seller whose stake was slashed tops it up first).
+    ///         The seller keeps no claim, and nothing leaves the tranche.
+    function inv_position_transfer(
+        uint256 lockBefore,
+        uint256 lockAfter,
+        uint256 heldBefore,
+        uint256 heldAfter,
+        uint256 stakeValueMoved,
+        uint256 sellerClaimAfter,
+        uint256 leftTranche
+    ) internal pure returns (bool) {
+        if (lockAfter != lockBefore || heldAfter != heldBefore) return false;
+        if (sellerClaimAfter != 0 || leftTranche != 0) return false;
+        return stakeValueMoved >= lockBefore;
+    }
+
+    /// @notice FG-9 (revision 5, owner 2026-11-15): "fixed 5, floating 4:
+    ///         four fifths to the pool, one fifth to guarantors", on EACH
+    ///         interest payment. With fixed at or under floating the whole
+    ///         payment goes to the pool. Rounding favours the pool. The
+    ///         positions of the loan never pay.
+    function inv_rate_leg_pro_rata(
+        uint256 payment,
+        uint256 fixedAccrued,
+        uint256 floatingAccrued,
+        uint256 lenderReceived,
+        uint256 guarantorReceived
+    ) internal pure returns (bool) {
+        if (lenderReceived + guarantorReceived != payment) return false;
+        if (fixedAccrued == 0 || floatingAccrued >= fixedAccrued) return guarantorReceived == 0;
+        return guarantorReceived == payment * (fixedAccrued - floatingAccrued) / fixedAccrued;
+    }
+
+    /// @notice FG-26 (AWAITING OWNER APPROVAL): a rate taker with a locked
+    ///         margin. On a day with a shortfall (floating above fixed) the
+    ///         taker tops lenders up by `min(shortfall, marginLeft)`, where
+    ///         `marginLeft` counts the margin and what the taker has earned
+    ///         on this loan so far. Lenders carry only what is beyond it.
+    function inv_rate_taker(uint256 shortfall, uint256 marginLeft, uint256 topUp, uint256 lenderCarried)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 due = shortfall < marginLeft ? shortfall : marginLeft;
+        return topUp == due && lenderCarried == shortfall - due;
+    }
+
+    /// @notice W-6 (revision 5) and the Transmuter exit-intent fix (owner
+    ///         2026-11-15: "all our unstaking is supposed to have a 2-day
+    ///         expiry"). An exit right is consumed only inside its window,
+    ///         only up to the amount that was requested, and only one right
+    ///         is live for a holder, asset and seat.
+    function inv_exit_right(
+        uint64 nowTs,
+        uint64 unlockTs,
+        uint64 expireTs,
+        uint256 requested,
+        uint256 consumedAfter,
+        uint256 liveRightsForKey
+    ) internal pure returns (bool) {
+        if (liveRightsForKey > 1) return false;
+        if (consumedAfter == 0) return true;
+        if (nowTs < unlockTs || nowTs > expireTs) return false;
+        return consumedAfter <= requested;
     }
 }
