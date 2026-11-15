@@ -196,11 +196,15 @@ BORROWING position is always custody-isolated. Consumed only by
 | `firstDenomOfToken` | `mapping(address ⇒ bytes32)` | empty | Cdp.sol:489 (2026-09-19). The FIRST denom ever wired for a token, set once on that token's first wire and never cleared or overwritten. Read only by `setAssetToken` and gates the AUTONOMOUS caller (`msg.sender==ltvDisco`) alone: if already non-zero, the call reverts `AutonomousSegmentNotAllowed(token, existingDenom)` (Cdp.sol:817, checked Cdp.sol:1089-1092) BEFORE the segment check — BA-7 may list a token only while it has NO segment at all; adding a segment to an already-listed token is OWNER-only (or, once built, a Disco cap vote; see `specs/AUTONOMOUS_COLLATERAL.md` §12.1). |
 | `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21; `acquisitionBumpRate` removed 2026-07-21 — HP-22.) |
 | `avoidanceRateSource` | `address` | `address(0)` | Cdp.sol. SET-ONCE seam feeding the adaptive-rate destination (avoidance rate, HP-35). Unwired ⇒ destination falls back to `baseInterestRate`. |
-| `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
+| `currentAdaptiveRate` | `uint256` | `0` | [changed 2026-11-13 — Q85 / R58] The ONE smoothed floating borrow rate (WAD/yr), written by `_refreshAdaptiveRate` at the start of every accrual. Was `mapping(bytes32 ⇒ uint256)` (one entry per collateral asset; every entry read the same destination). Every floating position pays this rate from one refresh until the next. |
+| `rateIndex` | `uint192` | `0` | [new 2026-11-13 — Q85 / R58] Cumulative floating-rate index `∫ currentAdaptiveRate dt` in (annual-rate WAD × seconds). `_refreshAdaptiveRate` adds `old rate × elapsed` BEFORE it moves the rate. Monotone, no division. Packed with `rateLastAccruedAt`. |
+| `adaptiveRateAnchored` | `bool` | `false` | [changed 2026-11-13] Q58-B launch latch, one value (was per asset). |
+| `fixedRateModule` | `address` | `address(0)` | [new 2026-11-13 — Q85, PORT-ONLY] SET-ONCE fixed-rate (floor-loan) module: sole caller of `increaseDebtFixed` / `convertFixedToVariable`, receiver of the fixed-over-floating interest excess. Zero ⇒ both mutators revert. |
+| `_fixedRateGap` | `mapping(uint256 ⇒ FixedRateGap{uint128 fixedAccrued, uint128 floatingAccrued, uint128 excessPaid})` | empty | [new 2026-11-13 — Q85] Per-position cumulative fixed-versus-floating ledger. Read through `fixedRateGapOf`. |
 | `creditPriceSnapshot` | `uint256` | `1e18` (constructor) | Cdp.sol:286. Governance fallback for CPC controller. |
 | `cpcTargetCreditPrice` | `uint256` | `1e18` (constructor) | Cdp.sol:289. CPC peg target. |
 | `cdtDenom` | `bytes32` | `0` | Cdp.sol:296. Key under which CDT price is registered in `oracle`. NOT a constructor param and NOT set by `initialize` — `setCdtDenom` is the only writer and MUST be called post-deploy, or the credit price silently pins to the peg (§7.5.2, D7). Deploy-gated by `DeployFullSystem._assertConformance`. |
-| `rateLastAccruedAt` | `mapping(bytes32 ⇒ uint64)` | empty | Cdp.sol:305. Per-asset last `_refreshAdaptiveRate` timestamp. |
+| `rateLastAccruedAt` | `uint64` | `0` | [changed 2026-11-13 — Q85 / R58] The ONE rate clock: last `_refreshAdaptiveRate` timestamp (was per asset). |
 | `globalVenueBannedUntil` | `mapping(address ⇒ uint64)` | empty | REMEDIATION (Stream 4 / DV-2). Venue-address cooldown stamped to `now + 12 hours` by `markVenueLiquidationFailed`. LiquidationEngine skips active bans; allocator binding rejects new/increased allocation. Existing pointer, binding, and measured coverage remain. |
 | `venueCoverageClaimedBy` | `mapping(address ⇒ mapping(address ⇒ uint256))` | empty | Per-owner/per-vault single-position binding. Written only by allocator-authenticated `bindCuratorAllocation`; released only by `syncCuratorPrincipal` when allocator principal reaches zero. Recall failure retains it. |
 | `_trancheViewExternal` | `address` | `0` | Cdp.sol:558. Optional external view for §3 borrow cap; unused in current tests. |
@@ -213,13 +217,14 @@ BORROWING position is always custody-isolated. Consumed only by
 | `position_id` | `uint256` | Stable id. |
 | `owner` | `address` | Position owner. |
 | `collateral_assets` | `CdpInternal.CAsset[]` | Per-position collateral entries (denom, amount, max_LTV, max_borrow_LTV, …). |
-| `rate_segments` | `CdpInternal.RateSegment[]` | Variable-rate debt segments. |
-| `peg_rate_segments` | `CdpInternal.RateSegment[]` | Reserved (peg-rate segments — empty in this port). |
+| `rate_segments` | `CdpInternal.RateSegment[]` | [changed 2026-11-13 — Q85 / R58] Regular-pool principal. `RateSegment = {amount, fixedRate}`. At most ONE floating segment (`fixedRate == 0`, accrues from `rateIndex`) plus one segment per distinct fixed rate (Q85 hook). Bounded by `MAX_RATE_SEGMENTS_PER_POSITION = 64`. |
+| `peg_rate_segments` | `CdpInternal.RateSegment[]` | Peg-pool principal (§7.8). At most one floating segment; never a fixed segment. |
 | `pending_interest` | `uint256` | Discounted interest, accrued but not yet repaid. |
 | `total_interest_accrued` | `uint256` | Lifetime accumulator. |
 | `exists` | `bool` | Flipped to `false` by `liquidate` post-cascade (B-1 fix) so replay liquidations revert. |
 | `borrowAsset` | `bytes32` | The single asset borrowed against (Class A; M-7). |
 | `lastAccrued` | `uint64` | Last `_accruePosition` stamp. |
+| `rateIndexAtLastAccrual` | `uint192` | [new 2026-11-13 — Q85 / R58] `rateIndex` at the last accrual (also written on the no-debt branch, so new debt is never charged for earlier time). Packs with `lastAccrued`. |
 | `deployedTo` | `DeploymentVenue[]` | Bounded list (max 3) of allocator-authenticated CuratorVault recall pointers. Inserted/refreshed by allocator callbacks; final principal burn removes the pointer. `deployedAmount` is telemetry synchronized to allocator principal. A 12-hour recall ban retains the pointer. |
 | `coveredAtLastAccrual` | `uint256` | Cdp.sol:382. Carry-spine (CS-1, PORT-ONLY N4). Coverage (CDT-value of deployed principal in canonical venues) observed at the LAST accrual boundary. `_accruePosition` STEP 1b charges the uncovered fraction against `min(coverage now, this snapshot)`, so a deposit made mid-window can never retro-zero-rate the elapsed undeployed time (anti-retro-gaming clamp; errors land on the charge side). |
 
@@ -672,20 +677,22 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     _lentIntoTranche(borrowAsset))` (AUTONOMOUS_COLLATERAL.md §3).
   - For each asset in `p.collateral_assets`: `_requirePriceSafe(denom)`.
 - **State writes:**
-  - `_accruePosition(p)` first.
-  - `segmentRate = _positionEffectiveRate(p)` (refreshes per-asset
-    adaptive rate, then computes value-weighted effective rate via
-    `CdpInternal.computeBorrowRate`).
-  - Tail-merge with the last `rate_segments[]` entry when
-    `last.rate == segmentRate` (M-8 fix); else push a new
-    `RateSegment(amount, segmentRate)`.
+  - [changed 2026-11-13 — Q85 / R58] `_accruePositionAt(p,
+    _refreshAdaptiveRate(true))` first: STRICT refresh of the floating
+    rate (a wired source that cannot be read reverts
+    `AvoidanceRateSourceUnavailable`), then accrual from the index.
+  - `_addPrincipal(pool, amount, 0)`: the amount is added to the pool's
+    single FLOATING segment (pushed if absent). NO rate is stored. The
+    former `segmentRate = _positionEffectiveRate(p)` snapshot and the
+    equal-rate tail-merge are deleted (defect R58: a loan kept its
+    draw-day rate for life).
   - (T3: NO `creditMinted +=` — `Debt.mintBorrow` is the sole counter writer),
     `totalBorrowedAgainstAsset[borrowAsset] += amount`,
     `supplyCaps[idx].debt_total += amount`.
   - `Debt.mintBorrow(msg.sender, amount)` mints CDT.
 - **External calls:** `Collateral`, `oracle.isPriceSafe`, `Debt.mintBorrow`,
-  and transitively `IAvoidanceRateSource.avoidanceRate` via
-  `_refreshAdaptiveRate` (when a source is wired). [changed 2026-07-21 —
+  and transitively `IAvoidanceRateSource.avoidanceRate` (low-level
+  `staticcall`) via `_refreshAdaptiveRate` (when a source is wired). [changed 2026-07-21 —
   the prior `ltvDisco.comparativeSupply` / `queryAverageLTV` /
   `oracle.getPrice` destination reads were deleted, HP-35.]
 - **Events:** `DebtIncreased(owner, positionId, borrowAsset, amount)`.
@@ -698,6 +705,43 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - Insolvency / below-minimum → revert; caller deposits more or
     borrows less.
   - `Debt.mintBorrow` revert (cap, quota, circuit breaker) → revert.
+
+#### 2.A.3a Fixed-rate hook (Q85, PORT-ONLY) — `increaseDebtFixed`, `convertFixedToVariable`, `fixedRateGapOf`, `setFixedRateModule`
+
+[new 2026-11-13 — Q85. Owner rulings 2026-11-12 (register G12, G13) and
+2026-11-13. Interface: `contracts/interfaces/IFixedRateDebt.sol` (Cdp
+inherits it). Design: `docs/Q85-FLOATING-DEBT-DESIGN.md` §5. Capital-loss
+row Q85.FD-2. No floor-loan module logic lives in the Cdp.]
+
+- **`setFixedRateModule(address module)`** — `onlyOwner`, SET-ONCE.
+  Reverts `ZeroAddress`, `FixedRateModuleAlreadyWired`. Event
+  `FixedRateModuleSet`.
+- **`increaseDebtFixed(positionId, borrowAsset, amount, fixedRate)`** —
+  `nonReentrant`, `notFrozen`.
+  - **Auth:** `msg.sender == fixedRateModule` else `NotFixedRateModule`
+    (fails closed while unwired); AND the module is the position owner or
+    an approved `positionOperator` (`_authorizedFor`, else
+    `PositionNotFound`).
+  - **Preconditions:** `0 < fixedRate ≤ MAX_INTEREST_RATE_BPS` else
+    `FixedRateOutOfBounds`; every `increaseDebt` precondition (single
+    borrow asset, borrow cap, price safety, solvency, debt minimum).
+  - **State writes:** as `increaseDebt`, except
+    `_addPrincipal(p.rate_segments, amount, fixedRate)`: the amount joins
+    the segment that already carries `fixedRate`, else a new segment is
+    pushed; more than 64 segments reverts `TooManyRateSegments`. Regular
+    pool only. CDT is minted to the position OWNER.
+  - **Events:** `DebtIncreased`, `FixedRateDebtIncreased(positionId,
+    amount, fixedRate)`.
+- **`convertFixedToVariable(positionId)`** — `nonReentrant`, `notFrozen`.
+  Module only (NOT conditional on the operator approval). Accrues, then
+  folds every fixed-rate segment into the floating segment. Total debt is
+  unchanged. Event `FixedRateConverted(positionId, movedPrincipal)`; a
+  position with no fixed segment emits `moved = 0`.
+- **`fixedRateGapOf(positionId) → (fixedPrincipal, fixedAccrued,
+  floatingAccrued, excessPaid)`** — view, as of the last accrual.
+  Excess entitlement so far `max(fixedAccrued − floatingAccrued, 0)`;
+  pool shortfall so far `max(floatingAccrued − fixedAccrued, 0)` (open
+  consequence, board Q81).
 
 #### 2.A.4 `repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)`
 
@@ -717,6 +761,15 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     effectiveAmount − interestPaid`. The two halves are routed
     DIFFERENTLY: principal is **burned** (retired), the interest slice is
     **forwarded as protocol income** — no longer both burned.
+  - **STEP 3.5 prelude — fixed-rate excess** [new 2026-11-13 — Q85]
+    (`_collectInterestRevenue` STEP CIR-0 → `_takeFixedRateExcess`). On a
+    position with a fixed-rate history, the part of `interestPaid` that is
+    fixed-over-floating excess (§7.7, pool first, cumulative) is sent to
+    `fixedRateModule` as a plain CDT transfer (no callback) and recorded
+    in `excessPaid`; `FixedRateExcessPaid(positionId, amount)`. The steps
+    below then run on the remainder. `Debt.settleRevenue` is called with
+    the WHOLE interest payment. A position with no fixed-rate history
+    reads one slot and takes the unchanged path.
   - **STEP 3.5 — interest forward** (`_collectInterestRevenue`,
     Cdp.sol:3358-3401; only when `interestPaid > 0`). Runs AFTER every
     mutation to `p` settles (CEI). If `basket.distribute_revenue == true`
@@ -963,6 +1016,11 @@ owner-only.
 (Cdp.sol:2578-2609.) `nonReentrant`, `notFrozen`. Drives
 `_accruePosition` over every id, pushing each position's discounted
 per-position interest figure into `Debt.recordAccruedInterest(amount)`.
+[changed 2026-11-13 — Q85 / R58] The call does ONE tolerant
+`_refreshAdaptiveRate(false)` first and accrues every id against the
+returned index. With an empty `positionIds` it is the permissionless POKE
+that advances the rate clock and the index and books nothing on any
+position.
 Audit C-4: the server-derived `elapsed` parameter is REMOVED from the
 public surface. **`accrueGlobal()` was DELETED** (Cdp.sol:2611-2615)
 alongside the aggregate `Debt.accrueInterest(elapsed)` tick it drove:
@@ -1721,28 +1779,45 @@ computation — `_discoSupplyAggregates` / `_basketTvlAggregates` /
 comparative-rate averaging) — was DELETED. The destination is now the
 avoidance-rate seam (W1 Stage 3):
 
+[changed 2026-11-13 — Q85 / R58: one rate, one clock, one cumulative
+index; refreshed on EVERY accrual, not only on a draw.]
+
 ```
-Cdp._refreshAdaptiveRate(denom):
+Cdp._refreshAdaptiveRate(strict) → index:
+    current = currentAdaptiveRate
+    elapsed = rateLastAccruedAt == 0 ? 0 : now - rateLastAccruedAt
+    // STEP 0 — integrate the OLD rate first: a refresh never re-prices
+    // time that already passed. No division.
+    index = rateIndex + current * elapsed
+    rateIndex = index ; rateLastAccruedAt = now
     src = avoidanceRateSource
-    destination = src != 0 ? IAvoidanceRateSource(src).avoidanceRate()
-                           : ratesConfig.baseInterestRate    // config fallback
-    // HARD-REVERT: a wired source that reverts propagates (no try/catch) —
-    // a wired-but-broken rate source must be visible.
+    if src == 0: destination = ratesConfig.baseInterestRate   // config fallback
+    else:
+        (ok, destination, discovered) = staticcall src.avoidanceRate()
+                                        [+ avoidanceRateDiscovered() while unanchored]
+        if !ok:
+            if strict: revert AvoidanceRateSourceUnavailable   // draw path
+            emit AdaptiveRateHeld(current) ; return index      // every other path
     clamp destination into [minAdaptiveRate, maxAdaptiveRate]
+    anchorNow = discovered && !adaptiveRateAnchored            // Q58-B
     smoothed = CdpInternal.adaptiveSmoothRate(
-        currentAdaptiveRate[denom], destination,
-        now - rateLastAccruedAt[denom], minAdaptiveRate, maxAdaptiveRate,
-        adjustmentSpeed)
-    currentAdaptiveRate[denom] = smoothed
-    rateLastAccruedAt[denom] = now
+        anchorNow ? 0 : current, destination, elapsed,
+        minAdaptiveRate, maxAdaptiveRate, adjustmentSpeed)
+    currentAdaptiveRate = smoothed
+    if anchorNow: adaptiveRateAnchored = true ; emit AdaptiveRateAnchored(smoothed)
 ```
+
+Callers: `_increaseDebt` (strict), `_accruePosition` (tolerant; repay,
+close, liquidate, withdraw, settlement, engine step 1), `accrue` (tolerant,
+once per call).
 
 The destination is the avoidance rate — the floor-rounded weighted declared
 APR over the cheapest 9% of redemption-exposed tracked AUM, including a
 partial boundary vault (HP-35b) — wired SET-ONCE via
 `setAvoidanceRateSource`. An unwired source uses the config fallback
-(`baseInterestRate`). The surviving smoothing / clamp / variable
-rate-segment machinery is unchanged.
+(`baseInterestRate`). The smoothing and clamp math is unchanged (PR #35
+semantics). The read is a low-level `staticcall`, so a code-less source
+reads as `ok == false` instead of reverting in the caller's frame.
 
 ### 3.E `Cdp.liquidate` post-cascade position settlement (B-1 + F1 partial liquidation)
 
@@ -1948,6 +2023,11 @@ clone recycling".
 | `inv_liquidation_stats_capped` | `liquidationStatsLength ≤ liquidationStatLimit` | ring-buffer modulo | cheap | log |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | `AccessControl._initAccessControl` rejects equality | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_CDP` | `inv_liq_fee_capped ∧ inv_max_ltv_capped ∧ inv_owner_governance_distinct` | composite | cheap | revert |
+| `inv_rate_index_integrates_published_rate` (Q85 / R58) | Projected to now, `rateIndex + currentAdaptiveRate × (now − rateLastAccruedAt)` equals the observer's integral of the rate published after each refresh (two-sided) | `_refreshAdaptiveRate` STEP 0 adds `old rate × elapsed` before the rate moves; no other writer | ghost | log |
+| `inv_floating_rate_bounded` (Q85 / R58) | once refreshed, `minAdaptiveRate ≤ currentAdaptiveRate ≤ maxAdaptiveRate` | `adaptiveSmoothRate` clamps every return path | cheap | revert |
+| `inv_floating_segments_single` (Q85 / R58) | `forall p`: at most one segment with `fixedRate == 0` in `rate_segments` and in `peg_rate_segments` | `_addPrincipal` adds to the existing floating segment; rate churn pushes nothing | ghost | log |
+| `inv_interest_ledger_conserved` (Q85) | `Σ_p p.pending_interest == Debt.basket.pending_revenue` (two-sided) | one figure is added to both in `_accruePositionAt` STEP 3; every drain calls `settleRevenue` with the drained amount | ghost | log |
+| `inv_fixed_excess_bounded` (Q85) | `excessPaid ≤` the largest `fixedAccrued − floatingAccrued` seen at a cash payment, `excessPaid ≤ fixedAccrued`, and once all interest is paid in cash `excessPaid ≥ max(fixedAccrued − floatingAccrued, 0)` | `_takeFixedRateExcess` (pool first, cumulative, no claw-back) | ghost | log |
 | `inv_deployment_venues_bounded` (Stream 4 / DV-1) | `forall pid: |_positions[pid].deployedTo| ≤ 3` | allocator-authenticated binding enforces the cap; final allocator principal burn removes pointers | cheap | revert |
 | `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: outstanding decremented by exactly `min(a, debtPre(p))` (via `Debt.decreaseOutstanding`) AND the matching CDT burn succeeds. A missing role, token shortfall, or burn failure reverts the whole recall, leaving debt, supply, venue assets and borrower shares unchanged. | `applyVenueRecall` retires via `_retireDebt` and performs an uncaught exact burn from its own balance | structural | revert |
 | `inv_venue_recall_no_double_retire` (T3) | On a venue-recall + PARTIAL liquidation, the recalled principal is retired EXACTLY ONCE: the engine's `debtRepaid` (which includes the recall) is netted by `_recalledDebtThisLiq` before `_applyPartialLiquidation` drains/retires, so `cdt_minted` falls by `recall + cascade`, never `2·recall + cascade`. | `liquidate` resets the accumulator; `applyVenueRecall` accumulates the engine's `applied`; the partial branch subtracts it. Regression: `test_F1_VenueRecall_PartialLiq_RetiresRecallOnce` (fail-on-bug verified). | structural | revert |
@@ -2061,9 +2141,11 @@ markers visible in the four source files. Tests under `test/`.)
 | Parity Min-2 (FIXED) | keeper/caller fee routed to the CDP, not the real liquidator | `ILiquidationEngine` gained a 3-arg `liquidate(positionId, owner, caller)`; CDP forwards `msg.sender` so the caller fee reaches the liquidator | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | Parity Min-3 | freeze timer not written | `setBasketFrozen` writes startTime/endTime per edge | `test_FreezeTimer_Stamped` |
 | REMEDIATION (Major-C-1) | adaptive rate map statically anchored at base | [destination swapped 2026-07-21 — avoidance-rate seam, HP-35] `_refreshAdaptiveRate` reads the `IAvoidanceRateSource` seam (config fallback until W3); the Disco lender-tally + TVL-insurance destination math was deleted | `test_AvoidanceRateSource_DestinationFollowsSourceAndHardReverts` |
-| REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | Same-rate tail-merge in `increaseDebt` (Cdp.sol:835-840) | `test_IncreaseDebt_MergesSegmentsAtSameRate` |
+| REMEDIATION (Major-M-8) | `rate_segments[]` linear-growth DoS | [changed 2026-11-13 — Q85] floating debt is ONE segment per pool (`_addPrincipal`); the same-rate tail-merge is gone with the stored rate | `test_IncreaseDebt_MergesSegmentsAtSameRate`, `test_R58_RateChurnDoesNotGrowSegments` |
+| REMEDIATION (Q85 / R58) | every loan kept its draw-day rate for life: `_increaseDebt` stored `_positionEffectiveRate(p)` in the segment and `_accrueSegments` charged it for ever; the smoothed rate reached new draws only; rate churn walked a position to the 64-segment cap. Owner 2026-11-13: "All debt is supposed to float except fixed rates" | one cumulative index `rateIndex` of the one smoothed rate; `_accruePositionAt` charges `principal × Δindex`; refresh on every accrual; `RateSegment.rate` renamed `fixedRate` (0 = floating) | `test/regression/R58FloatingDebt.t.sol` (5 tests, red on `ec2aac0`), `test/FloatingDebt.t.sol`, class detector `test/invariants/FloatingDebtInvariants.t.sol` |
+| REMEDIATION (Q85 revert-vs-hold) | with a refresh on every accrual, a reverting rate source would stall repay / close / liquidate | STRICT on the draw (`AvoidanceRateSourceUnavailable`), HELD rate elsewhere (`AdaptiveRateHeld`); low-level `staticcall` | `test_Q85_SourceDown_HoldsRate_ExitsStillWork`, `test_Q85_SourceDown_DrawReverts`, `test_Q85_CodelessSource_HoldsOnAccrue_RevertsOnDraw` |
 | REMEDIATION (CDP-rates-cpc-oracle) | [deprecated 2026-07-21 — under-peg bump removed] CPC silently failed open | Oracle path + safety fallback + governance hook (bump surface deleted; `_creditPriceForController` survives for debt valuation) | `test_AdaptiveRate_CpcOracle_FallsBackToSnapshot` |
-| REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock` |
+| REMEDIATION (CDP-rates-smoothing) | rate destination applied without smoothing | `adaptiveSmoothRate` Taylor-exp port + `rateLastAccruedAt` | `test_AdaptiveRate_Smoothing_DampensImmediateShock`, `test_Q85_OneBlockSpikeIsBoundedBySmoothing` |
 | REMEDIATION (Q58-A) | `adjustmentSpeed = 0` froze the rate, contrary to the documented "jump to destination" | `adaptiveSmoothRate` STEP 2a | `test_Q58_AdjustmentSpeedZero_JumpsToDestination` |
 | REMEDIATION (Q58-B) | launch rate smoothed up from the 1 % genesis seed (Q53: > 100 bp low for 149 days at k = 1/yr) | `adaptiveRateAnchored` latch + `IAvoidanceRateSource.avoidanceRateDiscovered()` | `test_Q58_FirstDiscoveredRate_AnchorsAdaptiveRate`, `test_Q58_RealRegistry_FirstDiscoveryAnchorsCdpRate` |
 | REMEDIATION (B-1 / Track 1.C) | replay-liquidation vulnerability | Cdp STEP 4.5 settles from the engine's `LiquidationResult`: `_closePositionFully` on full liquidation (replay guard) | `test_Liquidate_PositionClosedAfterCascade_BlocksReplay`, `test_F1_FullyLiquidated_ClosesViaResult` |
@@ -2456,8 +2538,10 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
 
 The engine lives in `CdpInternal.sol` as `internal pure` math
 primitives and `Cdp.sol` as the storage-bound driver
-`_refreshAdaptiveRate(denom)`. The per-asset destination rate is
-refreshed on every borrow segment-append, then exponentially smoothed.
+`_refreshAdaptiveRate(strict)`. [changed 2026-11-13 — Q85 / R58] There
+is ONE smoothed floating rate. It is refreshed at the start of every
+accrual of any position (and by the permissionless `accrue` poke), and
+all floating debt accrues from its cumulative index (§7.7).
 
 ### 7.1–7.4 Destination rate — avoidance-rate seam
 
@@ -2553,7 +2637,7 @@ alongside `setAssetToken`. Regressions: `test_D7_CreditPrice_*` in
 ### 7.6 Exponential smoothing (Taylor approximation of exp)
 
 The destination rate is the TARGET; the smoothing function converges
-`currentAdaptiveRate[denom]` toward it over time. Rust ref:
+`currentAdaptiveRate` toward it over time. Rust ref:
 `rates.rs:60-109`.
 
 ```
@@ -2577,26 +2661,59 @@ new = clamp(new, minAdaptiveRate, maxAdaptiveRate)
 Bootstrap (Rust `rates.rs:71-75`): when `current == 0`, jump directly
 to `destination` (clamped to bounds).
 
-### 7.7 Per-position effective rate
+### 7.7 Floating index accrual (Q85 / R58)
 
-`_positionEffectiveRate(p)` (Cdp.sol:1735-1780):
+[changed 2026-11-13. `_positionEffectiveRate` / `_positionEffectiveRateView`
+(the collateral-value-weighted mean of per-asset rates, stored in the
+segment at the draw) and `_accrueSegments` (which charged that stored rate)
+are DELETED. Owner 2026-11-13: "All debt is supposed to float except fixed
+rates; the rate smoothing was the added predictability." Rust anchors
+(membrane-core @ c87c2ff): `rates.rs:345-456` (`update_rate_indices`),
+`:765-844` (index ratio per position), `types.rs:534-537` (a variable
+`RateSegment` stores no rate). Design: `docs/Q85-FLOATING-DEBT-DESIGN.md`.]
 
-1. For each `p.collateral_assets[i]`, call
-   `_refreshAdaptiveRate(asset_denom)`.
-2. Resolve prices (tolerant: zeros on oracle failure).
-3. Compute value-weighted rate:
-   `weight_i = mulRatio(assetValue_i, 1e18, cv)`,
-   `weightedRate = Σ mulRatio(currentAdaptiveRate[d_i], weight_i, 1e18)`.
-4. `rate = CdpInternal.computeBorrowRate(weightedRate, ratesConfig)`:
-   - `rate = weightedRate == 0 ? base : weightedRate`
-   - clamp to `[minAdaptiveRate, maxAdaptiveRate]`.
+`_accruePositionAt(p, index)`:
 
-   [removed 2026-07-21 — HP-22] The acquisition bump
-   (`rate += mulRatio(acquisitionBumpRate, weightedInvLtv, 1e18)`,
-   rates.rs:417) and its `weightedInvLtv` argument were deleted; the
-   `includeBump` peg/regular distinction is gone (both pools quote the
-   same weighted adaptive rate). `_positionEffectiveRate(p)` and
-   `_positionEffectiveRateView(p)` no longer take an `includeBump` flag.
+1. No debt: `lastAccrued = now`, `rateIndexAtLastAccrual = index`, move the
+   stress snapshot, return.
+2. `elapsed = now − lastAccrued`; return when zero.
+3. `dIndex = index − p.rateIndexAtLastAccrual`; snapshot `= index`.
+4. `gross = mulRatio(floatingPrincipal, dIndex, 1e18 × SECONDS_PER_YEAR)
+   + Σ_fixed segmentInterest(amount_i, fixedRate_i, elapsed)`.
+   `floatingPrincipal` is all principal of both pools minus the fixed
+   principal. For a window in which the rate did not move the first term
+   equals `floor(P × r × t / (1e18 × YEAR))`, the pre-Q85 figure.
+5. Coverage share, stress surcharge (floating share of uncovered principal
+   only — Q85 decision D4), `SystemDiscounts`, then one figure is added to
+   `pending_interest`, `total_interest_accrued` and
+   `Debt.basket.pending_revenue`.
+6. When fixed principal exists: `fixedAccrued` and `floatingAccrued` of
+   `_fixedRateGap[p]` grow by the fixed interest and by
+   `fixedPrincipal × dIndex` (both after the same coverage share and
+   discount).
+
+PORT DIVERGENCES from Rust (deliberate): ONE additive index, not one
+multiplicative index per asset (the port reads one destination for every
+asset, HP-35); the OLD rate is integrated over the elapsed window (Rust
+applies the new rate, `rates.rs:386`, `:427-430`); interest is simple.
+
+**Cash routing of fixed-rate interest** (`_collectInterestRevenue` STEP
+CIR-0, `_takeFixedRateExcess`; owner 2026-11-13 "guarantors don't pay the
+difference… if fixed is ever under floating, it all goes to the normal
+revenue distributor; if it's ever over, the excess goes to the
+guarantors"):
+
+```
+owed   = max(max(fixedAccrued − floatingAccrued, 0) − excessPaid, 0)
+excess = the part of the payment that reaches into the LAST `owed` wei
+         of the position's pending interest          // pool first
+excess → plain CDT transfer to fixedRateModule ; excessPaid += excess
+rest   → the unchanged revenue path (affiliates, RevenueDistributor)
+Debt.settleRevenue(whole payment)
+```
+
+No claw-back. No interest is forwarded in a liquidation or a write-off, so
+no excess is paid there either.
 
 `segmentInterest(amount, rate, elapsed) = MembraneMath.accrueInterest(...)`
 (CdpInternal.sol:457-463); `applyDiscount(gross, discount) = gross *
@@ -2622,10 +2739,9 @@ Transmuter (`setTransmuterForPeg`); an unwired call reverts
 `peg_rate_segments` array. `Cdp.sol:_increaseDebt` (shared by both
 `increaseDebt` overloads); Rust `positions.rs:1413-1801`.
 
-**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg segments use
-the SAME effective adaptive rate as the regular pool. No separate rate
-path — `_accruePosition` loops both `rate_segments` and
-`peg_rate_segments` at the same rate.
+**Peg rates = regular rates** (Rust `rates.rs:433-447`): peg principal
+accrues from the SAME `rateIndex` as the regular pool. No separate rate
+path — `_accruePositionAt` sums both lists and charges one index delta.
 
 #### 7.8.1 Storage
 
@@ -2633,18 +2749,22 @@ path — `_accruePosition` loops both `rate_segments` and
   `setTransmuterForPeg`. Zero-address disables the peg path.
 - `StoredPosition.peg_rate_segments: RateSegment[]` — parallel array
   consumed by the peg path.
-- `RateSegment = { amount, rate }` — variable-rate only (the former
-  `fixedRate` field was removed with the fixed-rate feature).
+- `RateSegment = { amount, fixedRate }` — [changed 2026-11-13 — Q85]
+  `fixedRate == 0` is floating (Rust `fixed_rate: None`); non-zero is a
+  borrower rate set through the Q85 fixed-rate hook. The peg pool never
+  holds a fixed segment. (The protocol-priced 1/3/6-month feature stays
+  removed.)
 
 #### 7.8.2 Invariants
 
-1. `pegVariableMirrorsRegularVariable` — segments in both pools accrue at
-   the same rate (Rust:433-447 invariant).
-2. `MAX_RATE_SEGMENTS_PER_POSITION` (64, H2) — per-position segment cap,
-   enforced on the segment-push path in `_increaseDebt` so the
-   O(segments) permissionless `liquidate()` can never be pushed past the
-   block gas limit. Same-rate borrows merge into the tail segment; a
-   borrow struck at a new adaptive-rate regime pushes a fresh segment.
+1. `pegVariableMirrorsRegularVariable` — floating principal in both pools
+   accrues from the same index (Rust:433-447 invariant).
+2. `MAX_RATE_SEGMENTS_PER_POSITION` (64, H2) — per-list segment cap,
+   enforced in `_addPrincipal` so the O(segments) permissionless
+   `liquidate()` can never be pushed past the block gas limit.
+   [changed 2026-11-13 — Q85] Floating debt is one segment whatever the
+   rate history, so only fixed-rate draws (one segment per distinct fixed
+   rate) can approach the cap.
 
 ### 7.9 Carry-spine coverage discount (CS-1/CS-2, PORT-ONLY N4)
 
@@ -2744,11 +2864,11 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-10 | [changed 2026-08-14 — decimals fix] For every supply cap entry sc with ratio cap (`cap ≤ 1e18`, WAD fraction), `toCanonical(sc.current) / Σᵢ toCanonical(supplyCaps[i].current) ≤ sc.cap` — basket total normalized per-asset so mixed-decimal baskets compare like-for-like | `_enforceSupplyCap` | arithmetic |
 | V-C-26 | [new 2026-08-14] Supply-cap enforcement is decimals-invariant: for any native decimals d ∈ [6, 24] and canonical cap C, a deposit stream trips `SupplyCapExceeded` at the same whole-token boundary as an 18-dec asset with cap C (`testFuzz_SupplyCap_CanonicalCapDecimalsInvariance`) | `_enforceSupplyCap`, `setAssetToken` | arithmetic |
 | V-C-11 | The 5-step waterfall preserves `pending_bad_debt_input == reserveAbsorbed + discoReserved + juniorAbsorbed + seniorAbsorbed + haircut` | `_absorbBadDebt`, `handleAuctionShortfall` | cross-organ |
-| V-C-12 | [changed 2026-07-21 — HP-35] When `avoidanceRateSource == 0` the destination is `baseInterestRate` and `_refreshAdaptiveRate(denom)` cannot revert. When a source IS wired, a reverting `avoidanceRate()` HARD-REVERTS the refresh (revert-vs-no-op: a wired-but-broken source must be visible). | `_refreshAdaptiveRate` | structural |
+| V-C-12 | [changed 2026-11-13 — Q85] When `avoidanceRateSource == 0` the destination is `baseInterestRate` and `_refreshAdaptiveRate` cannot revert. When a source IS wired and cannot be read: `_refreshAdaptiveRate(true)` (the draw) reverts `AvoidanceRateSourceUnavailable`; `_refreshAdaptiveRate(false)` (every other accrual) holds the rate, still advances the index at it, and emits `AdaptiveRateHeld`. | `_refreshAdaptiveRate` | structural (`test_Q85_SourceDown_*`, `test_Q85_CodelessSource_*`) |
 | V-C-13 | `adaptiveSmoothRate(curr, dest, dt, lo, hi, speed) ∈ [lo, hi]` for all inputs | `CdpInternal.adaptiveSmoothRate` | arithmetic |
 | V-C-14 | `adaptiveSmoothRate` never overshoots destination | same | arithmetic |
 | V-C-15 | `adaptiveSmoothRate(·, dest, ·, lo, hi, 0) == clamp(dest, lo, hi)` (k = 0 disables smoothing; Q58-A, owner 2026-11-09) | same | arithmetic (fuzz `testFuzz_Q58_AdaptiveSmoothRate_DocumentedBranches`) |
-| V-C-16 | the first `_refreshAdaptiveRate(denom)` after the wired source reports `avoidanceRateDiscovered() == true` sets `currentAdaptiveRate[denom]` to the clamped discovered rate and latches `adaptiveRateAnchored[denom]` (Q58-B launch anchor) | `Cdp._refreshAdaptiveRate` | state (`test_Q58_*Anchor*`) |
+| V-C-16 | [changed 2026-11-13 — one latch] the first `_refreshAdaptiveRate` after the wired source reports `avoidanceRateDiscovered() == true` sets `currentAdaptiveRate` to the clamped discovered rate and latches `adaptiveRateAnchored` (Q58-B launch anchor) | `Cdp._refreshAdaptiveRate` | state (`test_Q58_*Anchor*`) |
 | V-C-15 | [deprecated 2026-07-21 — under-peg bump removed] `applyCreditPriceController` returns `r ≤ MAX_INTEREST_RATE_BPS` | `CdpInternal.applyCreditPriceController` | arithmetic |
 | V-C-16 | `taylorExp(x) ≤ exp(x) * (1 + ε)` for `x ≤ 1e18` and `ε ≤ 2%` (truncation bound) | `CdpInternal.taylorExp` | arithmetic |
 | V-C-17 | `collateralValue(p, prices) == Σ_i mulRatio(prices[i], p.collateral_assets[i].asset_amount, 1e18)` | `CdpInternal.collateralValue` | arithmetic |
@@ -2774,7 +2894,15 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-36 | `probeFrozen` writes `observedFrozen[positionId][denom]` ONLY through `_markObservedFrozen`, and only for a `denom` the position actually holds; a `false` verdict clears a previously-set flag (symmetric) | `probeFrozen` | trivial |
 | V-C-38 | [PORT-ONLY, AAW-R3] `setAssetToken(denom, token)` succeeds iff `msg.sender ∈ {owner, ltvDisco}` AND `assetToken[denom] == address(0)` (create-once); a re-wire reverts `AssetTokenAlreadyWired(denom)`, a non-owner-non-disco caller reverts `NotOwner` | `setAssetToken` | trivial |
 | V-C-39 | [new 2026-09-17, cap model 2026-09-19 — owner ruling, PORT-ONLY, SCI-A2] On `deposit`'s new-denom push branch, when the position already holds ≥1 entry and `collateral` is wired, `Collateral.requireSameCollateralClass(p.collateral_assets[0].asset_denom, f.denom)` succeeds or the call reverts `MixedDelayClassCollateral`; consequently every `p.collateral_assets[i]` in a stored position shares one derived `noDelay` class (`max_ltv_cap > MAX_LTV_HARD_CAP`) at every reachable state | `deposit` (`Cdp.sol:1460-1471`) | structural |
-| V-C-40 | [id re-assigned in the Q89 merge 2026-11-15: the curator line numbered this row V-C-39, which `master` already used for the collateral-class rule above] `badDebtRecoveryDue[positionId]` increases by exactly the terminal bad debt socialized while that position retains at least one nonzero deployment-principal pointer, whether the write-off originates in the active LiquidationEngine callback or the unsold frozen-collateral terminal. It remains unchanged for out-of-band callbacks, partial liquidations with no bad debt, and terminal positions with no surviving deployment principal. One position has one cap regardless of how many CuratorVault pointers or collateral-denom chunks it has. | `recordPendingBadDebt`, `_routeFrozenToBadDebtInternal`, `_hasSurvivingDeploymentPrincipal`, `liquidate` | cross-organ |
+| V-C-40 | [new 2026-11-13 — Q85 / R58] `rateIndex` is the integral of the published rate: each refresh adds exactly `currentAdaptiveRate_before × (now − rateLastAccruedAt)`, and the index never decreases | `_refreshAdaptiveRate` | arithmetic (`invariant_Q85_IndexIntegratesThePublishedRate`, `test_Q85_IndexIsTheIntegralOfThePublishedRate`) |
+| V-C-41 | [new — Q85 / R58] For floating principal `P` constant over a window, the interest booked is `floor(P × (rateIndex_now − snapshot) / (1e18 × YEAR))`; existing debt follows a rate move from the next refresh, and a refresh never re-prices elapsed time | `_accruePositionAt` | arithmetic (`test_R58_*`, `test_Q85_LateTouchChargesThePublishedRate`, `invariant_Q85_AccrualIsThePublishedRatePath`) |
+| V-C-42 | [new — Q85] Splitting an accrual window never charges more and loses at most one wei per extra accrual (sub-additive floor; Lean `InterestAccrual.accrued_additive` over the index delta) | `_accruePositionAt` | arithmetic (`testFuzz_Q85_SplittingAWindowMovesAtMostOneWei`, `testFuzz_Q85_ConstantRateWindowEqualsSimpleInterest`) |
+| V-C-43 | [new — Q85] `Σ_p pending_interest == Debt.basket.pending_revenue`, and every wei of interest collected by `repay` / `closePosition` is routed: `revenue + excess == interestPaid` | `_accruePositionAt`, `_collectInterestRevenue`, every drain | cross-organ (`invariant_Q85_InterestLedgerConserved`, `invariant_Q85_InterestPaidEqualsInterestRouted`, `testFuzz_Hook_ExcessBounds_AndConservation`) |
+| V-C-44 | [new — Q85] Each pool holds at most one floating segment; `rate_segments.length ≤ 64` | `_addPrincipal`, `convertFixedToVariable` | structural (`invariant_Q85_OneFloatingSegmentPerPool`, `test_Hook_SameRateMerges_DistinctRatesBoundedAt64`) |
+| V-C-45 | [new — Q85, N12] `increaseDebtFixed` and `convertFixedToVariable` revert unless `msg.sender == fixedRateModule` (fail closed while unwired); `increaseDebtFixed` also needs the owner's operator approval and `0 < fixedRate ≤ MAX_INTEREST_RATE_BPS`; `setFixedRateModule` is owner-only and SET-ONCE | hook entrypoints | structural (`test_Hook_UnwiredFailsClosed`, `test_Hook_NeedsOwnerApproval_AndArbitraryCallerReverts`, `test_Hook_SetModule_OwnerOnly_SetOnce`, `test_Hook_RateBounds_AndMintGoesToOwner`) |
+| V-C-46 | [new — Q85, FG-9] Interest booked on fixed principal depends only on `fixedRate`, the principal and time: a move of the floating rate never changes it; fixed principal pays no stress surcharge | `_accruePositionAt` | arithmetic (`test_Hook_BorrowerBillDoesNotMoveWithFloating`, `test_Hook_FixedPrincipalPaysNoStressSurcharge`) |
+| V-C-47 | [new — Q85] `excessPaid` only grows; each increase is `≤` the payment and `≤ max(fixedAccrued − floatingAccrued, 0) − excessPaid` at that payment, and is taken only after every other wei of the position's pending interest is paid (pool first); the CDT sent to `fixedRateModule` equals `excessPaid` | `_takeFixedRateExcess`, `_collectInterestRevenue` | cross-organ (`test_Hook_FixedOverFloating_*`, `test_Hook_FixedUnderFloating_*`, `test_Hook_PartialPayments_PoolIsPaidFirst`, `test_Hook_NoClawBack_*`, `testFuzz_Hook_ExcessBounds_AndConservation`) |
+| V-C-48 | [id re-assigned in the Q89 merge 2026-11-15: the curator line numbered this row V-C-39, which `master` already used for the collateral-class rule above; V-C-40 to V-C-47 belong to Q85] `badDebtRecoveryDue[positionId]` increases by exactly the terminal bad debt socialized while that position retains at least one nonzero deployment-principal pointer, whether the write-off originates in the active LiquidationEngine callback or the unsold frozen-collateral terminal. It remains unchanged for out-of-band callbacks, partial liquidations with no bad debt, and terminal positions with no surviving deployment principal. One position has one cap regardless of how many CuratorVault pointers or collateral-denom chunks it has. | `recordPendingBadDebt`, `_routeFrozenToBadDebtInternal`, `_hasSurvivingDeploymentPrincipal`, `liquidate` | cross-organ |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
@@ -2910,9 +3038,9 @@ Debt   ─── cdt (CDT ERC20)
 | `Cdp._accruePosition` | Cdp.sol | 1693-1727 |
 | `Cdp._positionCoverage` (carry-spine CS-1) | Cdp.sol | 4091-4109 |
 | `Cdp._accruePosition` STEP 1b (carry-spine CS-1/CS-2) | Cdp.sol | 4133-4158 |
-| `Cdp._accrueSegments` (carry-spine CS-2 principalSum) | Cdp.sol | 4190-4203 |
+| [removed 2026-11-13 — Q85] `Cdp._accrueSegments` | replaced by `Cdp._sumSegments` + the index delta in `Cdp._accruePositionAt` |
 | [removed] `Cdp.setDeploymentVaultFactory` factory coverage wire | Superseded by set-once `Cdp.setCuratorAllocator`; factory remains template provenance only | current |
-| `Cdp._positionEffectiveRate` | Cdp.sol | 1735-1780 |
+| [removed 2026-11-13 — Q85] `Cdp._positionEffectiveRate` / `_positionEffectiveRateView` | floating debt reads the single `rateIndex` |
 | `Cdp._refreshAdaptiveRate` | Cdp.sol | 1808-1881 |
 | `Cdp._creditPriceForController` | Cdp.sol | 1893-1906 |
 | `Cdp._applyConfigChange` | Cdp.sol | 2002-2055 |

@@ -42,6 +42,9 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
+    "IFixedRateDebt": [
+      "Cdp"
+    ],
     "ICapController": [
       "CapController"
     ],

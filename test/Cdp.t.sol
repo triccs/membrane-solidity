@@ -853,7 +853,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 baseline = cdp.currentAdaptiveRate(ATOM);
+        uint256 baseline = cdp.currentAdaptiveRate();
 
         // [Step 2] spike the source — destination jumps high.
         src.setRate(5e17); // 10× the baseline
@@ -864,7 +864,7 @@ contract CdpTest is Test {
         uint256 pid2 = _depositAtom(BOB, 1_000e18);
         vm.prank(BOB);
         cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 immediateRate = cdp.currentAdaptiveRate(ATOM);
+        uint256 immediateRate = cdp.currentAdaptiveRate();
 
         // Assert tight bound: the immediate refresh must move the rate
         // by less than 1 % of the baseline (i.e., 99% of baseline
@@ -882,7 +882,7 @@ contract CdpTest is Test {
         uint256 pid3 = _depositAtom(LIQ, 1_000e18);
         vm.prank(LIQ);
         cdp.increaseDebt(pid3, ATOM, 10e18);
-        uint256 delayedRate = cdp.currentAdaptiveRate(ATOM);
+        uint256 delayedRate = cdp.currentAdaptiveRate();
         assertGt(delayedRate, immediateRate, "smoothing: should converge over time");
     }
 
@@ -935,7 +935,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 baseline = cdp.currentAdaptiveRate(ATOM);
+        uint256 baseline = cdp.currentAdaptiveRate();
 
         // Raise the source, warp so smoothing converges, re-borrow: the
         // rate must move UP toward the source value.
@@ -944,7 +944,7 @@ contract CdpTest is Test {
         uint256 pid2 = _depositAtom(BOB, 1_000e18);
         vm.prank(BOB);
         cdp.increaseDebt(pid2, ATOM, 10e18);
-        uint256 raised = cdp.currentAdaptiveRate(ATOM);
+        uint256 raised = cdp.currentAdaptiveRate();
         assertGt(raised, baseline, "rate must follow the source upward");
         assertLe(raised, 4e17, "rate cannot exceed the destination");
 
@@ -977,7 +977,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 5e16, "bootstrap at destination");
+        assertEq(cdp.currentAdaptiveRate(), 5e16, "bootstrap at destination");
 
         _executeAfterTimelock(bytes32("cdp.adjustment_speed"), abi.encode(uint256(0)));
 
@@ -986,13 +986,13 @@ contract CdpTest is Test {
         skip(1 hours);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 3e17, "k=0: rate == destination (up)");
+        assertEq(cdp.currentAdaptiveRate(), 3e17, "k=0: rate == destination (up)");
 
         // Destination DOWN, same block (dt = 0): still exact, no freeze.
         src.setRate(2e16);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 2e16, "k=0: rate == destination (down, dt=0)");
+        assertEq(cdp.currentAdaptiveRate(), 2e16, "k=0: rate == destination (down, dt=0)");
     }
 
     // REGRESSION (Q58-B, board Q53 launch risk): before the source has
@@ -1011,7 +1011,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 1e16, "pre-discovery: follows the seed");
+        assertEq(cdp.currentAdaptiveRate(), 1e16, "pre-discovery: follows the seed");
 
         // Discovery: the source now reports a real market rate of 2.7 %.
         skip(7 days);
@@ -1019,14 +1019,14 @@ contract CdpTest is Test {
         src.setDiscovered(true);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 27e15, "first discovered rate anchors exactly");
+        assertEq(cdp.currentAdaptiveRate(), 27e15, "first discovered rate anchors exactly");
 
         // After the anchor, smoothing is unchanged: a later jump is damped.
         skip(1 days);
         src.setRate(1e17);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        uint256 r = cdp.currentAdaptiveRate(ATOM);
+        uint256 r = cdp.currentAdaptiveRate();
         assertGt(r, 27e15, "smoothing still moves toward destination");
         assertLt(r, 1e17, "smoothing still damps after the anchor (k unchanged)");
     }
@@ -1039,7 +1039,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 5e16, "unwired: config fallback");
+        assertEq(cdp.currentAdaptiveRate(), 5e16, "unwired: config fallback");
 
         MockAvoidanceRateSource src = new MockAvoidanceRateSource();
         src.setRate(2e16); // discovered = true by default
@@ -1049,7 +1049,7 @@ contract CdpTest is Test {
         skip(1 days);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        assertEq(cdp.currentAdaptiveRate(ATOM), 2e16, "anchors to the discovered rate");
+        assertEq(cdp.currentAdaptiveRate(), 2e16, "anchors to the discovered rate");
     }
 
     // CLASS DETECTOR (Q58, N1 artifact 2): every documented branch of
@@ -1108,7 +1108,7 @@ contract CdpTest is Test {
         // The mere fact that the borrow succeeds is the assertion:
         // _creditPriceForController must NOT revert when cdtDenom is
         // unset and only the snapshot is wired.
-        assertTrue(cdp.currentAdaptiveRate(ATOM) > 0);
+        assertTrue(cdp.currentAdaptiveRate() > 0);
     }
 
     // -----------------------------------------------------------------
@@ -1200,7 +1200,7 @@ contract CdpTest is Test {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        assertTrue(cdp.currentAdaptiveRate(ATOM) > 0);
+        assertTrue(cdp.currentAdaptiveRate() > 0);
     }
 
     /// @dev The ladder's last rung: configured, feed dead, AND no snapshot.

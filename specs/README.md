@@ -407,6 +407,16 @@ These theorems are language-agnostic — they apply equally to the Rust source a
 
 **Lean toolchain**: `leanprover/lean4:v4.13.0` (pinned in [lean-toolchain](lean/lean-toolchain)).
 
+## Floating debt index and fixed-rate hook (board Q85, 2026-11-13)
+
+Owner 2026-11-13: "All debt is supposed to float except fixed rates; the rate smoothing was the
+added predictability." Design memo: `docs/Q85-FLOATING-DEBT-DESIGN.md`. Port model:
+`quint/solidity_lift/floating_debt.qnt` (typechecks; `quint run --invariant=safety`). SPEC_MAP rows
+`CDP.port.floating_*`, `CDP.port.rate_source_revert_vs_hold`, `CDP.port.fixed_rate_*`. Capital-loss
+rows Q85.FD-1 and Q85.FD-2. Verbose spec: `verbose/01-credit-core.md` §2.A.3a, §3.D, §7.7.
+`FLOOR_LOAN_GUARANTOR.md` carries a dated note: FG-9's "guarantors pay A − F" is superseded by the
+owner ruling of 2026-11-13, and who carries the pool shortfall is open (board Q81).
+
 ## Floor-loan guarantor invariants (pre-code, 2026-11-09)
 
 `FLOOR_LOAN_GUARANTOR.md` is the canonical register of the guarantor rules FG-1 … FG-11

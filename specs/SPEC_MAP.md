@@ -37,6 +37,28 @@ obviously a no go", "The protocol itself shouldn't have a fee". The Quint/Rust r
 | CDP.port.adaptive_rate_launch_anchor | port-only (owner-ruled) | contracts/Cdp.sol:5270-5310 | `<pending-init-sync>` | First refresh after `IAvoidanceRateSource.avoidanceRateDiscovered()` turns true jumps to the discovered rate (per-asset `adaptiveRateAnchored` latch); later refreshes smooth unchanged. Tests: `test_Q58_FirstDiscoveredRate_AnchorsAdaptiveRate`, `test_Q58_FallbackThenWiredDiscoveredSource_Anchors`, `test_Q58_RealRegistry_FirstDiscoveryAnchorsCdpRate`. |
 | LE.port.no_protocol_liq_fee | organs/liquidation_engine.qnt:liq_fee (held at 0) | contracts/LiquidationEngine.sol:2210-2225 | `<pending-init-sync>` | `liqFee`, `le.liq_fee`, `cdp.liq_fee`, `protocolFeeRecipient`, `ProtocolFeePaid` and the Step-9 protocol leg are DELETED. `_applyFeeCap` is caller-only (= Quint `apply_fee_cap` with protocol fee 0). `LE/CDP.inv_liq_fee_capped` keep their InvariantId slots and are fed `liq_fee = 0`. Tests: `test_Q58_FeeTransfer_CallerLegOnly_NoProtocolFee`, `test_Q58_ConfigChange_LiqFeeFieldDeleted`, `test_Q58_ApplyConfigChange_LiqFeeFieldDeleted`. |
 
+#### Q85 port rows — floating debt index and fixed-rate hook (owner 2026-11-13)
+
+Owner rulings 2026-11-13 (board Q85, defect R58): "All debt is supposed to float except fixed
+rates; the rate smoothing was the added predictability." and, for fixed-rate debt, "guarantors
+don't pay the difference… if fixed is ever under floating, it all goes to the normal revenue
+distributor; if it's ever over, the excess goes to the guarantors." Design:
+`docs/Q85-FLOATING-DEBT-DESIGN.md`. The Rust shape (one multiplicative index per collateral
+asset, `rates.rs:345-456`, `:765-844`; new rate over the elapsed window; the removed 1/3/6-month
+fixed feature) and the Quint `organs/cdp.qnt` `RateSegment` are downstream of Rust and NOT drift.
+These rows SUPERSEDE the per-asset wording of `CDP.port.adaptive_rate_launch_anchor` above: the
+latch, the rate and the clock are one value each.
+
+| Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
+|---|---|---|---|---|
+| CDP.port.floating_rate_index | solidity_lift/floating_debt.qnt:inv_rate_index_integrates_published_rate | contracts/Cdp.sol:5534-5600 | `<pending-init-sync>` | `_refreshAdaptiveRate(strict)`: ONE rate, ONE clock, ONE additive index; integrates the OLD rate over the elapsed window before the rate moves; runs on every accrual. InvariantId `CDP_rate_index_integrates_published_rate`, `CDP_floating_rate_bounded`. Tests: `test/FloatingDebt.t.sol`, `test/invariants/FloatingDebtInvariants.t.sol`. |
+| CDP.port.floating_accrual | solidity_lift/floating_debt.qnt:inv_interest_ledger_conserved, inv_accrued_accounted | contracts/Cdp.sol:5314-5440 | `<pending-init-sync>` | `_accruePositionAt`: floating principal accrues `principal × Δindex`; no stored draw-day rate (defect R58). InvariantId `CDP_interest_ledger_conserved`. Regression (red on `ec2aac0`): `test/regression/R58FloatingDebt.t.sol`. |
+| CDP.port.floating_segment_single | port-only (structural) | contracts/Cdp.sol:5477-5489 | `<pending-init-sync>` | `_addPrincipal`: one floating segment per pool (`fixedRate == 0`), one segment per distinct fixed rate, list ≤ 64. InvariantId `CDP_floating_segments_single`. |
+| CDP.port.rate_source_revert_vs_hold | port-only (owner frame L9: a liquidation must never stall) | contracts/Cdp.sol:5551-5565 | `<pending-init-sync>` | A source that cannot be read reverts the draw (`AvoidanceRateSourceUnavailable`) and is HELD on every other accrual (`AdaptiveRateHeld`); low-level `staticcall` (`_readAvoidanceSource`, :5607-5621). Tests: `test_Q85_SourceDown_*`, `test_Q85_CodelessSource_*`. |
+| CDP.port.fixed_rate_hook | solidity_lift/floating_debt.qnt:Touch (kind 2, 4) | contracts/Cdp.sol:1958-2030; contracts/interfaces/IFixedRateDebt.sol | `<pending-init-sync>` | PORT-ONLY (N4). `increaseDebtFixed` / `convertFixedToVariable` (module only, N12), `fixedRateGapOf`, SET-ONCE `setFixedRateModule` (:1360-1365). No module logic. Capital-loss row Q85.FD-2. Tests: `test/FixedRateHook.t.sol`. |
+| CDP.port.fixed_rate_excess | solidity_lift/floating_debt.qnt:inv_fixed_excess_bounded, inv_paid_equals_routed, inv_no_clawback | contracts/Cdp.sol:4106-4124, 4188-4200 | `<pending-init-sync>` | `_collectInterestRevenue` STEP CIR-0 + `_takeFixedRateExcess`: pool first, cumulative, no claw-back; excess is a plain CDT transfer to the module. InvariantId `CDP_fixed_excess_bounded`. The pool shortfall when floating is above fixed is readable and NOT decided (board Q81). |
+
+
 #### Transmuter — Solidity port-parity (`TRP.port.*`, P-19 composition model)
 
 Design intent (user-confirmed 2026-07-02): tranche capital IS the swap
