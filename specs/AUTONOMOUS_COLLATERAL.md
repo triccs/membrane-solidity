@@ -648,26 +648,28 @@ Both methods are **gas-metered** and **fault-tolerant** on the caller
 side. A buggy or actively malicious venue can halt at most ONE
 liquidation per ban-window before it is globally banned (see §11.4).
 
-### 11.3 Registration
+### 11.3 Allocator-authenticated binding
 
-`Cdp.registerDeploymentVenue(positionId, venue, deployedAmount)`.
-Owner-only. Rejects:
+Borrowers have no manual venue-registration or deregistration surface. A
+position-aware `CuratorAllocator.allocate(positionId, vault, amount)` call
+atomically deposits and calls `Cdp.bindCuratorAllocation`. Cdp accepts that
+callback only from its set-once allocator, requires positive
+`CuratorAllocator.principalOf(user, vault)`, enforces the three-pointer bound,
+the per-user/per-vault single-position binding, and the active venue-address
+ban. `CuratorAllocator` validates the factory template provenance and the
+vault's immutable wiring before allocation; factory listing identifies the
+template and is not a permissioned per-vault approval.
 
-- `TooManyDeploymentVenues(3)` — list at cap.
-- `VenueAlreadyRegistered(venue)` — duplicate.
-- `VenueGloballyBanned(venue, until)` — banned.
-- `VenueHasNoFunds(venue)` — the immediate probe of
-  `retrievableCdt(msg.sender)` returned zero or reverted. This
-  prevents bogus pointers (or unimplemented contracts) from bloating
-  `deployedTo[]` and forcing the LE to burn gas on dead addresses
-  during liquidation.
-
-`deregisterDeploymentVenue(positionId, venue)` is the owner's swap-and-
-pop removal path.
+Allocator-authenticated burns call `Cdp.syncCuratorPrincipal`. Partial burns
+refresh the informational `deployedAmount`; the final principal burn releases
+the binding and removes the bounded `deployedTo` recall pointer.
 
 ### 11.4 The recall flow (LiquidationEngine Step 1.5)
 
 Inserted between Step 1 (debt accrue) and Step 2 (collateral assess).
+The state-changing engine entrypoints accept calls only from the wired
+`Cdp`, which owns the freeze/grace, solvency, and price-safety gates. This
+prevents a direct caller from persisting recall against a solvent borrower.
 For each non-banned venue in `position.deployedTo`:
 
 1. **Gas reserve check** — break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
@@ -677,22 +679,27 @@ For each non-banned venue in `position.deployedTo`:
    empty).
 3. **Cap** — `sendAmount = min(retrievable, outstandingDebt)`.
 4. **Gas reserve check** — break if `gasleft() < VENUE_CALL_GAS_LIMIT +
-   VENUE_LIQ_MIN_RESERVE_GAS` (500k + 300k).
+   VENUE_LIQ_MIN_RESERVE_GAS` (1.2m + 300k).
 5. **Balance-delta accounting** —
    `pre = cdt.balanceOf(engine);
-    venue.repayUserDebt{gas: 500_000}(owner, sendAmount);
+    venue.repayUserDebt{gas: 1_200_000}(owner, sendAmount);
     delta = cdt.balanceOf(engine) - pre;`
    Revert → mark venue failed + global ban. Zero delta → mark venue
    failed + global ban (silent failure is indistinguishable from
    theft). Otherwise: `cdt.safeTransfer(cdp, delta);
    cdp.applyVenueRecall(positionId, venue, min(delta, outstanding));`
+   The callback burns the same CDT amount atomically with debt retirement;
+   a missing burner role, token shortfall, or failed burn reverts the whole
+   recall, including the venue withdrawal and borrower-share burn.
 6. Break when the position is fully repaid.
 
-### 11.5 The 1-day global ban
+### 11.5 The 12-hour global ban
 
 When a venue fails (revert in either call, or silent zero-delta),
-`globalVenueBannedUntil[venue] = block.timestamp + 1 days`. The ban
-is **protocol-wide**, not per-position. Reasoning:
+`globalVenueBannedUntil[venue] = block.timestamp + 12 hours`. The ban is
+**protocol-wide**, not per-position, and operational only: it pauses recall and
+new/increased allocations while retaining the existing pointer, binding, and
+allocator-measured principal as carry coverage. Reasoning:
 
 - A venue that misbehaves for one user is overwhelmingly likely buggy
   or actively malicious for ALL users (shared code path, drained
@@ -700,11 +707,9 @@ is **protocol-wide**, not per-position. Reasoning:
 - Per-position bans would let a malicious venue grief every fresh
   position indefinitely. Global bans cap griefing at **one wasted
   liquidation per ban-window, protocol-wide**.
-- 1 day is long enough for users to deregister buggy venues and for
-  off-chain monitoring to flag the failure; short enough that a
-  transient venue outage doesn't permanently exile a benign vault.
-  After the ban window the venue is auto-rehabilitated and can be
-  re-registered.
+- 12 hours caps repeated recall grief without retroactively charging interest
+  on principal that remains deployed. After the window the venue is
+  automatically eligible for recall and allocation again.
 
 ### 11.6 Why balance-delta (not venue-reported amounts)
 
@@ -734,10 +739,9 @@ the venue's contractual responsibility to disclose to the user.
   - struct `DeploymentVenue`.
   - field `StoredPosition.deployedTo`.
   - mapping `globalVenueBannedUntil`.
-  - externals `registerDeploymentVenue`,
-    `deregisterDeploymentVenue`, `applyVenueRecall` (engine-only),
-    `markVenueLiquidationFailed` (engine-only), `getDeployedTo`,
-    `deployedToLength`.
+  - allocator callbacks `bindCuratorAllocation`, `syncCuratorPrincipal`;
+    engine-only `applyVenueRecall`, `markVenueLiquidationFailed`; and views
+    `getDeployedTo`, `deployedToLength`, `positionCoverage`.
 - `contracts/LiquidationEngine.sol`:
   - interface `ICdpDeploymentVenueView`.
   - storage `cdtToken` + setter `setCdtToken`.
@@ -837,8 +841,9 @@ ban, never a cascade deadlock). Best-effort, revert-free:
 5. `_checkInvariants()`; return `sent`.
 
 **No DEX swaps in this path, ever.** The only conversion is the Transmuter.
-Gas gate: per-venue fork benchmark must show worst-case recall inside the
-500k envelope, else the venue ships documented as buffer-only-recall.
+Gas gate: the bounded ten-leaf CuratorVault benchmark must show worst-case
+recall inside the 1.2m envelope, else the venue ships documented as
+buffer-only-recall.
 
 #### 11.8.4 Buffer (variable, refilled on withdrawals)
 
@@ -846,7 +851,7 @@ Gas gate: per-venue fork benchmark must show worst-case recall inside the
 sized to the venue's liquidity profile — cooldown-prone venues higher).
 USDC vaults hold `bufferCdtBps` of the buffer **pre-transmuted as CDT**:
 the latency hedge against venue AND transmuter illiquidity, and the gas
-hedge for the 500k envelope. Refill: every user withdrawal that leaves
+hedge for the 1.2m envelope. Refill: every user withdrawal that leaves
 `idle < target` pulls `withdrawn + shortfall` from the venue (capped by
 `_venueLiquid()`); deposits top the buffer before deploying excess;
 cranks refill opportunistically.

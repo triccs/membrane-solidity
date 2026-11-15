@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRateIndex.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRateIndex.sol	2026-09-21 01:24:47
+@@ -685,7 +685,7 @@
+         if (index != lastIndex) {
+             address moved = members[lastIndex];
+             members[index] = moved;
+-            _vaultState[moved].memberIndexPlusOne = uint96(indexPlusOne);
++            // MUTANT: moved member retains its stale reverse index.
+         }
+         members.pop();
+         state.memberIndexPlusOne = 0;

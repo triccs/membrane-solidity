@@ -40,6 +40,9 @@ contract SacrificeLedger {
 
     uint256 internal constant WAD = 1e18;
     uint256 internal constant WAD2 = 1e36;
+    /// @notice Fixed-point scale for the dormant paid lender-yield index.
+    /// @dev The 36-decimal scale preserves sub-native ownership across touches.
+    uint256 public constant PAID_YIELD_SCALE = 1e36;
     /// @dev Debt is stored in RAW² units: `raw2 = value·WAD³/π_at_accrual`,
     ///      i.e. the exact product `r·vt·ΔyPi` with NO division at
     ///      materialization. real value now = `raw2·π_now/WAD³`. This makes
@@ -58,26 +61,62 @@ contract SacrificeLedger {
     // -----------------------------------------------------------------
 
     struct TrancheLedger {
-        uint256 yPts;       // cumulative yield-per-share (WAD), points arm
-        uint256 yPi;        // π-divided tithe accumulator
-        uint256 pi;         // debt-scale index (0 ⇒ uninitialized ⇒ WAD)
-        uint64 epoch;       // bumps only on full wipe
-        uint256 sumRVt;     // Σ r_u·vt_u (exact products)
-        uint256 sumQ;       // Σ r_u·vt_u·yPiEntry_u (exact products)
+        uint256 yPts; // cumulative yield-per-share (WAD), points arm
+        uint256 yPi; // π-divided tithe accumulator
+        uint256 pi; // debt-scale index (0 ⇒ uninitialized ⇒ WAD)
+        uint64 epoch; // bumps only on full wipe
+        uint256 sumRVt; // Σ r_u·vt_u (exact products)
+        uint256 sumQ; // Σ r_u·vt_u·yPiEntry_u (exact products)
         uint256 storedDRaw; // Σ materialized d_raw (π-units)
     }
 
     struct UserLedger {
-        uint256 vt;         // ledger-side share mirror
-        uint256 r;          // cached sacrifice ratio (WAD, ≤ 1e18)
-        uint256 yPiEntry;   // tithe anchor
-        uint256 dRaw;       // materialized debt, π-units
-        uint256 ptsAnchor;  // points anchor (yPts units)
-        uint64 epoch;       // last-seen tranche epoch
+        uint256 vt; // ledger-side share mirror
+        uint256 r; // cached sacrifice ratio (WAD, ≤ 1e18)
+        uint256 yPiEntry; // tithe anchor
+        uint256 dRaw; // materialized debt, π-units
+        uint256 ptsAnchor; // points anchor (yPts units)
+        uint64 epoch; // last-seen tranche epoch
+    }
+
+    /// @notice Append-only time integral checkpoint. `value` applies from
+    ///         `timestamp` onward; `cumulative` is the exact value-seconds
+    ///         accumulated strictly before that timestamp.
+    struct ShareCheckpoint {
+        uint64 timestamp;
+        uint256 value;
+        uint256 cumulative;
+    }
+
+    /// @dev Policy-neutral ownership accounting for lender yield that an
+    ///      upstream component has already allocated to this exact tranche.
+    struct PaidYieldTranche {
+        uint256 indexWhole;
+        uint256 indexFraction;
+        uint256 totalInputNative;
+        uint256 indexedNative;
+        uint256 indexedFraction;
+    }
+
+    struct PaidYieldUser {
+        uint256 entryWhole;
+        uint256 entryFraction;
+        uint256 claimableNative;
+        uint256 remainderScaled;
     }
 
     mapping(bytes32 => mapping(bool => TrancheLedger)) internal _tranches;
     mapping(address => mapping(bytes32 => mapping(bool => UserLedger))) internal _users;
+
+    /// @dev Neutral ownership facts for delayed lender-yield attribution.
+    ///      These histories deliberately carry no allocation, claim, dust, or
+    ///      junior/senior preference policy. A later waterfall may read exact
+    ///      share-time over any closed interval without iterating holders.
+    mapping(bytes32 => mapping(bool => uint256)) internal _historyTotalVt;
+    mapping(bytes32 => mapping(bool => ShareCheckpoint[])) internal _totalShareHistory;
+    mapping(address => mapping(bytes32 => mapping(bool => ShareCheckpoint[]))) internal _userShareHistory;
+    mapping(bytes32 => mapping(bool => PaidYieldTranche)) internal _paidYieldTranches;
+    mapping(address => mapping(bytes32 => mapping(bool => PaidYieldUser))) internal _paidYieldUsers;
 
     /// @notice Deployer — only ever used to gate the one-shot wiring.
     address public immutable deployer;
@@ -91,15 +130,26 @@ contract SacrificeLedger {
     // -----------------------------------------------------------------
 
     event Wired(address transmuter, address points);
-    event TitheAccrued(
-        address indexed user, bytes32 indexed asset, bool junior, uint256 dRawDelta
-    );
+    event TitheAccrued(address indexed user, bytes32 indexed asset, bool junior, uint256 dRawDelta);
     event TrancheWiped(bytes32 indexed asset, bool junior, uint64 newEpoch);
+    event PaidLenderYieldIndexed(
+        bytes32 indexed asset,
+        bool junior,
+        uint256 amountNative,
+        uint256 supply,
+        uint256 indexDeltaWhole,
+        uint256 indexDeltaFraction,
+        uint256 indexedNativeDelta,
+        uint256 indexedFractionDelta
+    );
+    event PaidLenderYieldConsumed(address indexed lender, bytes32 indexed asset, bool junior, uint256 amountNative);
 
     error NotDeployer(address caller);
     error NotTransmuter(address caller);
     error AlreadyWired();
     error ZeroAddress();
+    error InvalidHistoryWindow(uint256 start, uint256 end, uint256 nowTs);
+    error PaidYieldOverConsumption(uint256 requestedNative, uint256 availableNative);
 
     modifier onlyTransmuter() {
         if (msg.sender != transmuter) revert NotTransmuter(msg.sender);
@@ -146,8 +196,7 @@ contract SacrificeLedger {
     function _liveRatio(address user) internal view returns (uint256 r) {
         address pts = points;
         if (pts.code.length == 0) return 0;
-        try IPointsAwardable(pts).sacrificeRatioWad(user, PointsSystem.Class.Lender)
-        returns (uint256 rr) {
+        try IPointsAwardable(pts).sacrificeRatioWad(user, PointsSystem.Class.Lender) returns (uint256 rr) {
             r = rr > WAD ? WAD : rr;
         } catch {
             r = 0;
@@ -213,9 +262,107 @@ contract SacrificeLedger {
     function _setVt(address user, bytes32 asset, bool junior, uint256 vtNow) internal {
         TrancheLedger storage t = _tranches[asset][junior];
         UserLedger storage u = _users[user][asset][junior];
+        uint256 vtBefore = u.vt;
+        // Absolute synchronization calls are intentionally idempotent. In
+        // particular, Transmuter retains a defensive post-transfer sync after
+        // `onTransfer`; an already synchronized balance must not grow history.
+        if (vtBefore == vtNow) return;
+        _materializePaidYield(user, asset, junior, vtBefore);
+        uint256 totalBefore = _historyTotalVt[asset][junior];
+        uint256 totalNow = vtNow >= vtBefore ? totalBefore + (vtNow - vtBefore) : totalBefore - (vtBefore - vtNow);
+
+        _writeShareCheckpoint(_userShareHistory[user][asset][junior], vtBefore, vtNow);
+        _writeShareCheckpoint(_totalShareHistory[asset][junior], totalBefore, totalNow);
+        _historyTotalVt[asset][junior] = totalNow;
+
         t.sumRVt = t.sumRVt - u.r * u.vt + u.r * vtNow;
         t.sumQ = t.sumQ - u.r * u.vt * u.yPiEntry + u.r * vtNow * u.yPiEntry;
         u.vt = vtNow;
+    }
+
+    /// @dev Crystallize all paid-yield ownership earned by `vtBefore` at the
+    ///      current index. Accrual remains scaled so fractional native atoms
+    ///      survive exits, wipes, transfers, and later re-entry.
+    function _materializePaidYield(address user, bytes32 asset, bool junior, uint256 vtBefore) internal {
+        PaidYieldTranche storage t = _paidYieldTranches[asset][junior];
+        PaidYieldUser storage u = _paidYieldUsers[user][asset][junior];
+        (uint256 deltaWhole, uint256 deltaFraction) =
+            _subtractSplit(t.indexWhole, t.indexFraction, u.entryWhole, u.entryFraction);
+        if (vtBefore != 0 && (deltaWhole != 0 || deltaFraction != 0)) {
+            uint256 nativeDelta = OZMath.mulDiv(vtBefore, deltaWhole, 1);
+            nativeDelta += OZMath.mulDiv(vtBefore, deltaFraction, PAID_YIELD_SCALE);
+            uint256 remainderDelta = mulmod(vtBefore, deltaFraction, PAID_YIELD_SCALE);
+            uint256 remainder = u.remainderScaled + remainderDelta;
+            if (remainder >= PAID_YIELD_SCALE) {
+                remainder -= PAID_YIELD_SCALE;
+                nativeDelta += 1;
+            }
+            u.claimableNative += nativeDelta;
+            u.remainderScaled = remainder;
+        }
+        u.entryWhole = t.indexWhole;
+        u.entryFraction = t.indexFraction;
+    }
+
+    function _subtractSplit(uint256 aWhole, uint256 aFraction, uint256 bWhole, uint256 bFraction)
+        internal
+        pure
+        returns (uint256 whole, uint256 fraction)
+    {
+        if (aFraction >= bFraction) {
+            whole = aWhole - bWhole;
+            fraction = aFraction - bFraction;
+        } else {
+            whole = aWhole - bWhole - 1;
+            fraction = PAID_YIELD_SCALE - bFraction + aFraction;
+        }
+    }
+
+    function _addSplit(uint256 aWhole, uint256 aFraction, uint256 bWhole, uint256 bFraction)
+        internal
+        pure
+        returns (uint256 whole, uint256 fraction)
+    {
+        whole = aWhole + bWhole;
+        fraction = aFraction + bFraction;
+        if (fraction >= PAID_YIELD_SCALE) {
+            fraction -= PAID_YIELD_SCALE;
+            whole += 1;
+        }
+    }
+
+    /// @dev O(1) append with same-timestamp coalescing. The old value owns the
+    ///      interval ending now; the new value owns time only after now.
+    function _writeShareCheckpoint(ShareCheckpoint[] storage history, uint256 oldValue, uint256 newValue) internal {
+        uint64 nowTs = uint64(block.timestamp);
+        uint256 length = history.length;
+        if (length == 0) {
+            history.push(ShareCheckpoint(nowTs, newValue, 0));
+            return;
+        }
+
+        ShareCheckpoint storage last = history[length - 1];
+        if (last.timestamp == nowTs) {
+            last.value = newValue;
+            return;
+        }
+        uint256 cumulative = last.cumulative + oldValue * (uint256(nowTs) - last.timestamp);
+        history.push(ShareCheckpoint(nowTs, newValue, cumulative));
+    }
+
+    function _integralAt(ShareCheckpoint[] storage history, uint256 timestamp) internal view returns (uint256) {
+        uint256 length = history.length;
+        if (length == 0 || timestamp < history[0].timestamp) return 0;
+
+        uint256 low;
+        uint256 high = length;
+        while (low < high) {
+            uint256 mid = (low + high) >> 1;
+            if (history[mid].timestamp <= timestamp) low = mid + 1;
+            else high = mid;
+        }
+        ShareCheckpoint storage checkpoint = history[low - 1];
+        return checkpoint.cumulative + checkpoint.value * (timestamp - uint256(checkpoint.timestamp));
     }
 
     /// @dev Debit `dOutRaw` from the user and the aggregate (paired).
@@ -231,12 +378,65 @@ contract SacrificeLedger {
     // Mutating hooks (Transmuter-only)
     // -----------------------------------------------------------------
 
-    /// @notice Yield event: R value credited against supply S. Never on
-    ///         losses. O(1); raises ρ for everyone (identity 3).
-    function onYield(bytes32 asset, bool junior, uint256 amount, uint256 supply)
+    /// @notice Record lender yield already allocated upstream to one asset
+    ///         tranche. This hook chooses no rate, split, source, maturity,
+    ///         grace, or payment route and does not interact with `onYield`.
+    /// @dev Each allocation divides independently. Division residue and every
+    ///      zero-supply allocation stay explicitly unallocated; neither can be
+    ///      inherited by a later entrant.
+    function recordPaidLenderYield(bytes32 asset, bool junior, uint256 amountNative) external onlyTransmuter {
+        if (amountNative == 0) return;
+        PaidYieldTranche storage t = _paidYieldTranches[asset][junior];
+        uint256 supply = _historyTotalVt[asset][junior];
+        uint256 indexDeltaWhole;
+        uint256 indexDeltaFraction;
+        uint256 indexedNativeDelta;
+        uint256 indexedFractionDelta;
+        if (supply != 0) {
+            indexDeltaWhole = amountNative / supply;
+            uint256 remainderNative = amountNative % supply;
+            indexDeltaFraction = OZMath.mulDiv(remainderNative, PAID_YIELD_SCALE, supply);
+            (t.indexWhole, t.indexFraction) =
+                _addSplit(t.indexWhole, t.indexFraction, indexDeltaWhole, indexDeltaFraction);
+
+            indexedNativeDelta = amountNative - remainderNative;
+            indexedNativeDelta += OZMath.mulDiv(indexDeltaFraction, supply, PAID_YIELD_SCALE);
+            indexedFractionDelta = mulmod(indexDeltaFraction, supply, PAID_YIELD_SCALE);
+            (t.indexedNative, t.indexedFraction) =
+                _addSplit(t.indexedNative, t.indexedFraction, indexedNativeDelta, indexedFractionDelta);
+        }
+        t.totalInputNative += amountNative;
+        emit PaidLenderYieldIndexed(
+            asset,
+            junior,
+            amountNative,
+            supply,
+            indexDeltaWhole,
+            indexDeltaFraction,
+            indexedNativeDelta,
+            indexedFractionDelta
+        );
+    }
+
+    /// @notice Debit a lender's materialized whole-native paid-yield claim.
+    ///         No token is sent; payout activation and routing remain dormant.
+    function consumePaidLenderYield(address lender, bytes32 asset, bool junior, uint256 amountNative)
         external
         onlyTransmuter
     {
+        UserLedger storage share = _users[lender][asset][junior];
+        _materializePaidYield(lender, asset, junior, share.vt);
+        PaidYieldUser storage u = _paidYieldUsers[lender][asset][junior];
+        if (amountNative > u.claimableNative) {
+            revert PaidYieldOverConsumption(amountNative, u.claimableNative);
+        }
+        u.claimableNative -= amountNative;
+        emit PaidLenderYieldConsumed(lender, asset, junior, amountNative);
+    }
+
+    /// @notice Yield event: R value credited against supply S. Never on
+    ///         losses. O(1); raises ρ for everyone (identity 3).
+    function onYield(bytes32 asset, bool junior, uint256 amount, uint256 supply) external onlyTransmuter {
         if (supply == 0 || amount == 0) return;
         TrancheLedger storage t = _tranches[asset][junior];
         uint256 dY = OZMath.mulDiv(amount, WAD, supply);
@@ -248,10 +448,7 @@ contract SacrificeLedger {
     ///         by the stake writedown factor k = (T−L)/T so every claim
     ///         component shrinks uniformly; the Transmuter's own
     ///         `total_staked −= L` is unchanged. Full wipe bumps the epoch.
-    function onLoss(bytes32 asset, bool junior, uint256 loss, uint256 stakedBefore)
-        external
-        onlyTransmuter
-    {
+    function onLoss(bytes32 asset, bool junior, uint256 loss, uint256 stakedBefore) external onlyTransmuter {
         if (stakedBefore == 0 || loss == 0) return;
         TrancheLedger storage t = _tranches[asset][junior];
         if (loss >= stakedBefore) {
@@ -282,24 +479,18 @@ contract SacrificeLedger {
 
     /// @notice Absolute vt-mirror update. MUST follow an `onTouch`-class
     ///         hook in the same tx (anchors fresh).
-    function onVtSet(address user, bytes32 asset, bool junior, uint256 vtNow)
-        external
-        onlyTransmuter
-    {
+    function onVtSet(address user, bytes32 asset, bool junior, uint256 vtNow) external onlyTransmuter {
         _setVt(user, asset, junior, vtNow);
     }
 
     /// @notice Exit `vtExit` shares. Returns the ρ-quoted payment net of
     ///         the pro-rata debt debit (identity 1 keeps ρ invariant),
     ///         structurally capped at `staked` (spec §5 never-overstate).
-    function onExit(
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 vtExit,
-        uint256 staked,
-        uint256 supply
-    ) external onlyTransmuter returns (uint256 payment, uint256 ptsFlush, bool wasSacrificer) {
+    function onExit(address user, bytes32 asset, bool junior, uint256 vtExit, uint256 staked, uint256 supply)
+        external
+        onlyTransmuter
+        returns (uint256 payment, uint256 ptsFlush, bool wasSacrificer)
+    {
         uint256 dReal;
         (ptsFlush, dReal, wasSacrificer) = _touch(user, asset, junior);
         TrancheLedger storage t = _tranches[asset][junior];
@@ -326,23 +517,10 @@ contract SacrificeLedger {
     ///         non-decreasing). Returns ok=false when the user's net
     ///         claim cannot cover `targetCdt` (caller decides: draw
     ///         clamps to the net claim via `netClaim`; repay reverts).
-    function onDrawShares(
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 targetCdt,
-        uint256 staked,
-        uint256 supply
-    )
+    function onDrawShares(address user, bytes32 asset, bool junior, uint256 targetCdt, uint256 staked, uint256 supply)
         external
         onlyTransmuter
-        returns (
-            bool ok,
-            uint256 vtBurn,
-            uint256 netClaim,
-            uint256 ptsFlush,
-            bool wasSacrificer
-        )
+        returns (bool ok, uint256 vtBurn, uint256 netClaim, uint256 ptsFlush, bool wasSacrificer)
     {
         (ptsFlush,, wasSacrificer) = _touch(user, asset, junior);
         TrancheLedger storage t = _tranches[asset][junior];
@@ -396,6 +574,73 @@ contract SacrificeLedger {
     // Views
     // -----------------------------------------------------------------
 
+    /// @notice Preview a lender's paid-yield ownership without mutating its
+    ///         checkpoint. `claimableNative` always floors to native atoms.
+    function paidLenderYieldOf(address lender, bytes32 asset, bool junior)
+        external
+        view
+        returns (
+            uint256 claimableNative,
+            uint256 remainderScaled,
+            uint256 entryWhole,
+            uint256 entryFraction,
+            uint256 currentIndexWhole,
+            uint256 currentIndexFraction
+        )
+    {
+        PaidYieldTranche storage t = _paidYieldTranches[asset][junior];
+        PaidYieldUser storage p = _paidYieldUsers[lender][asset][junior];
+        UserLedger storage u = _users[lender][asset][junior];
+        currentIndexWhole = t.indexWhole;
+        currentIndexFraction = t.indexFraction;
+        entryWhole = p.entryWhole;
+        entryFraction = p.entryFraction;
+        claimableNative = p.claimableNative;
+        remainderScaled = p.remainderScaled;
+        (uint256 deltaWhole, uint256 deltaFraction) =
+            _subtractSplit(currentIndexWhole, currentIndexFraction, entryWhole, entryFraction);
+        if (u.vt != 0 && (deltaWhole != 0 || deltaFraction != 0)) {
+            claimableNative += OZMath.mulDiv(u.vt, deltaWhole, 1);
+            claimableNative += OZMath.mulDiv(u.vt, deltaFraction, PAID_YIELD_SCALE);
+            uint256 remainderDelta = mulmod(u.vt, deltaFraction, PAID_YIELD_SCALE);
+            remainderScaled += remainderDelta;
+            if (remainderScaled >= PAID_YIELD_SCALE) {
+                remainderScaled -= PAID_YIELD_SCALE;
+                claimableNative += 1;
+            }
+        }
+    }
+
+    /// @notice Exact cumulative allocation conservation for one tranche.
+    /// @dev Split values prove the scaled identity without ever multiplying
+    ///      the lifetime whole-native input by `PAID_YIELD_SCALE`.
+    function paidLenderYieldConservation(bytes32 asset, bool junior)
+        external
+        view
+        returns (
+            uint256 inputNative,
+            uint256 indexedNative,
+            uint256 indexedFraction,
+            uint256 unallocatedNative,
+            uint256 unallocatedFraction,
+            bool conserved
+        )
+    {
+        PaidYieldTranche storage t = _paidYieldTranches[asset][junior];
+        inputNative = t.totalInputNative;
+        indexedNative = t.indexedNative;
+        indexedFraction = t.indexedFraction;
+        (unallocatedNative, unallocatedFraction) = _subtractSplit(inputNative, 0, indexedNative, indexedFraction);
+        (uint256 sumNative, uint256 sumFraction) =
+            _addSplit(indexedNative, indexedFraction, unallocatedNative, unallocatedFraction);
+        conserved = sumNative == inputNative && sumFraction == 0;
+    }
+
+    function paidLenderYieldIndex(bytes32 asset, bool junior) external view returns (uint256 whole, uint256 fraction) {
+        PaidYieldTranche storage t = _paidYieldTranches[asset][junior];
+        return (t.indexWhole, t.indexFraction);
+    }
+
     /// @notice Total outstanding tithe D for a tranche (value units).
     function currentD(bytes32 asset, bool junior) external view returns (uint256) {
         return _D(_tranches[asset][junior]);
@@ -403,11 +648,7 @@ contract SacrificeLedger {
 
     /// @notice ρ numerator (T + D) given the caller-supplied staked. The
     ///         Transmuter passes its live `total_staked`.
-    function rhoNumerator(bytes32 asset, bool junior, uint256 staked)
-        external
-        view
-        returns (uint256)
-    {
+    function rhoNumerator(bytes32 asset, bool junior, uint256 staked) external view returns (uint256) {
         return staked + _D(_tranches[asset][junior]);
     }
 
@@ -448,17 +689,53 @@ contract SacrificeLedger {
     function trancheLedger(bytes32 asset, bool junior)
         external
         view
-        returns (
-            uint256 yPts,
-            uint256 yPi,
-            uint256 pi_,
-            uint64 epoch,
-            uint256 sumRVt,
-            uint256 sumQ,
-            uint256 storedDRaw
-        )
+        returns (uint256 yPts, uint256 yPi, uint256 pi_, uint64 epoch, uint256 sumRVt, uint256 sumQ, uint256 storedDRaw)
     {
         TrancheLedger storage t = _tranches[asset][junior];
         return (t.yPts, t.yPi, _pi(t), t.epoch, t.sumRVt, t.sumQ, t.storedDRaw);
+    }
+
+    /// @notice Exact tranche share-time over a closed historical interval.
+    ///         Endpoint lookup is O(log checkpoints); no holder iteration.
+    function totalShareSeconds(bytes32 asset, bool junior, uint256 start, uint256 end) external view returns (uint256) {
+        if (start > end || end > block.timestamp) {
+            revert InvalidHistoryWindow(start, end, block.timestamp);
+        }
+        ShareCheckpoint[] storage history = _totalShareHistory[asset][junior];
+        return _integralAt(history, end) - _integralAt(history, start);
+    }
+
+    /// @notice Exact user share-time over a closed historical interval. A user
+    ///         that fully exits keeps all prior history, while a late entrant
+    ///         receives no ownership of time before its first mint.
+    function userShareSeconds(address user, bytes32 asset, bool junior, uint256 start, uint256 end)
+        external
+        view
+        returns (uint256)
+    {
+        if (start > end || end > block.timestamp) {
+            revert InvalidHistoryWindow(start, end, block.timestamp);
+        }
+        ShareCheckpoint[] storage history = _userShareHistory[user][asset][junior];
+        return _integralAt(history, end) - _integralAt(history, start);
+    }
+
+    /// @notice Current neutral history mirrors, exposed for synchronization
+    ///         conformance against the Transmuter's authoritative balances.
+    function historyBalances(address user, bytes32 asset, bool junior)
+        external
+        view
+        returns (uint256 userVt, uint256 totalVt)
+    {
+        userVt = _users[user][asset][junior].vt;
+        totalVt = _historyTotalVt[asset][junior];
+    }
+
+    function totalShareCheckpointCount(bytes32 asset, bool junior) external view returns (uint256) {
+        return _totalShareHistory[asset][junior].length;
+    }
+
+    function userShareCheckpointCount(address user, bytes32 asset, bool junior) external view returns (uint256) {
+        return _userShareHistory[user][asset][junior].length;
     }
 }

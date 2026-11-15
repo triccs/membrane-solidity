@@ -29,8 +29,14 @@ interface ITransmuterDrawTracker {
     ///         retired + amount > drawn.
     function retireForVault(uint256 usdcIn) external returns (uint256 cdtOut);
 
+    /// @notice Fee-free paired→CDT conversion for liquidation-recall value
+    ///         above the caller's remaining live draw exposure. Auth: listed
+    ///         curator vaults, for themselves. Does not change exposure.
+    function convertRecallForVault(uint256 pairedIn) external returns (uint256 cdtOut);
+
     function drawnOf(address vault) external view returns (uint256);
     function retiredOf(address vault) external view returns (uint256);
+    function liveVaultExposure(address vault) external view returns (uint256);
 
     /// @notice Public-path USDC→CDT fee at current recall-budget utilization
     ///         (HP-13 congestion curve), WAD.

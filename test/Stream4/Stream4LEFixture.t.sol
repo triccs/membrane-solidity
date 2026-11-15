@@ -101,7 +101,7 @@ contract MockPositionAndVenueView is ILiquidationPositionView, ICdpDeploymentVen
     }
     function markVenueLiquidationFailed(uint256 positionId, address venue) external {
         failHistory.push(FailCall({positionId: positionId, venue: venue}));
-        _banned[venue] = uint64(block.timestamp + 1 days);
+        _banned[venue] = uint64(block.timestamp + 12 hours);
         // Remove from deployedTo list to mirror CDP behavior.
         DeploymentVenue[] storage src = _deployedTo[positionId];
         for (uint256 i = 0; i < src.length; ++i) {

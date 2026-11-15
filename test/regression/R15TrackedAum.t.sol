@@ -11,8 +11,17 @@ import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
 import {Mintable, DrawSeam, RevDistSink} from "../RedemptionEngineIntegration.t.sol";
+import {
+    AllowAllCuratorVaultAdmission,
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorVaultFactory
+} from "../mocks/MockDeploymentVaultProvenance.sol";
 
-/// @dev Venue with a WRITE-DOWN knob. The sibling `Venue` in
+/// @dev Historical R15 detector adapted after owner ruling T1 deleted the
+///      trailing-payment rank. It now proves venue marks and payment records
+///      cannot rewrite the canonical declared-APR rank or tracked-AUM flow.
+///
+///      Venue with a WRITE-DOWN knob. The sibling `Venue` in
 ///      RedemptionEngineIntegration.t.sol can only lend (liquidity down, NAV
 ///      flat) or accrue (NAV up); R15 is about NAV going DOWN, so this one adds
 ///      `markDown`. Everything else is the same honest 4626 shape.
@@ -146,7 +155,6 @@ contract R15TrackedAumTest is Test {
     uint256 internal constant TL = 1 days;
     uint256 internal constant BOND = 200_000e18;
     uint256 internal constant PRINCIPAL = 1_000_000e18;
-    uint256 internal constant YIELD = 100_000e18;
     uint256 internal constant DECLARED_RATE_WAD = 1e17; // 10%
 
     function setUp() public {
@@ -156,7 +164,7 @@ contract R15TrackedAumTest is Test {
         revdist = new RevDistSink();
         draw = new DrawSeam(cdt, usdc);
 
-        factory = new CuratorVaultFactory();
+        factory = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(usdc));
         // T3/R15: the tracked-AUM ledger's SOLE writer. Deploy order is
@@ -165,8 +173,9 @@ contract R15TrackedAumTest is Test {
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
         registry.initialize(
-            address(revdist), address(factory), address(engine), address(allocator)
+            address(revdist), address(new AllowAllCuratorVaultAdmission()), address(engine), address(allocator)
         );
+        registry.setTransmuter(address(draw));
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -189,6 +198,8 @@ contract R15TrackedAumTest is Test {
         vault.setCurator(CURATOR);
         vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
         vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18);
         vm.warp(block.timestamp + TL);
@@ -223,45 +234,42 @@ contract R15TrackedAumTest is Test {
         vm.stopPrank();
     }
 
-    /// @dev Fund a real settled protocol payment, so the rate NUMERATOR is
-    ///      non-zero and the vault sits in an honest, low bucket.
-    function _settleOneHonestPayment() internal {
+    /// @dev Declare the canonical rank key. Payment history is deliberately
+    ///      absent from this helper because T1 deleted it from ranking.
+    function _declareHonestRate() internal {
         vm.prank(address(vault));
         registry.declareRate(address(vault), DECLARED_RATE_WAD);
-        usdc.mint(address(this), YIELD);
-        usdc.approve(address(venue), YIELD);
-        venue.accrueYield(YIELD);
-        vault.settleProtocolPayment();
     }
 
     // =================================================================
     // R15-1 — a venue write-down must not move the vault up the ladder
     // =================================================================
 
-    /// @notice The direct R15 repro. A vault with a real 1M book and one real
-    ///         settled payment sits in a low bucket. It then marks its own venue
+    /// @notice The direct R15 repro. A vault with a real 1M book and a declared
+    ///         APR sits in a low bucket. It then marks its own venue
     ///         down 99.99% — moving no tokens, paying nothing, harming only its
     ///         own depositors' NAV — and re-syncs by making a dust deposit.
     ///
     ///         PRE-FIX: `reportedAum` follows `totalAssets()` down to ~0, the
-    ///         `denom == 0 ⇒ denom = 1` clamp takes over, `realizedRate` blows up
+    ///         `denom == 0 ⇒ denom = 1` clamp took over, `realizedRate` blew up
     ///         and `bucketOf` pins at `MAX_BUCKET_INDEX` — the TOP of the ladder,
     ///         redeemed LAST, bought for free.
     ///
-    ///         POST-FIX: tracked AUM is flow-accumulated by the ALLOCATOR from
-    ///         the principal it actually routed, and never reads the venue mark,
-    ///         so the bucket does not move at all. Note the dust re-sync below
+    ///         POST-FIX: declared APR is the canonical rank key and tracked AUM
+    ///         is flow-accumulated by the ALLOCATOR from routed principal. AUM
+    ///         weights redemption and APR allowance but cannot rewrite rank.
+    ///         Note the dust re-sync below
     ///         goes through the organ too — the point is that even a fresh money
     ///         path taken AFTER the write-down cannot import the mark, because
     ///         what it credits is the ERC-20 the allocator just pulled, not
     ///         anything the venue says the book is worth.
     function test_R15_VenueMarkdownCannotBuyTopOfLadder() public {
         _allocate(PRINCIPAL);
-        _settleOneHonestPayment();
+        _declareHonestRate();
 
-        uint256 honestRate = registry.realizedRate(address(vault));
+        uint256 honestRate = registry.declaredRate(address(vault));
         uint256 honestBucket = registry.bucketOf(address(vault));
-        assertGt(honestRate, 0, "precondition: vault must have a real trailing payment");
+        assertEq(honestRate, DECLARED_RATE_WAD, "precondition: declared APR is canonical");
         assertLt(honestBucket, registry.MAX_BUCKET_INDEX(), "precondition: honest vault is not at the top");
 
         // The attack: mark the venue down to ~0.01% of book. No token moves.
@@ -281,37 +289,32 @@ contract R15TrackedAumTest is Test {
             registry.MAX_BUCKET_INDEX(),
             "R15: vault bought the TOP of the ladder (redeemed last) by marking its venue down"
         );
-        assertLe(
-            registry.realizedRate(address(vault)),
-            honestRate,
-            "R15: rate rose without a single additional payment"
-        );
+        assertLe(registry.declaredRate(address(vault)), honestRate, "R15: venue mark changed the declared rank key");
+        assertEq(registry.trackedAum(address(vault)), PRINCIPAL + 1e18, "ledger records flows only");
     }
 
     // =================================================================
     // R15-2 — exiting the capital must not manufacture a rate
     // =================================================================
 
-    /// @notice The slower route to the same place, using only honest operations.
-    ///         Settled payments live in a 30-day trailing window. Pay once,
-    ///         then take the capital back out, and a spot denominator collapses
-    ///         while the numerator's payment sits in the window for another 30
-    ///         days — the same unbounded rate, no venue mark required.
+    /// @notice The slower historical route to the same place, using only honest
+    ///         operations, was a trailing payment numerator divided by spot AUM.
+    ///         T1 deletes that mixed-horizon ratio: exiting capital can reduce
+    ///         redemption weight and future APR allowance, but cannot alter the
+    ///         already-declared rank key.
     ///
     ///         WHAT HOLDS THE LINE NOW. The 30-day AUM high-water that used to
     ///         floor the denominator was deleted with the organ rework, so the
-    ///         defense here is the R15 INVERSION, not a floor: a full exit
-    ///         debits at most the pro-rata principal and actual returned value.
-    ///         Any loss residue overstates the denominator, lowering the rate;
-    ///         a zero denominator yields rate 0. Neither direction lets an exit
-    ///         manufacture a higher-ranking rate.
+    ///         defense here is the R15 INVERSION plus declared-rate ranking: a
+    ///         full exit debits at most pro-rata principal and actual returned
+    ///         value, while the queue key stays exactly the declaration.
     function test_R15_ExitCannotManufactureRate() public {
         _allocate(PRINCIPAL);
-        _settleOneHonestPayment();
+        _declareHonestRate();
 
-        uint256 honestRate = registry.realizedRate(address(vault));
+        uint256 honestRate = registry.declaredRate(address(vault));
         uint256 honestBucket = registry.bucketOf(address(vault));
-        assertGt(honestRate, 0, "precondition: vault must have a real trailing payment");
+        assertEq(honestRate, DECLARED_RATE_WAD, "precondition: declared APR is canonical");
         assertLt(honestBucket, registry.MAX_BUCKET_INDEX(), "precondition: honest vault is not at the top");
 
         // Pull the capital back out. Entirely legitimate — that is the point.
@@ -331,42 +334,22 @@ contract R15TrackedAumTest is Test {
             honestBucket,
             "R15: withdrawing capital moved the vault UP the redemption ladder"
         );
-        assertLe(
-            registry.realizedRate(address(vault)),
-            honestRate,
-            "R15: rate rose because the denominator left while the payments stayed"
-        );
+        assertLe(registry.declaredRate(address(vault)), honestRate, "R15: exit changed the declared rank key");
     }
 
     // =================================================================
-    // R15-3 — the inverted zero rule
+    // R15-3 — actual payments cannot manufacture rank
     // =================================================================
 
-    /// @notice A vault the protocol has observed NO capital entering must not be
-    ///         rewarded for it. Pre-fix, zero AUM was clamped to `denom = 1`,
-    ///         which is the single most valuable denominator in the system. The
-    ///         fix returns rate 0 instead: bucket 0, redeemed FIRST.
-    ///
-    ///         Direction is the whole point — unmeasured capital gets the WORST
-    ///         rung, never the best. Reachable pre-fix because a fresh listed
-    ///         vault has `reportedAum == 0` until its first deposit.
-    function test_R15_UntrackedVaultIsRedeemedFirstNotLast() public {
-        // A payment recorded against a vault that never received a deposit.
-        // (`settleProtocolPayment` cannot produce one with no assets, so this
-        // drives the registry's own recording path directly — the same call the
-        // vault makes, and one that exists on both sides of the fix.)
+    /// @notice T1 class detector: an arbitrarily large actual payment remains
+    ///         observability only. With no declaration, it cannot create a
+    ///         nonzero queue key even when tracked AUM is zero.
+    function test_R15_RecordPaymentCannotManufactureRank() public {
         vm.prank(address(vault));
-        registry.recordPayment(address(vault), 1_000e18);
+        registry.recordPayment(address(vault), 1000e18);
 
-        assertEq(
-            registry.bucketOf(address(vault)),
-            0,
-            "R15: a vault with no tracked capital landed above bucket 0 (redeemed later, for free)"
-        );
-        assertEq(
-            registry.realizedRate(address(vault)),
-            0,
-            "R15: zero-denominator clamp manufactured a rate out of nothing"
-        );
+        assertEq(registry.bucketOf(address(vault)), 0, "R15: payment history manufactured a declared-rate bucket");
+        assertEq(registry.declaredRate(address(vault)), 0, "R15: payment history manufactured a declared rate");
+        assertEq(registry.totalPayments(address(vault)), 1000e18, "actual payment still observable");
     }
 }

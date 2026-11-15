@@ -21,6 +21,7 @@ import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
+import {deployCuratorVaultFactory} from "../mocks/MockDeploymentVaultProvenance.sol";
 
 /// @title  SCI-A3 RECALL-ONLY LANE, END TO END THROUGH `Cdp.liquidate`
 ///         (owner ruling 2026-09-17: the recall COMMITS, and "the Keeper needs
@@ -243,7 +244,12 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         tm = new CS3MockTransmuter(IERC20(address(usdc)), IERC20(address(cdt)), FEE_WAD);
         extVenue = new MockExternalVenue(IERC20(address(usdc)));
         dvImpl = new DeploymentVault4626();
-        cvFactory = new CuratorVaultFactory();
+        // Q89 merge (2026-11-15): this fixture was copied on `master` from the
+        // pre-carry `ContainmentChainRecall` chain. The curator line replaced
+        // that chain (factory with provenance stores, allocator auto-binding,
+        // no canonical-coverage register, no manual `registerDeploymentVenue`).
+        // The fixture below follows the curator-line chain; the test bodies
+        // and their assertions are unchanged.
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         curatorAllocator = new CuratorAllocator(registry, address(cdt), address(usdc));
 
@@ -259,15 +265,17 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
             address(cdp),
             SELL_WALL
         );
+        cvFactory = deployCuratorVaultFactory(address(dvFactory));
 
         vm.startPrank(OWNER);
         registry.initialize(REVDIST_SINK, address(cvFactory), address(this), address(curatorAllocator));
+        registry.setTransmuter(address(tm));
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
-        dvFactory.setCuratorRegistry(address(registry));
         cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
         usdc.mint(SEEDER, DV_SEED);
         usdc.mint(ALICE, STAKE);
-        cdp.setDeploymentVaultFactory(address(dvFactory));
+        cdp.setCuratorAllocator(address(curatorAllocator));
+        curatorAllocator.setCdp(address(cdp));
         vm.stopPrank();
 
         vm.startPrank(SEEDER);
@@ -292,10 +300,8 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
             bufferTargetWad: 0
         });
         cv = CuratorVault(payable(cvFactory.createCuratorVault(p, bytes32("chain"))));
-        registry.list(address(cv));
 
         vm.startPrank(OWNER);
-        dvFactory.registerCanonicalCoverageVault(address(cv));
         cv.setCdpContract(address(cdp)); // `onlyLiquidationEngine` derives from Cdp
         cv.setCurator(CURATOR);
         cv.setIsAllocator(ALLOC, true);
@@ -316,7 +322,12 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         vm.prank(ALLOC);
         cv.setSupplyQueue(q);
 
-        assertTrue(dvFactory.canonicalVenue(address(cv)), "fixture: the CV is coverage-eligible");
+        // Curator line: a vault is listed only once it is ownerless.
+        vm.prank(OWNER);
+        cv.renounceOwnership();
+        registry.list(address(cv));
+
+        assertTrue(registry.isListed(address(cv)), "fixture: the CV is coverage-eligible");
         assertEq(cv.liquidationEngine(), address(engine), "fixture: LE derived from the Cdp");
     }
 
@@ -358,12 +369,12 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     function _allocateAndRegister(uint256 pid) internal {
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
-        curatorAllocator.allocate(address(cv), STAKE);
+        // Curator line: the allocator binds the measured principal to the
+        // position in the same transaction (no manual register call).
+        curatorAllocator.allocate(pid, address(cv), STAKE);
         vm.stopPrank();
         assertGt(cv.depositPrincipal(ALICE), 0, "fixture: borrower is in the CuratorVault");
 
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(cv), STAKE);
         assertEq(cdp.deployedToLength(pid), 1, "fixture: exactly one recall pointer");
     }
 

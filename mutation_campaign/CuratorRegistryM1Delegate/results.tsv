@@ -1,0 +1,5 @@
+id	compile	broad_runtime	exact_named	classification
+M1_ALWAYS_RATE_FACET	PASS	KILLED	SURVIVED	phi setup and funded-observation runtime kill; named exposure rollback passes
+M2_ALWAYS_PHI_FACET	PASS	KILLED	KILLED	named exposure rollback receives no expected facet error
+M3_CALL_NOT_DELEGATECALL	PASS	KILLED	KILLED	DirectFacetCall setup failure and named exposure rollback mismatch
+M4_GENERIC_REVERT	PASS	KILLED	KILLED	production phi and named exposure rollback receive wrong error bytes

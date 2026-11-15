@@ -326,7 +326,7 @@ contract MembranePositionLifecycleGasTest is RealWiringFixture {
     ///      once, not per join.
     function test_S8_open_deposit_borrow_oneTx() public {
         _primeLifecycle();
-        router = new CdpRouter(address(cdp), address(cdt));
+        router = new CdpRouter(address(cdp), address(cdt), address(0xA110CA7012)); // Q89 merge: curator-line ctor takes the allocator; unused on this path
         _fundActor(ROUTER_JOINER, 20e18, 0);
 
         vm.prank(ROUTER_JOINER);
@@ -437,7 +437,7 @@ contract MembranePositionLifecycleGasTest is RealWiringFixture {
     /// case, forcing the extra forwarding transfer).
     function test_S8_router_join_existingPosition_control() public {
         uint256 pid = _setupSteadyPosition();
-        router = new CdpRouter(address(cdp), address(cdt));
+        router = new CdpRouter(address(cdp), address(cdt), address(0xA110CA7012)); // Q89 merge: curator-line ctor takes the allocator; unused on this path
 
         vm.prank(STEADY_OWNER);
         cdp.setPositionOperator(address(router), true); // one-time consent, unmeasured

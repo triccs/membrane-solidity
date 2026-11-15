@@ -409,7 +409,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         constants are the source of truth; if they change, this
     ///         file is updated in lock-step under DV-5 review).
     uint256 internal constant VENUE_VIEW_GAS_LIMIT = 150_000;
-    uint256 internal constant VENUE_CALL_GAS_LIMIT = 500_000;
+    uint256 internal constant VENUE_CALL_GAS_LIMIT = 1_200_000;
     uint256 internal constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
 
     /// @notice The invariants library uses 5e16 (5%) as the cap for
@@ -1079,6 +1079,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _runLiquidation(positionId, owner_, caller_);
     }
 
+    // Q89 merge note (2026-11-15): the curator line guarded this entry with
+    // `_requirePositionController()` (a try/catch handshake on
+    // `Cdp.liquidationEngine()` that PASSED while `positionView` was unwired
+    // and for a position-view double without the getter). `master`'s
+    // `onlyCdp` (N12, owner ruling 2026-09-17) covers the same defect and
+    // fails CLOSED in both cases, so it is the gate that is kept. The
+    // curator helper, its `NotPositionController` error and the 2-arg
+    // `liquidate` overload are not carried over.
+
     function _runLiquidation(uint256 positionId, address owner_, address caller_) internal {
         if (owner_ == address(0)) revert ZeroAddress();
         emit LiquidationStarted(positionId, owner_, caller_);
@@ -1348,7 +1357,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///           of the loop — the rest of the cascade is then guaranteed
     ///           to have its full gas envelope.
     ///         - Wraps both calls in `try` with explicit gas budgets so
-    ///           a malicious venue cannot consume more than 150k / 500k
+    ///           a malicious venue cannot consume more than 150k / 1.2m
     ///           respectively.
     ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
     ///           empty for this user); we skip without banning.

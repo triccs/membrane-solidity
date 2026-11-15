@@ -47,6 +47,7 @@ When a property is added, link it here. When a property fails or is removed, rem
 | `applyDeltaToCaps` inverse | `test/Stream3/CdpFixedRateSymbolic.t.sol::test_Fuzz_ApplyDeltaInverse` |
 | Fixed-rate cap predicate correctness | `test/Stream3/CdpFixedRateSymbolic.t.sol::test_Fuzz_CapPredicateCorrectness` |
 | Segment-split sum conservation | `test/Stream3/CdpFixedRateSymbolic.t.sol::test_Fuzz_SegmentSplitSumsConserved` |
+| Bridge recovery funded target is invariant to installment partition | `test/BridgeRecoveryLedger.t.sol::testFuzz_FragmentedFundingMatchesCumulativeFormula` |
 
 ## L5 — Foundry stateful invariants
 
@@ -57,6 +58,11 @@ When a property is added, link it here. When a property fails or is removed, rem
 | `invariant_segmentAmountConservation` | `test/Stream3/CdpFixedRateProperty.t.sol` |
 | Rate-assurance (per organ) | `test/invariants/<Organ>Invariants.t.sol` (16 organs) |
 | Post-op solvency (Invariant B) | wired into every position-touching external in `Cdp.sol` |
+| Curator carry-ledger live exposure equals Registry cache and settled ordinary observed-funded RateIndex membership; elapsed time alone does not advance checkpoint ghosts | `test/invariants/CuratorRegistryInvariants.t.sol::invariant_live_exposure_membership_and_quantization` |
+| Every touched Curator RateIndex band has exact swap-pop page, live AUM, and bitmap occupancy; abandoned bands are empty and no within-band order is assumed | `test/invariants/CuratorRegistryInvariants.t.sol::invariant_swap_pop_member_index_consistent` |
+| Curator cheapest-9% indexed-AUM aggregates conserve independent checkpoint-scoped carry-ledger facts | `test/invariants/CuratorRegistryInvariants.t.sol::invariant_rate_index_aggregates_conserved` |
+| Declared obligations, pending activation, primary recordPayment, and atomic settlement cannot buy ordinary observed rank | `test/invariants/CuratorRegistryInvariants.t.sol::invariant_declaration_and_payment_cannot_buy_rank` |
+| Failed carry-ledger exposure validation rolls Registry cache, index membership, and ledger state back atomically | `test/invariants/CuratorRegistryInvariants.t.sol::invariant_exposure_publication_is_atomic` |
 
 ## L6 — Differential replay scenarios
 

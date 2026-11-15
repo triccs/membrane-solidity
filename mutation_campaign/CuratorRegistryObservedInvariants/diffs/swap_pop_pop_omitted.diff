@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRateIndex.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRateIndex.sol	2026-09-21 01:25:29
+@@ -687,7 +687,7 @@
+             members[index] = moved;
+             _vaultState[moved].memberIndexPlusOne = uint96(indexPlusOne);
+         }
+-        members.pop();
++        // MUTANT: removed member remains in the band array.
+         state.memberIndexPlusOne = 0;
+     }
+ 

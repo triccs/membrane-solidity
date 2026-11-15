@@ -1,0 +1,13 @@
+--- /private/tmp/membrane-registry-observed-invariants.6ErXCF/mutation-results/CuratorRegistryObservedInvariants/CuratorRegistryInvariants.original.t.sol	2026-09-21 01:31:22
++++ /private/tmp/membrane-registry-observed-invariants.6ErXCF/test/invariants/CuratorRegistryInvariants.t.sol	2026-09-21 01:36:27
+@@ -318,6 +318,10 @@
+         bytes32 rankBefore = _rankAuthorityHash(v);
+         vm.prank(v);
+         try reg.settlePayment(amount) {
++            address indexAddress = reg.rateIndex();
++            uint256 live = reg.redemptionExposure(v);
++            vm.prank(address(reg));
++            CuratorRateIndex(indexAddress).syncVault(v, live, 0, amount);
+             _checkRankNeutral(v, rankBefore);
+         } catch {}
+     }

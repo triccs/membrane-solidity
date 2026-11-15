@@ -30,6 +30,7 @@ interface ICuratorVaultLensViews {
     function totalAssets() external view returns (uint256);
     function instantLiquidity() external view returns (uint256);
     function lastSettledAssets() external view returns (uint256);
+    function owedProtocol() external view returns (uint256);
     function registry() external view returns (address);
     function withdrawQueue(uint256 i) external view returns (address venue);
     function withdrawQueueLength() external view returns (uint256);
@@ -37,10 +38,10 @@ interface ICuratorVaultLensViews {
 
 /// @title  ICuratorRegistryRateViews
 /// @notice Minimal read slice of `contracts/CuratorRegistry.sol`.
-///         `declaredRate` is the public per-vault declared payment-rate
-///         mapping (CuratorRegistry.sol:203).
+///         `aprAllowance` includes the stored allowance and the live elapsed
+///         segment under the current declared APR and tracked AUM.
 interface ICuratorRegistryRateViews {
-    function declaredRate(address vault) external view returns (uint256 rateWad);
+    function aprAllowance(address vault) external view returns (uint256 allowance);
 }
 
 /// @title  IUsdeCoolingViews
@@ -79,8 +80,6 @@ contract VaultLens {
     ///      size needs a fresh lens deploy (lenses are redeployable by
     ///      design — mechanism contracts are not).
     uint256 internal constant MAX_CHECKPOINTS = 96;
-
-    uint256 internal constant WAD = 1e18;
 
     // -----------------------------------------------------------------
     // DeploymentVault family (any variant)
@@ -142,24 +141,26 @@ contract VaultLens {
     // CuratorVault
     // -----------------------------------------------------------------
 
-    /// @notice CDT the curator would owe if `settleProtocolPayment` ran now:
-    ///         realized gain over the settlement snapshot × the registry
-    ///         declared rate. Re-serve of the retired
-    ///         `CuratorVault.pendingProtocolPayment` (VIEW ONLY, for UIs —
+    /// @notice Deposit-asset amount currently payable to the protocol if
+    ///         `settleProtocolPayment` ran now: existing arrears plus realized
+    ///         gain capped by the time-segmented APR allowance. Re-serve of the
+    ///         retired `CuratorVault.pendingProtocolPayment` (VIEW ONLY, for UIs —
     ///         never used for ranking).
     function pendingProtocolPayment(address vault) external view returns (uint256) {
         ICuratorVaultLensViews cv = ICuratorVaultLensViews(vault);
         uint256 ta = cv.totalAssets();
         uint256 settled = cv.lastSettledAssets();
         uint256 gain = ta > settled ? ta - settled : 0;
-        if (gain == 0) return 0;
-        uint256 rate = ICuratorRegistryRateViews(cv.registry()).declaredRate(vault);
-        return gain.mulDiv(rate, WAD);
+        uint256 allowance = ICuratorRegistryRateViews(cv.registry()).aprAllowance(vault);
+        uint256 current = gain < allowance ? gain : allowance;
+        uint256 arrears = cv.owedProtocol();
+        return current > type(uint256).max - arrears ? type(uint256).max : arrears + current;
     }
 
     /// @notice Withdrawal-capacity bands for `vault` (HP-39 3-band UI).
     ///         Re-serve of the retired `CuratorVault.liquidityBands`:
-    ///         - `instant`: serveable this block (`instantLiquidity()`).
+    ///         - `instant`: shareholder-serveable this block, capped by
+    ///           liability-net `totalAssets()`.
     ///         - `coolingWithEta`: Σ venue-wide cooling over the withdraw
     ///           queue — capital with a KNOWN unlock (e.g. sUSDe cooldown).
     ///         - `structurallyIlliquid`: the remainder, floored at 0.
@@ -175,13 +176,16 @@ contract VaultLens {
         returns (uint256 instant, uint256 coolingWithEta, uint256 structurallyIlliquid)
     {
         ICuratorVaultLensViews cv = ICuratorVaultLensViews(vault);
-        instant = cv.instantLiquidity();
+        uint256 ta = cv.totalAssets();
+        uint256 grossInstant = cv.instantLiquidity();
+        instant = grossInstant < ta ? grossInstant : ta;
         uint256 len = cv.withdrawQueueLength();
         for (uint256 i = 0; i < len; i++) {
             coolingWithEta += _venueCooling(cv.withdrawQueue(i));
         }
-        uint256 ta = cv.totalAssets();
-        uint256 accounted = instant + coolingWithEta;
+        uint256 accounted = instant > type(uint256).max - coolingWithEta
+            ? type(uint256).max
+            : instant + coolingWithEta;
         structurallyIlliquid = ta > accounted ? ta - accounted : 0;
     }
 

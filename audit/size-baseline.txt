@@ -21,10 +21,10 @@ Collateral	10825
 CollateralInvariants	57
 Create2	57
 CuratorAllocator	4231
-CuratorRegistry	16550
+CuratorRegistry	18814
 CuratorRegistryInvariants	57
-CuratorVault	21986
-CuratorVaultFactory	1495
+CuratorVault	24216
+CuratorVaultFactory	1716
 CuratorVaultInitCodeStore	57
 Debt	7193
 DebtInvariants	57
@@ -112,7 +112,7 @@ Panic	57
 PartialVenue	756
 PassiveVenue4626	3789
 PetNFT	5299
-PointsSystem	9111
+PointsSystem	10010
 PointsSystemInvariants	57
 PositionCustody	5839
 RW_DiscoLtv	225
@@ -124,7 +124,7 @@ RevertCallVenue	384
 RevertOnEveryCallVenue	1123
 RevertViewVenue	226
 RotationStrategist	4268
-RuleVaultFactory	2194
+RuleVaultFactory	2415
 RuleVaultLens	2129
 S4CanonicalSource	504
 S4DiscoStub	225

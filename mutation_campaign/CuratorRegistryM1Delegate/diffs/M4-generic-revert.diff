@@ -1,0 +1,10 @@
+--- contracts/CuratorRegistry.sol
++++ contracts/CuratorRegistry.sol
+@@
+         (bool ok, bytes memory returned) = target.delegatecall(callData);
+         if (!ok) {
+-            assembly ("memory-safe") {
+-                revert(add(returned, 32), mload(returned))
+-            }
++            revert BondEscrowReadFailed();
+         }

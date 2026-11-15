@@ -1,0 +1,111 @@
+id	status	mutation
+deposit_mirror_resets_prior_rights	KILLED	deposit discards previously authenticated rights
+total_assets_uses_physical	KILLED	totalAssets counts donated physical shares
+deposit_mirror_omitted	KILLED	deposit omits mirror increase
+deposit_mirror_duplicated	KILLED	deposit increases mirror twice
+deposit_mirror_wrong_amount	KILLED	deposit increases mirror by terminal assets
+deposit_mirror_uses_physical_total	KILLED	deposit assigns donated physical total
+deposit_mint_omitted	KILLED	deposit omits outer mint
+deposit_mint_duplicated	KILLED	deposit mints twice
+deposit_mint_wrong_amount	KILLED	deposit mints terminal assets
+deposit_mint_wrong_recipient	KILLED	deposit mints to child
+deposit_pair_reversed	KILLED	deposit supply commits before mirror
+deposit_announce_before_commits	KILLED	deposit announces before rights commits
+deposit_backing_guard_removed	KILLED	deposit accepts callback-created active-share deficit
+start_mirror_omitted	KILLED	start omits mirror retirement
+start_mirror_duplicated	KILLED	start retires mirror twice
+start_mirror_wrong_amount	KILLED	start retires one fewer mirror unit
+start_mirror_uses_physical_total	KILLED	start assigns post-retirement physical total
+start_burn_omitted	KILLED	start omits outer burn
+start_burn_duplicated	KILLED	start burns twice
+start_burn_wrong_amount	KILLED	start burns one fewer share
+start_burn_wrong_recipient	KILLED	start burns child balance
+start_pair_reversed	KILLED	start supply commits before mirror
+start_retired_delta_guard_removed	KILLED	start accepts short venue-share retirement
+start_controller_asset_guard_removed	KILLED	start loses the pre-delivery controller-balance exact-error boundary
+start_blank_root_guard_removed	KILLED	start accepts a nonblank native work root
+start_zero_attempt_guard_removed	KILLED	start accepts zero attempt id
+start_attempt_replay_guard_removed	KILLED	start reuses an attempt in the same root
+start_terminal_relation_removed	KILLED	terminal start accepts nonzero current attempt or remaining
+start_active_relation_removed	KILLED	active start accepts wrong attempt, zero remaining, or expired deadline
+start_terminal_attempt_state_removed	KILLED	terminal start ignores retired attempt state
+start_active_attempt_state_removed	KILLED	active start ignores live attempt state
+start_physical_receipt_guard_removed	KILLED	start trusts cumulative counter without physical receipt
+start_receipt_uses_physical_delta	KILLED	start attributes inert child custody as receipt
+start_wrong_beneficiary	KILLED	ledger assigns pending right to venue
+start_wrong_retired_units	KILLED	ledger records native remaining instead of retired shares
+start_wrong_reserved_basis	KILLED	ledger records retired shares as basis
+start_wrong_external_key	KILLED	ledger loses attempt provenance key
+start_wrong_immediate_receipt	KILLED	ledger omits immediate authenticated receipt
+start_ticket_open_after_burn	KILLED	start opens ledger after committed-rights retirement
+start_work_epoch_not_updated	KILLED	start leaves work epoch stale
+start_root_used_omitted	KILLED	start does not consume work root
+start_attempt_used_omitted	KILLED	start does not consume attempt id
+start_attempt_index_wrong	KILLED	start stores zero attempt index
+start_state_index_wrong	KILLED	start stores zero state index
+start_receipt_index_wrong	KILLED	start ignores immediate receipt index
+start_inert_uses_total_child	KILLED	start treats authenticated receipt as inert custody
+start_immediate_settlement_omitted	KILLED	terminal start leaves ledger open
+start_active_ticket_wrong	KILLED	start stores zero active ticket
+start_active_root_wrong	KILLED	start stores zero work root
+start_active_attempt_wrong	KILLED	start stores zero attempt
+start_active_remaining_wrong	KILLED	start stores retired shares as remaining work
+start_active_paid_wrong	KILLED	start stores zero cumulative paid
+start_active_deadline_wrong	KILLED	start stores zero deadline
+start_send_omitted	KILLED	start does not deliver immediate receipt
+exact_increase_guards_removed	KILLED	exact receiver-increase checks become inert
+send_child_decrease_guard_removed	KILLED	delivery accepts child-side surcharge
+start_post_send_share_guard_removed	KILLED	start delivery may mutate active venue shares
+start_announce_before_commits	KILLED	start announces before rights retirement
+start_announce_after_burn_before_state	KILLED	start announces after burn but before replay, active-state, settlement, and delivery commits
+start_backing_guard_removed	KILLED	start accepts active-share deficit
+checkpoint_remaining_guard_removed	KILLED	checkpoint accepts increased remaining work
+checkpoint_counter_guard_removed	KILLED	checkpoint accepts decreasing cumulative paid
+checkpoint_terminal_relation_removed	KILLED	checkpoint terminal accepts live attempt or remaining work
+checkpoint_active_identity_removed	KILLED	checkpoint ignores attempt and deadline drift
+checkpoint_active_zero_remaining_removed	KILLED	checkpoint permits nonterminal zero remaining
+checkpoint_terminal_attempt_state_removed	KILLED	terminal checkpoint ignores attempt retirement
+checkpoint_active_attempt_state_removed	KILLED	active checkpoint ignores live attempt state
+checkpoint_receipt_uses_total_counter	KILLED	checkpoint re-delivers cumulative paid
+checkpoint_physical_guard_removed	KILLED	checkpoint trusts counter without physical custody
+checkpoint_objective_guard_removed	KILLED	checkpoint accepts no objective progress
+checkpoint_receipt_record_omitted	KILLED	checkpoint omits ledger receipt accounting
+checkpoint_receipt_record_wrong	KILLED	checkpoint records one fewer receipt
+checkpoint_state_index_not_advanced	KILLED	checkpoint state index stays unchanged
+checkpoint_receipt_index_not_advanced	KILLED	paid checkpoint receipt index stays unchanged
+checkpoint_inert_not_updated	KILLED	checkpoint leaves stale inert custody
+checkpoint_settlement_omitted	KILLED	terminal checkpoint omits ledger settlement
+checkpoint_clear_omitted	KILLED	terminal checkpoint leaves active state live
+checkpoint_announce_before_settle_clear_delivery	KILLED	terminal checkpoint announces before ledger settlement, active clear, and delivery
+checkpoint_remaining_not_updated	KILLED	nonterminal checkpoint leaves stale remaining work
+checkpoint_paid_not_updated	KILLED	nonterminal checkpoint leaves stale paid counter
+checkpoint_send_omitted	KILLED	checkpoint does not deliver receipt
+checkpoint_post_send_share_guard_removed	KILLED	checkpoint delivery may mutate active venue shares
+rekick_deadline_guard_removed	KILLED	rekick starts before deadline
+rekick_prestate_guard_removed	KILLED	rekick ignores exact stored native prestate
+rekick_old_live_state_removed	KILLED	rekick ignores old attempt live state
+rekick_new_id_guard_removed	KILLED	rekick accepts zero or repeated attempt id
+rekick_replay_guard_removed	KILLED	rekick reuses an attempt id in the same root
+rekick_poststate_guard_removed	KILLED	rekick accepts identity, value, or deadline drift
+rekick_old_retired_state_removed	KILLED	rekick ignores old attempt retirement
+rekick_new_active_state_removed	KILLED	rekick ignores new attempt activation
+rekick_child_asset_guard_removed	KILLED	rekick permits child terminal-asset mutation
+rekick_controller_asset_guard_removed	KILLED	rekick permits controller terminal-asset mutation
+rekick_share_guard_removed	KILLED	rekick permits active venue-share mutation
+rekick_ledger_omitted	KILLED	rekick omits durable ledger attempt update
+rekick_attempt_used_omitted	KILLED	rekick does not consume new attempt id
+rekick_active_attempt_wrong	KILLED	rekick stores old attempt id
+rekick_deadline_not_updated	KILLED	rekick leaves stale deadline
+rekick_attempt_index_not_advanced	KILLED	rekick attempt index stays unchanged
+rekick_state_index_not_advanced	KILLED	rekick state index stays unchanged
+rekick_announce_before_commits	KILLED	rekick announces before ledger and active state updates
+rekick_announce_after_ledger_before_local_commits	KILLED	rekick announces after ledger but before replay and active-state commits
+max_deposit_backing_guard_removed	KILLED	maxDeposit reports capacity despite deficient backing
+max_deposit_equality_removed	KILLED	maxDeposit ignores mirror-supply corruption
+max_deposit_runtime_removed	KILLED	maxDeposit ignores venue runtime mutation
+view_equality_removed	KILLED	authenticated views ignore mirror-supply corruption
+view_backing_guard_removed	KILLED	authenticated views ignore physical backing below rights
+deposit_runtime_guard_removed	KILLED	deposit loses typed runtime-mutation error
+start_runtime_guard_removed	KILLED	start loses typed runtime-mutation error
+checkpoint_runtime_guard_removed	KILLED	checkpoint loses typed runtime-mutation error
+rekick_runtime_guard_removed	KILLED	rekick loses typed runtime-mutation error

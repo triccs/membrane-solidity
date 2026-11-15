@@ -123,12 +123,16 @@ Parity audits MUST NOT flag any of it as drift or missing-Rust. `.qnt` specs are
 extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
 *what looks wrong → why intentional → source* shape.
 
-- **`CuratorRegistry` has no Rust counterpart, and its bond-curve / slash-cap / bucket-width are code
-  constants with no setters.** → PORT-ONLY economic organ: listing + bond→AUM-cap curve (20%→5% linear
-  over 90d clean record, slash resets the ramp), trailing-realized-payment 0.5% buckets, and 10%-of-bond
-  per-incident slash routed through the RevenueDistributor. The absence of admin setters is deliberate
-  (no lever to strand or free-ride a curator's bond — `specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2).
-  → Source: HP-5/7/8/25/27/29/37c; `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A11.
+- **PARTLY SUPERSEDED 2026-09-08 — the old reputation curve is not sufficient
+  backing for redemption-exposed CuratorVaults.** `CuratorRegistry` remains a
+  PORT-ONLY economic organ, but the owner replaced its bond-free base cap plus
+  20%→5% reputation capacity role with an always-on curator-funded φ reserve for
+  Transmuter eligibility. The required reserve is proportional to tracked AUM,
+  does not fall when the vault rate rises, and has a fourteen-day withdrawal
+  wind-down. Existing slash-cap and bucket-width rulings are unaffected unless
+  separately amended. The current curve code is non-conforming and must not be
+  defended as known-by-design. → Source: `specs/CAPITAL_LOSS_SURFACE.md` HP-A2;
+  `docs/CS3-PHI-APR-IMPLEMENTATION.md` "Post-checkpoint owner rulings".
 
 - **`CuratorVault` looks like copied MetaMorpho / Morpho Blue code.** → It is a *reimplementation from
   the SHAPE description only* (`docs/CURATOR-LAYER-MAPPING.md`, "reimplement-don't-fork"), NOT forked GPL
@@ -206,14 +210,18 @@ shape.
   excluded via `redemptionExposed[]` (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting
   view, the CDT-vault exclusion, or the 3% floor. → Source: HP-35/35b; §A11; gap G4.
 
-- **A below-avoidance CuratorVault receives less CDT than the USDC it serves in a redemption.** → PORT-ONLY
-  queue shield φ (owner decisions T9/T13/T16/T17, 2026-09-08): the lender remains at par, while the vault
-  pays a linear fee keyed to the same trailing `realizedRate` used for queue rank. The base is the larger
-  of the live Transmuter utilization quote and the implementation's 50 bp floor, capped by the existing
-  5% `MAX_USAGE_FEE`; there is no new governance knob. Partial fills pay only on actual service. One plain
-  CDT transfer replenishes the immutable Transmuter reserve and deliberately creates no fee-ledger or
-  tranche claim. Do not flag the vault-side CDT shortfall or unattributed Transmuter transfer as drift.
-  → Source: `RedemptionEngine._walk`, `CuratorVault.serveRedemption`, HP-A20.
+- **SUPERSEDED 2026-09-08 — do flag the current vault-side φ shortfall.** The
+  earlier implementation charged CuratorVault depositors by delivering less CDT
+  than the USDC served. The owner rejected that funding source. The replacement
+  is a curator-funded tripwire: every redemption-exposed vault continuously
+  reserves enough bond for one full-AUM φ charge, independent of its current
+  rate; the first assignment during an under-avoidance episode debits the bond,
+  sends CDT directly to the Transmuter lender pool, and raises the vault's
+  effective rate floor to the observed avoidance rate. The same underpayment
+  episode cannot charge again, and an underlying venue failure receives its own
+  twelve-hour timeout. The current code remains non-conforming until the
+  replacement and its detectors land. → Source:
+  `docs/CS3-PHI-APR-IMPLEMENTATION.md` "Post-checkpoint owner rulings"; HP-A20.
 
 - **Every curator asset-holding contract asserts `heldBalance >= trackedLedger` on its money paths and
   reverts on a mismatch.** → Owner requirement (exploit tripwire): `RedemptionEngine._assertSolvent`

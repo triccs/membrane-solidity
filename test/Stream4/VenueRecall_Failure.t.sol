@@ -30,7 +30,7 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
         (, address banned) = view_.failHistory(0);
         assertEq(banned, address(bad));
         assertEq(view_.recallHistoryLength(), 0, "no recall on view-revert");
-        assertEq(view_.globalVenueBannedUntil(address(bad)), uint64(block.timestamp + 1 days));
+        assertEq(view_.globalVenueBannedUntil(address(bad)), uint64(block.timestamp + 12 hours));
     }
 
     function test_CallRevert_MarksFailedAndBans() public {
@@ -45,7 +45,7 @@ contract VenueRecall_FailureTest is Stream4LEFixture {
 
         assertEq(view_.failHistoryLength(), 1);
         assertEq(view_.recallHistoryLength(), 0);
-        assertEq(view_.globalVenueBannedUntil(address(bad)), uint64(block.timestamp + 1 days));
+        assertEq(view_.globalVenueBannedUntil(address(bad)), uint64(block.timestamp + 12 hours));
     }
 
     function test_SilentZeroDelta_MarksFailedAndBans() public {

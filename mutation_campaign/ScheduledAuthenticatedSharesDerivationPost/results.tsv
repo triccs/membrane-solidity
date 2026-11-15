@@ -1,0 +1,40 @@
+id	status	mutation
+getter_constant_zero	KILLED	derived getter is constant zero
+getter_off_by_one	KILLED	derived getter adds one to nonzero supply
+getter_uses_total_physical	KILLED	derived getter substitutes donated physical venue shares
+deposit_mint_omitted	KILLED	deposit omits outer mint
+deposit_mint_duplicated	KILLED	deposit mints twice
+deposit_mint_wrong_amount	KILLED	deposit mints terminal assets
+deposit_mint_wrong_recipient	KILLED	deposit mints to child
+deposit_announce_before_mint	KILLED	deposit announces before supply commit
+removed_slot_5_deposit_sstore	KILLED	deposit writes the removed mirror slot
+reintroduced_mirror_word	KILLED	reintroduced mirror word shifts the request layout
+request_burn_omitted	KILLED	request omits outer burn
+request_burn_duplicated	KILLED	request burns twice
+request_burn_wrong_amount	KILLED	request burns one fewer share
+request_burn_wrong_recipient	KILLED	request burns child balance
+request_announce_before_commits	KILLED	request announces before burn and active facts
+removed_slot_10_request_sstore	KILLED	request writes the pre-edit shifted pending slot
+request_delta_guard_removed	KILLED	request accepts short venue-share retirement
+request_child_asset_guard_removed	KILLED	request accepts child asset mutation
+request_controller_asset_guard_removed	KILLED	request accepts controller asset mutation
+request_zero_unlock_guard_removed	KILLED	request accepts a zero native unlock
+request_pending_match_guard_removed	KILLED	request accepts returned/pending mismatch
+request_wrong_beneficiary	KILLED	ledger assigns pending right to venue
+request_wrong_retired_units	KILLED	ledger records pending assets as retired shares
+request_wrong_reserved_basis	KILLED	ledger records retired shares as reserved basis
+request_nonunique_key	KILLED	request key omits epoch
+finalize_request_change_guard_removed	KILLED	finalize ignores native request mutation
+finalize_terminal_status_guard_removed	KILLED	finalize accepts partial native claim
+finalize_active_share_guard_removed	KILLED	finalize permits pending claim to burn active shares
+finalize_inner_receiver_guard_removed	KILLED	finalize accepts taxed child-to-controller delivery offset by venue top-up
+finalize_receipt_record_omitted	KILLED	finalize omits terminal receipt accounting
+finalize_settlement_omitted	KILLED	finalize omits terminal ledger settlement
+finalize_active_ticket_not_cleared	KILLED	finalize leaves active ticket live
+deposit_backing_guard_removed	KILLED	deposit accepts an active-share deficit
+request_backing_guard_removed	KILLED	request accepts an active-share deficit
+view_backing_guard_removed	KILLED	authenticated views ignore physical backing below rights
+max_deposit_runtime_guard_removed	KILLED	maxDeposit ignores venue runtime mutation
+deposit_runtime_guard_removed	KILLED	deposit ignores venue runtime mutation
+request_runtime_guard_removed	KILLED	request ignores venue runtime mutation
+finalize_runtime_guard_removed	KILLED	finalize ignores venue runtime mutation

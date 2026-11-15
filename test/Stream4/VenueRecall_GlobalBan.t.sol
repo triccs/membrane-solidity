@@ -28,7 +28,7 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertEq(view_.failHistoryLength(), 1);
         uint64 banUntil = view_.globalVenueBannedUntil(address(bad));
-        assertEq(banUntil, uint64(block.timestamp + 1 days));
+        assertEq(banUntil, uint64(block.timestamp + 12 hours));
 
         // Position 2 (same block): registers the SAME banned venue plus
         // a healthy one. Engine must skip `bad` without burning gas.
@@ -62,7 +62,7 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         assertEq(view_.failHistoryLength(), 1);
 
         // Warp past ban window.
-        vm.warp(block.timestamp + 1 days + 1);
+        vm.warp(block.timestamp + 12 hours + 1);
 
         // The venue is no longer banned per the mock.
         assertEq(view_.globalVenueBannedUntil(address(bad)) > uint64(block.timestamp), false);

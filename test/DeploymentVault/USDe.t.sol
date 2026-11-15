@@ -19,20 +19,29 @@ import {VaultLens} from "../../contracts/lens/VaultLens.sol";
 ///         rules and value conservation.
 contract DeploymentVaultUSDeTest is DVFixture {
     MockStakedUsde internal sUsde; // asset == CDT (the fixture's "USDe")
+    DeploymentVaultUSDe internal implUsde;
     DeploymentVaultUSDe internal vaultUsde;
 
     uint256 internal constant SEED = 10_000e18; // factory probe seed
     uint256 internal constant DEAD = 5_000e18; // half the seed stays forever
     uint24 internal constant COOLDOWN = 7 days;
 
+    // Cold-account measurements on 2026-09-09 with Solc 0.8.28 / `forge test
+    // --offline --threads 1`: start 115,081; claim 39,231; sum 154,321 gas.
+    // The round ceilings leave 20-27% codegen headroom while still catching
+    // a new storage-heavy branch. They imply no keeper reimbursement policy.
+    uint256 internal constant START_COOLDOWN_GAS_CEILING = 140_000;
+    uint256 internal constant CLAIM_UNSTAKE_GAS_CEILING = 50_000;
+    uint256 internal constant COOLDOWN_LIFECYCLE_GAS_CEILING = 185_000;
+
     VaultLens internal lens;
 
     function setUp() public override {
         super.setUp();
         lens = new VaultLens();
-        DeploymentVaultUSDe impl = new DeploymentVaultUSDe();
+        implUsde = new DeploymentVaultUSDe();
         vm.prank(OWNER);
-        factory.registerImplementation(bytes32("susde"), address(impl));
+        factory.registerImplementation(bytes32("susde"), address(implUsde));
 
         sUsde = new MockStakedUsde(IERC20(address(cdt)));
         vm.startPrank(CREATOR);
@@ -45,6 +54,15 @@ contract DeploymentVaultUSDeTest is DVFixture {
         vm.stopPrank();
     }
 
+    function _useMutableVault() internal {
+        vaultUsde = DeploymentVaultUSDe(
+            _createMutableVaultInstance(
+                address(implUsde), address(cdt), "mutable-dvSUSDE", abi.encode(address(sUsde))
+            )
+        );
+        assertFalse(factory.isFactoryVault(address(vaultUsde)), "mutable fixture admitted");
+    }
+
     // =================================================================
     // Initialization / venue-asset conformance
     // =================================================================
@@ -54,7 +72,8 @@ contract DeploymentVaultUSDeTest is DVFixture {
         assertEq(vaultUsde.asset(), address(cdt), "asset not wired");
         assertEq(vaultUsde.coolingAssets(), 0);
         assertEq(vaultUsde.cooldownStartedAt(), 0);
-        assertEq(vaultUsde.owner(), CREATOR, "creator must own the instance");
+        assertEq(vaultUsde.owner(), address(0), "admitted vault retains owner");
+        assertTrue(vaultUsde.upgradesRenounced(), "admitted vault remains upgradeable");
     }
 
     function test_initialize_rejectsVenueAssetMismatch() public {
@@ -202,6 +221,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     // =================================================================
 
     function test_startCooldown_movesThePositionAndConservesTotalAssets() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         uint256 ta = vaultUsde.totalAssets();
@@ -219,6 +239,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_startCooldown_revertsForNonOwnerWhileInvested() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(KEEPER);
@@ -227,6 +248,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_startCooldown_isPermissionlessOnceDivested() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         // Divest recovers nothing under cooldown — that's the whole point.
@@ -241,6 +263,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_startCooldown_revertsWithNothingCooling() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.startPrank(CREATOR);
@@ -254,6 +277,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     ///      so the crank is only usable while the venue is in the cooldown
     ///      regime. The variant does NOT try/catch it — the revert bubbles.
     function test_startCooldown_revertsWhenTheVenueCooldownIsOff() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         assertEq(sUsde.cooldownDuration(), 0);
         vm.prank(CREATOR);
@@ -262,6 +286,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_claimUnstake_creditsIdleAndClearsTheCoolingLedger() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(CREATOR);
@@ -289,6 +314,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_claimUnstake_revertsBeforeTheCooldownElapses() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(CREATOR);
@@ -300,9 +326,147 @@ contract DeploymentVaultUSDeTest is DVFixture {
         vaultUsde.claimUnstake();
     }
 
+    function test_Gas_startCooldown_permissionlessDivestedCrank() public {
+        _useMutableVault();
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.divest();
+
+        _coolCooldownPath();
+        vm.prank(KEEPER);
+        uint256 gasBefore = gasleft();
+        vaultUsde.startCooldown();
+        uint256 gasUsed = gasBefore - gasleft();
+
+        emit log_named_uint("DeploymentVaultUSDe startCooldown gas", gasUsed);
+        assertLt(gasUsed, START_COOLDOWN_GAS_CEILING, "startCooldown gas ceiling");
+        assertEq(sUsde.balanceOf(address(vaultUsde)), 0, "gas path did not cool shares");
+        assertGt(vaultUsde.coolingAssets(), 0, "gas path did not record cooling assets");
+    }
+
+    function test_Gas_claimUnstake_permissionlessMatureCrank() public {
+        _useMutableVault();
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.startCooldown();
+        vm.warp(block.timestamp + COOLDOWN);
+        uint256 cooling = vaultUsde.coolingAssets();
+        uint256 idleBefore = vaultUsde.idleLedger();
+
+        _coolCooldownPath();
+        vm.prank(KEEPER);
+        uint256 gasBefore = gasleft();
+        vaultUsde.claimUnstake();
+        uint256 gasUsed = gasBefore - gasleft();
+
+        emit log_named_uint("DeploymentVaultUSDe claimUnstake gas", gasUsed);
+        assertLt(gasUsed, CLAIM_UNSTAKE_GAS_CEILING, "claimUnstake gas ceiling");
+        assertEq(vaultUsde.coolingAssets(), 0, "gas path did not clear cooling assets");
+        assertEq(vaultUsde.idleLedger(), idleBefore + cooling, "gas path did not credit idle");
+    }
+
+    function test_Gas_delayedExit_twoCallLifecycle() public {
+        _useMutableVault();
+        address keeperA = address(0x4444);
+        address keeperB = address(0x5555);
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        vm.prank(CREATOR);
+        vaultUsde.divest();
+
+        _coolCooldownPath();
+        vm.prank(keeperA);
+        uint256 gasBefore = gasleft();
+        vaultUsde.startCooldown();
+        uint256 startGas = gasBefore - gasleft();
+        uint256 cooling = vaultUsde.coolingAssets();
+        uint256 idleBefore = vaultUsde.idleLedger();
+
+        vm.warp(block.timestamp + COOLDOWN);
+        _coolCooldownPath();
+        vm.prank(keeperB);
+        gasBefore = gasleft();
+        vaultUsde.claimUnstake();
+        uint256 claimGas = gasBefore - gasleft();
+        uint256 lifecycleGas = startGas + claimGas;
+
+        emit log_named_uint("DeploymentVaultUSDe two-call lifecycle gas", lifecycleGas);
+        assertLt(lifecycleGas, COOLDOWN_LIFECYCLE_GAS_CEILING, "async exit lifecycle gas ceiling");
+        assertEq(vaultUsde.coolingAssets(), 0, "lifecycle did not clear cooling assets");
+        assertEq(vaultUsde.idleLedger(), idleBefore + cooling, "lifecycle did not credit idle");
+    }
+
+    /// @dev Model each permissionless crank as its own transaction by making
+    ///      every external account touched by the call cold immediately before
+    ///      the gasleft delta. Setup, warp and assertions stay outside the pin.
+    function _coolCooldownPath() internal {
+        vm.cool(address(vaultUsde));
+        vm.cool(address(sUsde));
+        vm.cool(address(cdt));
+    }
+
+    function test_delayedExit_arbitraryKeepersProgressExactlyOnceAndConserveAccounting() public {
+        _useMutableVault();
+        address keeperA = address(0x4444);
+        address keeperB = address(0x5555);
+        _deposit(vaultUsde, ALICE, 100_000e18);
+        sUsde.setCooldownDuration(COOLDOWN);
+        uint256 navBefore = vaultUsde.totalAssets();
+
+        vm.prank(keeperA);
+        vm.expectRevert(DeploymentVaultBase.NotDivested.selector);
+        vaultUsde.startCooldown();
+
+        vm.prank(CREATOR);
+        vaultUsde.divest();
+        assertTrue(vaultUsde.divested(), "divest must open the permissionless exit path");
+        uint256 navAfterDivest = vaultUsde.totalAssets();
+        assertApproxEqAbs(navAfterDivest, navBefore, 1, "divest changed NAV while the venue is locked");
+
+        vm.prank(keeperA);
+        vaultUsde.startCooldown();
+        uint256 cooling = vaultUsde.coolingAssets();
+        uint64 startedAt = vaultUsde.cooldownStartedAt();
+        assertGt(cooling, 0, "keeper A did not create the delayed exit");
+        assertApproxEqAbs(vaultUsde.totalAssets(), navAfterDivest, 1, "cooldown start changed NAV");
+
+        vm.prank(keeperB);
+        vm.expectRevert(DeploymentVaultUSDe.NothingCooling.selector);
+        vaultUsde.startCooldown();
+        assertEq(vaultUsde.cooldownStartedAt(), startedAt, "repeated start reset the maturity clock");
+        assertEq(vaultUsde.coolingAssets(), cooling, "repeated start changed the pending claim");
+
+        vm.warp(uint256(startedAt) + COOLDOWN - 1);
+        vm.prank(keeperB);
+        vm.expectRevert(bytes("still cooling"));
+        vaultUsde.claimUnstake();
+        assertEq(vaultUsde.coolingAssets(), cooling, "premature claim changed accounting");
+
+        uint256 idleBeforeClaim = vaultUsde.idleLedger();
+        uint256 keeperABefore = cdt.balanceOf(keeperA);
+        uint256 keeperBBefore = cdt.balanceOf(keeperB);
+        vm.warp(uint256(startedAt) + COOLDOWN);
+        vm.prank(keeperB);
+        vaultUsde.claimUnstake();
+        assertEq(vaultUsde.coolingAssets(), 0, "mature claim did not clear pending assets");
+        assertEq(vaultUsde.idleLedger(), idleBeforeClaim + cooling, "mature claim was not credited once");
+        assertApproxEqAbs(vaultUsde.totalAssets(), navAfterDivest, 1, "claim changed accounted NAV");
+
+        uint256 idleAfterClaim = vaultUsde.idleLedger();
+        vm.prank(keeperA);
+        vm.expectRevert(DeploymentVaultUSDe.NothingCooling.selector);
+        vaultUsde.claimUnstake();
+        assertEq(vaultUsde.idleLedger(), idleAfterClaim, "repeated claim double-credited idle");
+        assertEq(cdt.balanceOf(keeperA), keeperABefore, "cooldown starter received principal");
+        assertEq(cdt.balanceOf(keeperB), keeperBBefore, "unstake claimer received principal");
+    }
+
     /// @notice The full documented divest path under cooldown:
     ///         divest → startCooldown → wait → claimUnstake → users exit.
     function test_divestUnderCooldown_walksTheCrankPathToFullExit() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         uint256 claim = vaultUsde.convertToAssets(vaultUsde.balanceOf(ALICE));
@@ -389,6 +553,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_startCooldown_revertsAlreadyCoolingWithFreshBalance() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(CREATOR);
@@ -427,6 +592,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     // =================================================================
 
     function test_pendingUnstake_reportsAmountEtaAndClaimability() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
 
@@ -450,6 +616,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_pendingUnstake_etaSurvivesGovernanceDurationChange() public {
+        _useMutableVault();
         _deposit(vaultUsde, ALICE, 100_000e18);
         sUsde.setCooldownDuration(COOLDOWN);
         vm.prank(CREATOR);
@@ -467,6 +634,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     ///      and post-unlock — against the raw cooldown fields as ground truth.
     ///      (Exact parity vs the originals was proven pre-removal.)
     function test_lens_pendingUnstakeAndStrandedAssets() public {
+        _useMutableVault();
         // Nothing cooling.
         (uint256 a0, uint256 u0, bool c0) = lens.pendingUnstake(address(vaultUsde));
         assertEq(a0, 0, "idle: no amount");
@@ -555,6 +723,7 @@ contract DeploymentVaultUSDeTest is DVFixture {
     }
 
     function test_maxDeposit_isZeroWhenPausedOrDivested() public {
+        _useMutableVault();
         vm.prank(CREATOR);
         vaultUsde.setDepositsPaused(true);
         assertEq(vaultUsde.maxDeposit(ALICE), 0);

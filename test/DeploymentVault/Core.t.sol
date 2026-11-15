@@ -196,24 +196,27 @@ contract DeploymentVaultCoreTest is DVFixture {
     // -----------------------------------------------------------------
 
     function test_ownerDivest_pullsLiquidityAndHaltsDeploys() public {
-        _deposit(vaultUsdc, ALICE, 100_000e18);
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
+        assertFalse(factory.isFactoryVault(address(adminVault)), "mutable fixture admitted");
+        _deposit(adminVault, ALICE, 100_000e18);
         vm.prank(CREATOR);
-        vaultUsdc.divest();
-        assertTrue(vaultUsdc.divested());
-        assertEq(venueUsdc.shareBal(address(vaultUsdc)), 0, "venue fully exited");
+        adminVault.divest();
+        assertTrue(adminVault.divested());
+        assertEq(venueUsdc.shareBal(address(adminVault)), 0, "venue fully exited");
         // Deposits now revert (VaultDivested) until reinvest.
         vm.startPrank(ALICE);
-        usdc.approve(address(vaultUsdc), 1e18);
+        usdc.approve(address(adminVault), 1e18);
         vm.expectRevert(DeploymentVaultBase.VaultDivested.selector);
-        vaultUsdc.deposit(1e18, ALICE);
+        adminVault.deposit(1e18, ALICE);
         vm.stopPrank();
         // Withdrawals still work.
         vm.prank(ALICE);
-        vaultUsdc.withdraw(10_000e18, ALICE, ALICE);
+        adminVault.withdraw(10_000e18, ALICE, ALICE);
         // Reinvest re-deploys.
         vm.prank(CREATOR);
-        vaultUsdc.reinvest();
-        assertFalse(vaultUsdc.divested());
+        adminVault.reinvest();
+        assertFalse(adminVault.divested());
     }
 
     function test_emergencyDivest_requiresSustainedProbeFailure() public {
@@ -251,14 +254,16 @@ contract DeploymentVaultCoreTest is DVFixture {
     // -----------------------------------------------------------------
 
     function test_pause_blocksDepositsNeverWithdrawals() public {
-        _deposit(vaultUsdc, ALICE, 1_000e18);
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
+        _deposit(adminVault, ALICE, 1_000e18);
         vm.prank(CREATOR);
-        vaultUsdc.setDepositsPaused(true);
+        adminVault.setDepositsPaused(true);
         vm.startPrank(ALICE);
-        usdc.approve(address(vaultUsdc), 1e18);
+        usdc.approve(address(adminVault), 1e18);
         vm.expectRevert(DeploymentVaultBase.DepositsArePaused.selector);
-        vaultUsdc.deposit(1e18, ALICE);
-        vaultUsdc.withdraw(500e18, ALICE, ALICE); // never pausable
+        adminVault.deposit(1e18, ALICE);
+        adminVault.withdraw(500e18, ALICE, ALICE); // never pausable
         vm.stopPrank();
     }
 
@@ -267,22 +272,24 @@ contract DeploymentVaultCoreTest is DVFixture {
     // -----------------------------------------------------------------
 
     function test_setBufferBps_boundsAndAuth() public {
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
         vm.prank(ALICE);
         vm.expectRevert();
-        vaultUsdc.setBufferBps(1_000, 5_000);
+        adminVault.setBufferBps(1_000, 5_000);
 
         vm.startPrank(CREATOR);
         vm.expectRevert(
             abi.encodeWithSelector(DeploymentVaultBase.BufferOutOfBounds.selector, 100)
         );
-        vaultUsdc.setBufferBps(100, 5_000); // below 2%
+        adminVault.setBufferBps(100, 5_000); // below 2%
         vm.expectRevert(
             abi.encodeWithSelector(DeploymentVaultBase.BufferOutOfBounds.selector, 3_000)
         );
-        vaultUsdc.setBufferBps(3_000, 5_000); // above 25%
-        vaultUsdc.setBufferBps(1_000, 5_000);
+        adminVault.setBufferBps(3_000, 5_000); // above 25%
+        adminVault.setBufferBps(1_000, 5_000);
         vm.stopPrank();
-        assertEq(vaultUsdc.bufferBps(), 1_000);
+        assertEq(adminVault.bufferBps(), 1_000);
     }
 
     // -----------------------------------------------------------------
@@ -290,40 +297,46 @@ contract DeploymentVaultCoreTest is DVFixture {
     // -----------------------------------------------------------------
 
     function test_upgrade_requiresAnnounceAndDelay() public {
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
         DeploymentVault4626 newImpl = new DeploymentVault4626();
         // Unannounced upgrade refused.
         vm.prank(CREATOR);
         vm.expectRevert(UpgradeDelay.UpgradeNotAnnounced.selector);
-        vaultUsdc.upgradeToAndCall(address(newImpl), "");
+        adminVault.upgradeToAndCall(address(newImpl), "");
         // Announce, still delayed.
         vm.prank(CREATOR);
-        vaultUsdc.announceUpgrade(address(newImpl));
-        uint64 executableAt = vaultUsdc.upgradeExecutableAt();
+        adminVault.announceUpgrade(address(newImpl));
+        uint64 executableAt = adminVault.upgradeExecutableAt();
         vm.prank(CREATOR);
         vm.expectRevert(
             abi.encodeWithSelector(UpgradeDelay.UpgradeDelayNotElapsed.selector, executableAt)
         );
-        vaultUsdc.upgradeToAndCall(address(newImpl), "");
+        adminVault.upgradeToAndCall(address(newImpl), "");
         // After the window it executes.
         vm.warp(block.timestamp + 2 days + 1);
         vm.prank(CREATOR);
-        vaultUsdc.upgradeToAndCall(address(newImpl), "");
+        adminVault.upgradeToAndCall(address(newImpl), "");
     }
 
     function test_renounceUpgrade_isPermanent() public {
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
         DeploymentVault4626 newImpl = new DeploymentVault4626();
         vm.startPrank(CREATOR);
-        vaultUsdc.renounceUpgrade();
+        adminVault.renounceUpgrade();
         vm.expectRevert(UpgradeDelay.UpgradesDisabled.selector);
-        vaultUsdc.announceUpgrade(address(newImpl));
+        adminVault.announceUpgrade(address(newImpl));
         vm.stopPrank();
     }
 
     function test_upgrade_onlyOwner() public {
+        DeploymentVault4626 adminVault =
+            _createMutableVault(address(usdc), address(venueUsdc), "mutable-dvUSDC");
         DeploymentVault4626 newImpl = new DeploymentVault4626();
         vm.prank(ALICE);
         vm.expectRevert();
-        vaultUsdc.announceUpgrade(address(newImpl));
+        adminVault.announceUpgrade(address(newImpl));
     }
 
     // -----------------------------------------------------------------

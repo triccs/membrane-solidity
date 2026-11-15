@@ -26,7 +26,7 @@ pragma solidity ^0.8.24;
 ///         redemption queue. Bucket membership derives from the redemption
 ///         queue, so non-redemption-exposed (CDT-denominated) vaults are
 ///         excluded automatically and dust vaults are numerically irrelevant.
-///         Until W3 ships, no source is wired and the config fallback holds.
+///         When no source is wired, the config fallback holds.
 interface IAvoidanceRateSource {
     /// @notice The avoidance rate: annualized, 1e18-scaled
     ///         (DECIMAL_FRACTIONAL per year).

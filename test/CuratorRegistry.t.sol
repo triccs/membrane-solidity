@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {CuratorRegistry, IFactoryView, IRevDistRevenueRouter} from "../contracts/CuratorRegistry.sol";
@@ -17,13 +18,36 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 /// @notice Stand-in for DeploymentVaultFactory's `isFactoryVault` getter.
 contract MockFactory is IFactoryView {
     mapping(address => bool) public recognized;
+    mapping(address => bool) public isCuratorVault;
+    mapping(address => address) public carryLedgerOf;
 
     function setVault(address v, bool ok) external {
         recognized[v] = ok;
     }
 
+    function setPrimaryCuratorVault(address v, bool primary, address ledger) external {
+        isCuratorVault[v] = primary;
+        carryLedgerOf[v] = ledger;
+    }
+
     function isFactoryVault(address v) external view returns (bool) {
         return recognized[v];
+    }
+}
+
+contract RegistryExposureLedgerMock {
+    error WrongRegistry(address caller);
+
+    address public immutable expectedRegistry;
+    uint256 public calls;
+
+    constructor(address expectedRegistry_) {
+        expectedRegistry = expectedRegistry_;
+    }
+
+    function recordExposureCheckpoint(uint256, uint256) external {
+        if (msg.sender != expectedRegistry) revert WrongRegistry(msg.sender);
+        ++calls;
     }
 }
 
@@ -34,8 +58,14 @@ contract MockRevDist is IRevDistRevenueRouter {
     uint256 public lastAmount;
     uint256 public totalRecorded;
     uint256 public callCount;
+    bool public revertRecording;
+
+    function setRevertRecording(bool value) external {
+        revertRecording = value;
+    }
 
     function recordRevenue(bytes32 asset, uint256 amount) external {
+        if (revertRecording) revert("sink unavailable");
         lastAsset = asset;
         lastAmount = amount;
         totalRecorded += amount;
@@ -44,14 +74,20 @@ contract MockRevDist is IRevDistRevenueRouter {
 }
 
 contract CuratorRegistryTest is Test {
+    using stdStorage for StdStorage;
+
+    event RateIncreaseDeclared(address indexed vault, uint256 rateWad, uint64 validAt);
+
     CuratorRegistry internal reg;
     MembraneToken internal cdt;
     MockFactory internal factory;
+    MockFactory internal legacyFactory;
     MockRevDist internal revdist;
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
     address internal constant ENGINE = address(0xE491E);
+    address internal constant TRANSMUTER = address(0x7A115);
 
     /// @dev Stand-in for the `CuratorAllocator` organ — the SOLE writer of the
     ///      tracked-AUM ledger (T3/R15). A bare EOA is the RIGHT stub here, not
@@ -80,6 +116,7 @@ contract CuratorRegistryTest is Test {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         reg = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         factory = new MockFactory();
+        legacyFactory = new MockFactory();
         revdist = new MockRevDist();
 
         // Grant OWNER mint so we can fund bonders, and wire the served-asset
@@ -87,15 +124,22 @@ contract CuratorRegistryTest is Test {
         vm.startPrank(OWNER);
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         reg.setServedAssetDenom(SERVED_DENOM);
+        reg.setTransmuter(TRANSMUTER);
         vm.stopPrank();
 
-        factory.setVault(VAULT, true);
-        factory.setVault(VAULT2, true);
+        // These bare-address fixtures exercise the Registry's generic ledger
+        // behavior. Classify them through an approved extra factory so they do
+        // not impersonate paired-asset CuratorVaults that require a canonical
+        // bond escrow.
+        legacyFactory.setVault(VAULT, true);
+        legacyFactory.setVault(VAULT2, true);
     }
 
     function _init(address engine) internal {
-        vm.prank(OWNER);
+        vm.startPrank(OWNER);
         reg.initialize(address(revdist), address(factory), engine, ALLOCATOR);
+        reg.addFactory(address(legacyFactory));
+        vm.stopPrank();
     }
 
     /// @dev Move tracked AUM the ONLY way it can now be moved: as the allocator
@@ -110,6 +154,11 @@ contract CuratorRegistryTest is Test {
     function _debit(address vault, uint256 amount) internal {
         vm.prank(ALLOCATOR);
         reg.debitAum(vault, amount);
+    }
+
+    function _syncExposure(address vault, uint256 amount) internal {
+        vm.prank(TRANSMUTER);
+        reg.syncRedemptionExposure(vault, amount);
     }
 
     function _fund(address who, uint256 amount) internal {
@@ -131,8 +180,9 @@ contract CuratorRegistryTest is Test {
 
     /// @dev The new atomic settlement shape: fund the vault with CDT, approve
     ///      the registry, and call settlePayment as the vault (the registry
-    ///      PULLS the CDT to the RevenueDistributor and records the ranking
-    ///      slot). Replaces every old self-reported `recordPayment(vault, amt)`.
+    ///      PULLS the CDT to the RevenueDistributor and records the cumulative
+    ///      payment). Extra-factory templates use this instead of the primary
+    ///      template's transfer-then-record compatibility path.
     function _settle(address vault, uint256 amount) internal {
         vm.prank(OWNER);
         cdt.mint(vault, amount);
@@ -152,7 +202,28 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.vaultFactory(), address(factory));
         assertEq(reg.redemptionEngine(), ENGINE);
         assertEq(reg.curatorAllocator(), ALLOCATOR);
+        assertEq(reg.transmuter(), TRANSMUTER);
         assertTrue(reg.isInitialized());
+    }
+
+    function test_SetTransmuter_OnlyOwnerSetOnceAndNonzero() public {
+        CuratorRegistry fresh = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+
+        vm.expectRevert(MembraneAccessControl.NotOwner.selector);
+        fresh.setTransmuter(TRANSMUTER);
+
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
+        fresh.setTransmuter(address(0));
+
+        vm.prank(OWNER);
+        fresh.setTransmuter(TRANSMUTER);
+        assertEq(fresh.transmuter(), TRANSMUTER);
+
+        vm.prank(OWNER);
+        vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
+        fresh.setTransmuter(address(0xBEEF));
+        assertEq(fresh.transmuter(), TRANSMUTER);
     }
 
     function test_Initialize_OnlyOwner() public {
@@ -231,14 +302,24 @@ contract CuratorRegistryTest is Test {
 
     function test_List_HappyPath() public {
         _init(ENGINE);
+        factory.setVault(VAULT, true);
         reg.list(VAULT);
         assertTrue(reg.isListed(VAULT));
+        assertTrue(reg.incentivesEnabled(VAULT), "canonical CuratorVault incentives activate on listing");
         assertEq(reg.aumCap(VAULT), BASE_CAP); // base cap, no bond
         assertEq(reg.allVaultsLength(), 1);
-        // Fresh vault lands in bucket 0.
+        // Listing alone creates no live redemption membership.
         (address[] memory vaults,) = reg.bucketMembers(0);
-        assertEq(vaults.length, 1);
-        assertEq(vaults[0], VAULT);
+        assertEq(vaults.length, 0);
+        assertFalse(reg.inRedemptionSet(VAULT));
+    }
+
+    function test_List_PermissionlessAutoEnablesCanonicalCuratorVault() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        vm.prank(address(0x5157));
+        reg.list(VAULT);
+        assertTrue(reg.incentivesEnabled(VAULT), "canonical provenance makes activation permissionless");
     }
 
     function test_List_RejectsNonFactoryVault() public {
@@ -272,24 +353,24 @@ contract CuratorRegistryTest is Test {
 
     function test_AumCap_Ramp0() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         // ramp 0 ⇒ curve 20% ⇒ incremental = bond × 5 = 5_000e18.
         assertEq(reg.rampOf(VAULT), 0);
-        assertEq(reg.aumCap(VAULT), BASE_CAP + 5_000e18);
+        assertEq(reg.aumCap(VAULT), BASE_CAP + 5000e18);
     }
 
     function test_AumCap_Ramp50() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.warp(block.timestamp + 45 days); // half of 90d
         assertEq(reg.rampOf(VAULT), 5e17);
         // curve 12.5% ⇒ incremental = bond / 0.125 = bond × 8 = 8_000e18.
-        assertEq(reg.aumCap(VAULT), BASE_CAP + 8_000e18);
+        assertEq(reg.aumCap(VAULT), BASE_CAP + 8000e18);
     }
 
     function test_AumCap_Ramp100() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.warp(block.timestamp + 90 days);
         assertEq(reg.rampOf(VAULT), 1e18);
         // curve 5% ⇒ incremental = bond × 20 = 20_000e18.
@@ -313,10 +394,10 @@ contract CuratorRegistryTest is Test {
 
     function test_PostBond_CustodyAndConservation() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        assertEq(reg.bondOf(VAULT), 1_000e18);
-        assertEq(reg.totalBonded(), 1_000e18);
-        assertEq(cdt.balanceOf(address(reg)), 1_000e18);
+        _listBonded(VAULT, 1000e18);
+        assertEq(reg.bondOf(VAULT), 1000e18);
+        assertEq(reg.totalBonded(), 1000e18);
+        assertEq(cdt.balanceOf(address(reg)), 1000e18);
     }
 
     // ================================================================
@@ -325,63 +406,67 @@ contract CuratorRegistryTest is Test {
 
     function test_BeginUnbond_RejectsNonVault() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
         reg.beginUnbond(VAULT, BASE_CAP);
     }
 
     function test_BeginUnbond_RejectsCapNotLower() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         uint256 cap = reg.aumCap(VAULT);
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.InvalidNewCap.selector, cap, cap));
         reg.beginUnbond(VAULT, cap);
     }
 
-    function test_CompleteUnbond_RevertsBeforeDelay() public {
+    function test_CompleteUnbond_RevertsAtFourteenDaysMinusOne() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
+        uint256 startedAt = block.timestamp;
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP); // wind fully down to base
+
+        vm.warp(startedAt + 14 days - 1);
         vm.prank(VAULT);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.UnbondNotReady.selector, uint64(startedAt + 14 days)));
         reg.completeUnbond(VAULT);
     }
 
     function test_CompleteUnbond_RevertsWhenAumExceedsCap() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP);
         // Track AUM above the declared cap ⇒ completion blocked.
         _credit(VAULT, BASE_CAP + 1);
-        vm.warp(block.timestamp + 7 days + 1);
+        vm.warp(block.timestamp + 14 days);
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, BASE_CAP + 1, BASE_CAP));
         reg.completeUnbond(VAULT);
     }
 
-    function test_CompleteUnbond_ReleasesBondAfterDelay() public {
+    function test_CompleteUnbond_ReleasesBondAtExactFourteenDays() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
+        uint256 startedAt = block.timestamp;
         vm.prank(VAULT);
         reg.beginUnbond(VAULT, BASE_CAP); // full winddown ⇒ requiredBond 0
         _credit(VAULT, BASE_CAP); // at cap is allowed (<=)
-        vm.warp(block.timestamp + 7 days + 1);
+        vm.warp(startedAt + 14 days);
 
         uint256 pre = cdt.balanceOf(VAULT);
         vm.prank(VAULT);
         reg.completeUnbond(VAULT);
         assertEq(reg.bondOf(VAULT), 0);
         assertEq(reg.totalBonded(), 0);
-        assertEq(cdt.balanceOf(VAULT) - pre, 1_000e18);
+        assertEq(cdt.balanceOf(VAULT) - pre, 1000e18);
         assertEq(reg.aumCap(VAULT), BASE_CAP);
     }
 
     function test_CompleteUnbond_RevertsWithoutPending() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.prank(VAULT);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NoPendingUnbond.selector, VAULT));
         reg.completeUnbond(VAULT);
@@ -411,10 +496,8 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(VAULT);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT)
-        );
-        reg.creditAum(VAULT, 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT));
+        reg.creditAum(VAULT, 1000e18);
         // And nothing moved.
         assertEq(reg.trackedAum(VAULT), 0, "rejected credit left the ledger untouched");
     }
@@ -422,14 +505,12 @@ contract CuratorRegistryTest is Test {
     function test_DebitAum_RejectsListedVaultCaller() public {
         _init(ENGINE);
         reg.list(VAULT);
-        _credit(VAULT, 1_000e18);
+        _credit(VAULT, 1000e18);
 
         vm.prank(VAULT);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT)
-        );
-        reg.debitAum(VAULT, 1_000e18);
-        assertEq(reg.trackedAum(VAULT), 1_000e18, "rejected debit left the ledger untouched");
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, VAULT));
+        reg.debitAum(VAULT, 1000e18);
+        assertEq(reg.trackedAum(VAULT), 1000e18, "rejected debit left the ledger untouched");
     }
 
     /// @dev The owner is not a back door either. There is no privileged write
@@ -438,10 +519,8 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         vm.prank(OWNER);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, OWNER)
-        );
-        reg.creditAum(VAULT, 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotCuratorAllocator.selector, OWNER));
+        reg.creditAum(VAULT, 1000e18);
     }
 
     /// @dev The allocator still cannot credit a vault the registry does not
@@ -452,7 +531,7 @@ contract CuratorRegistryTest is Test {
         address stranger = address(0xDEAD01);
         vm.prank(ALLOCATOR);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
-        reg.creditAum(stranger, 1_000e18);
+        reg.creditAum(stranger, 1000e18);
     }
 
     function test_DebitAum_RejectsUnlistedVault() public {
@@ -460,7 +539,7 @@ contract CuratorRegistryTest is Test {
         address stranger = address(0xDEAD02);
         vm.prank(ALLOCATOR);
         vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, stranger));
-        reg.debitAum(stranger, 1_000e18);
+        reg.debitAum(stranger, 1000e18);
     }
 
     function test_CreditAum_RejectsZero() public {
@@ -504,15 +583,13 @@ contract CuratorRegistryTest is Test {
     }
 
     // ================================================================
-    // recordPayment: auth + trailing rate + bucket assignment/membership
+    // recordPayment: authenticated actual-payment observability only
     // ================================================================
 
     function test_SettlePayment_RejectsUnlistedCaller() public {
         _init(ENGINE);
         // address(this) is not a listed vault ⇒ NotVault(caller, caller).
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), address(this))
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), address(this)));
         reg.settlePayment(1e18);
     }
 
@@ -530,10 +607,10 @@ contract CuratorRegistryTest is Test {
         _init(ENGINE);
         reg.list(VAULT);
         uint256 rdBefore = cdt.balanceOf(address(revdist));
-        _settle(VAULT, 1_000e18);
-        assertEq(cdt.balanceOf(address(revdist)) - rdBefore, 1_000e18, "exact amount pulled");
+        _settle(VAULT, 1000e18);
+        assertEq(cdt.balanceOf(address(revdist)) - rdBefore, 1000e18, "exact amount pulled");
         assertEq(cdt.balanceOf(VAULT), 0, "vault fully debited");
-        assertEq(reg.trailingPayments(VAULT), 1_000e18, "ranking slot recorded");
+        assertEq(reg.totalPayments(VAULT), 1000e18, "cumulative payment recorded");
     }
 
     /// @notice With `servedAssetDenom` configured (setUp), settlePayment
@@ -541,11 +618,11 @@ contract CuratorRegistryTest is Test {
     function test_SettlePayment_AttributesRevenueWhenDenomSet() public {
         _init(ENGINE);
         reg.list(VAULT);
-        _settle(VAULT, 1_000e18);
+        _settle(VAULT, 1000e18);
         assertEq(revdist.callCount(), 1, "recordRevenue called once");
         assertEq(revdist.lastAsset(), SERVED_DENOM, "attributed under the served denom");
-        assertEq(revdist.lastAmount(), 1_000e18);
-        assertEq(revdist.totalRecorded(), 1_000e18);
+        assertEq(revdist.lastAmount(), 1000e18);
+        assertEq(revdist.totalRecorded(), 1000e18);
     }
 
     /// @notice With the denom unset, settlePayment still pulls the CDT but
@@ -557,99 +634,175 @@ contract CuratorRegistryTest is Test {
         reg.setServedAssetDenom(bytes32(0));
 
         vm.prank(OWNER);
-        cdt.mint(VAULT, 1_000e18);
+        cdt.mint(VAULT, 1000e18);
         vm.prank(VAULT);
-        cdt.approve(address(reg), 1_000e18);
+        cdt.approve(address(reg), 1000e18);
 
         vm.expectEmit(true, false, false, true, address(reg));
-        emit CuratorRegistry.PaymentRevenueUnattributed(VAULT, 1_000e18);
+        emit CuratorRegistry.PaymentRevenueUnattributed(VAULT, 1000e18);
         vm.prank(VAULT);
-        reg.settlePayment(1_000e18);
+        reg.settlePayment(1000e18);
 
         // CDT still moved; nothing attributed under any key.
-        assertEq(cdt.balanceOf(address(revdist)), 1_000e18, "CDT still transferred");
+        assertEq(cdt.balanceOf(address(revdist)), 1000e18, "CDT still transferred");
         assertEq(revdist.callCount(), 0, "recordRevenue skipped while denom unset");
-        assertEq(reg.trailingPayments(VAULT), 1_000e18, "ranking still recorded");
+        assertEq(reg.totalPayments(VAULT), 1000e18, "cumulative payment recorded");
     }
 
-    function test_RealizedRate_TrailingAnnualized() public {
+    function test_RecordPayment_RejectsForeignCaller() public {
         _init(ENGINE);
         reg.list(VAULT);
-        // AUM 100,000e18; pay 100e18 over the trailing 30-day window.
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
+        reg.recordPayment(VAULT, 1e18);
+    }
+
+    function test_RecordPayment_RejectsZero() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        vm.expectRevert(CuratorRegistry.ZeroAmount.selector);
+        reg.recordPayment(VAULT, 0);
+    }
+
+    function test_RecordPayment_AccumulatesWithoutChangingDeclaredRank() public {
+        _init(ENGINE);
+        reg.list(VAULT);
         _credit(VAULT, 100_000e18);
+        factory.setVault(VAULT, true);
+        _fund(VAULT, 125e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 3e16);
+        uint256 bucketBefore = reg.bucketIndexOf(VAULT);
+
+        vm.prank(VAULT);
+        cdt.transfer(address(revdist), 100e18);
+        uint256 revenueBalance = cdt.balanceOf(address(revdist));
+        vm.prank(VAULT);
+        reg.recordPayment(VAULT, 100e18);
+        assertEq(cdt.balanceOf(address(revdist)), revenueBalance, "already-pushed CDT not pulled again");
+
+        vm.prank(VAULT);
+        cdt.transfer(address(revdist), 25e18);
+        revenueBalance = cdt.balanceOf(address(revdist));
+        vm.prank(VAULT);
+        reg.recordPayment(VAULT, 25e18);
+        assertEq(cdt.balanceOf(address(revdist)), revenueBalance, "second record also bookkeeping-only");
+
+        assertEq(reg.totalPayments(VAULT), 125e18);
+        assertEq(revdist.totalRecorded(), 125e18, "both pushed payments attributed");
+        assertEq(revdist.lastAsset(), SERVED_DENOM);
+        assertEq(reg.rateDenominator(VAULT), 100_000e18, "denominator = tracked AUM");
+        assertEq(reg.declaredRate(VAULT), 3e16, "declared APR is canonical");
+        assertEq(reg.bucketIndexOf(VAULT), bucketBefore, "payment cannot reorder rank");
+    }
+
+    function test_RecordPayment_UnsetDenomEmitsWithoutSecondTransferOrAttribution() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+        vm.prank(OWNER);
+        reg.setServedAssetDenom(bytes32(0));
+        _fund(VAULT, 100e18);
+        vm.prank(VAULT);
+        cdt.transfer(address(revdist), 100e18);
+        uint256 revenueBalance = cdt.balanceOf(address(revdist));
+
+        vm.expectEmit(true, false, false, true, address(reg));
+        emit CuratorRegistry.PaymentRevenueUnattributed(VAULT, 100e18);
         vm.prank(VAULT);
         reg.recordPayment(VAULT, 100e18);
 
-        // The seam: every consumer reads `rateDenominator`, never `trackedAum`
-        // directly, so the definition lives in one place.
-        assertEq(reg.rateDenominator(VAULT), 100_000e18, "denominator = tracked AUM");
-
-        // annualized = 100e18 × YEAR / 30days ; rate = annualized × 1e18 / aum
-        uint256 annualized =
-            MembraneMath.mulRatio(100e18, MembraneMath.SECONDS_PER_YEAR, 30 days);
-        uint256 expected = MembraneMath.mulRatio(annualized, 1e18, 100_000e18);
-        assertEq(reg.realizedRate(VAULT), expected);
+        assertEq(cdt.balanceOf(address(revdist)), revenueBalance, "record remains transfer-free");
+        assertEq(revdist.callCount(), 0, "zero denom is deliberately unattributed");
+        assertEq(reg.totalPayments(VAULT), 100e18, "delivery remains observable");
     }
 
-    function test_RealizedRate_ZeroWithoutPayments() public {
+    function test_DeclarationRemainsObligationAndDoesNotCreateObservedRank() public {
         _init(ENGINE);
         reg.list(VAULT);
         _credit(VAULT, 100_000e18);
-        assertEq(reg.realizedRate(VAULT), 0);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 4e16);
+        assertEq(reg.totalPayments(VAULT), 0);
+        assertEq(reg.declaredRate(VAULT), 4e16);
+        assertEq(reg.ordinaryRate(VAULT), 0);
         assertEq(reg.bucketOf(VAULT), 0);
+        assertFalse(reg.inRedemptionSet(VAULT));
     }
 
-    function test_SettlePayment_TrailingDecaysOutOfWindow() public {
+    function test_SettlePayment_CumulativeObservabilityDoesNotDecay() public {
         _init(ENGINE);
         reg.list(VAULT);
         _settle(VAULT, 500e18);
-        assertEq(reg.trailingPayments(VAULT), 500e18);
-        // Past the 30-day window the old payment rolls off.
+        assertEq(reg.totalPayments(VAULT), 500e18);
         vm.warp(block.timestamp + 31 days);
-        assertEq(reg.trailingPayments(VAULT), 0);
+        assertEq(reg.totalPayments(VAULT), 500e18, "lifetime total has no trailing ring");
     }
 
-    function test_Bucket_AssignmentAndMembershipMove() public {
+    function test_LiveMembershipDoesNotMoveOnDeclaration() public {
         _init(ENGINE);
         reg.list(VAULT);
         _credit(VAULT, 100_000e18);
-        // Choose a payment that lands the vault in a nonzero bucket.
+        _syncExposure(VAULT, 100_000e18);
         vm.prank(VAULT);
-        reg.recordPayment(VAULT, 1_000e18);
+        reg.declareRate(VAULT, 4e16);
 
         uint256 b = reg.bucketOf(VAULT);
-        assertGt(b, 0);
-        assertEq(reg.bucketIndexOf(VAULT), b); // settled membership tracks live
+        assertEq(b, 0);
+        assertEq(reg.bucketIndexOf(VAULT), b);
 
-        // Membership moved out of bucket 0 into bucket b.
         (address[] memory zero,) = reg.bucketMembers(0);
-        assertEq(zero.length, 0);
+        assertEq(zero.length, 1);
         (address[] memory members, uint256[] memory aums) = reg.bucketMembers(b);
         assertEq(members.length, 1);
         assertEq(members[0], VAULT);
         assertEq(aums[0], 100_000e18);
     }
 
-    function test_PokeRank_RefreshesAfterDecay() public {
+    function test_DeclarationDoesNotReorderObservedBandMembers() public {
         _init(ENGINE);
-        reg.list(VAULT);
-        _credit(VAULT, 100_000e18);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _credit(VAULT, 10_000e18);
+        _credit(VAULT2, 10_000e18);
+        _syncExposure(VAULT, 10_000e18);
+        _syncExposure(VAULT2, 10_000e18);
         vm.prank(VAULT);
-        reg.recordPayment(VAULT, 1_000e18);
-        uint256 b = reg.bucketIndexOf(VAULT);
-        assertGt(b, 0);
+        reg.declareRate(VAULT, 12e15);
+        vm.prank(VAULT2);
+        reg.declareRate(VAULT2, 11e15);
 
-        // Time decays payments out of window; live bucket is now 0 but the
-        // settled membership is stale until poked.
-        vm.warp(block.timestamp + 31 days);
-        assertEq(reg.bucketOf(VAULT), 0);
-        assertEq(reg.bucketIndexOf(VAULT), b); // still stale
-
-        reg.pokeRank(VAULT);
-        assertEq(reg.bucketIndexOf(VAULT), 0);
         (address[] memory members,) = reg.bucketMembers(0);
-        assertEq(members.length, 1);
+        assertEq(members.length, 2);
         assertEq(members[0], VAULT);
+        assertEq(members[1], VAULT2);
+
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 11e15);
+        (members,) = reg.bucketMembers(0);
+        assertEq(members[0], VAULT, "obligation update preserves satellite membership");
+        assertEq(members[1], VAULT2);
+    }
+
+    function test_MaxDeclarationCannotMoveObservedBand() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _credit(VAULT, 10_000e18);
+        _credit(VAULT2, 10_000e18);
+        _syncExposure(VAULT, 10_000e18);
+        _syncExposure(VAULT2, 10_000e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, type(uint256).max);
+        vm.prank(VAULT2);
+        reg.declareRate(VAULT2, type(uint256).max - 1);
+
+        (address[] memory members,) = reg.bucketMembers(0);
+        assertEq(members.length, 2);
+        (address[] memory capped,) = reg.bucketMembers(reg.MAX_BUCKET_INDEX());
+        assertEq(capped.length, 0);
     }
 
     // ================================================================
@@ -675,6 +828,185 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.declaredRate(VAULT), 4e16);
     }
 
+    function test_PrimaryRateIncrease_NoticesForSevenDaysAndPermissionlessActivationIsBoundaryExact() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+
+        uint64 validAt = uint64(block.timestamp + 7 days);
+        vm.expectEmit(true, false, false, true, address(reg));
+        emit RateIncreaseDeclared(VAULT, 3e16, validAt);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 3e16);
+
+        assertEq(reg.declaredRate(VAULT), 0, "old active rate protects users during notice");
+        (uint256 pending, uint64 pendingValidAt) = reg.pendingRate(VAULT);
+        assertEq(pending, 3e16);
+        assertEq(pendingValidAt, validAt);
+        assertFalse(reg.applyPendingRate(VAULT), "pre-boundary apply is a permissionless no-op");
+
+        vm.warp(validAt - 1);
+        assertFalse(reg.applyPendingRate(VAULT));
+        vm.warp(validAt);
+        vm.prank(address(0xA11CE55));
+        assertTrue(reg.applyPendingRate(VAULT), "any caller materializes the noticed raise at t=7d");
+        assertEq(reg.declaredRate(VAULT), 3e16);
+        (pending, pendingValidAt) = reg.pendingRate(VAULT);
+        assertEq(pending, 0);
+        assertEq(pendingValidAt, 0);
+        assertFalse(reg.applyPendingRate(VAULT), "activation is exact-once");
+    }
+
+    function test_PrimaryRateIncrease_HigherReplacementRestartsNoticeAndEqualityCancels() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 2e16);
+        (, uint64 initialValidAt) = reg.pendingRate(VAULT);
+        vm.warp(initialValidAt);
+        reg.applyPendingRate(VAULT);
+        _credit(VAULT, 1000e18);
+        // Seed nonzero accrued state before proving proposal-only calls are inert.
+        uint256 checkpointAt = uint256(initialValidAt) + 1 days + 1;
+        vm.warp(checkpointAt);
+        reg.checkpointAprAllowance(VAULT);
+
+        uint64 checkpointBefore = reg.lastAllowanceCheckpoint(VAULT);
+        uint256 allowanceBefore = reg.accruedAprAllowance(VAULT);
+        uint256 remainderBefore = reg.aprAllowanceRemainder(VAULT);
+        uint256 firstDeclaredAt = checkpointAt + 1 days;
+        vm.warp(firstDeclaredAt);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 3e16);
+        (, uint64 firstValidAt) = reg.pendingRate(VAULT);
+        assertEq(reg.lastAllowanceCheckpoint(VAULT), checkpointBefore, "staging cannot move checkpoint time");
+        uint256 replacementDeclaredAt = firstDeclaredAt + 3 days;
+        vm.warp(replacementDeclaredAt);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 4e16);
+        (uint256 pending, uint64 replacementValidAt) = reg.pendingRate(VAULT);
+        assertEq(pending, 4e16);
+        assertEq(replacementValidAt, uint64(replacementDeclaredAt + 7 days));
+        assertGt(replacementValidAt, firstValidAt, "replacement restarts the full notice window");
+        assertEq(reg.lastAllowanceCheckpoint(VAULT), checkpointBefore, "replacement cannot move checkpoint time");
+        assertEq(reg.accruedAprAllowance(VAULT), allowanceBefore, "replacement cannot accrue allowance");
+        assertEq(reg.aprAllowanceRemainder(VAULT), remainderBefore, "replacement cannot move remainder");
+
+        vm.warp(firstValidAt);
+        assertFalse(reg.applyPendingRate(VAULT), "replaced proposal cannot retain its old deadline");
+        assertEq(reg.lastAllowanceCheckpoint(VAULT), checkpointBefore, "pre-maturity apply is a state no-op");
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 2e16);
+        uint64 validAt;
+        (pending, validAt) = reg.pendingRate(VAULT);
+        assertEq(pending, 0, "equality with the active rate cancels the pending raise");
+        assertEq(validAt, 0);
+        assertEq(reg.lastAllowanceCheckpoint(VAULT), checkpointBefore, "cancellation cannot move checkpoint time");
+        assertEq(reg.accruedAprAllowance(VAULT), allowanceBefore);
+        assertEq(reg.aprAllowanceRemainder(VAULT), remainderBefore);
+        vm.warp(replacementValidAt);
+        assertFalse(reg.applyPendingRate(VAULT));
+        assertEq(reg.declaredRate(VAULT), 2e16);
+    }
+
+    function test_PrimaryLateActivationCanonicalizesSaturatedAllowanceRemainder() public {
+        uint256 denominator = 1e18 * 365 days;
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+        _credit(VAULT, 1);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, denominator + 1);
+        (, uint64 validAt) = reg.pendingRate(VAULT);
+        stdstore.target(address(reg)).sig(reg.accruedAprAllowance.selector).with_key(VAULT)
+            .checked_write(type(uint256).max - 1);
+        stdstore.target(address(reg)).sig(reg.aprAllowanceRemainder.selector).with_key(VAULT)
+            .checked_write(denominator - 1);
+
+        vm.warp(uint256(validAt) + 1);
+        assertTrue(reg.applyPendingRate(VAULT));
+        assertEq(reg.accruedAprAllowance(VAULT), type(uint256).max);
+        assertEq(reg.aprAllowanceRemainder(VAULT), 0, "saturation retains the canonical zero remainder");
+    }
+
+    function test_PrimaryRateDecrease_IsImmediateAfterNoticedRateActivates() public {
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 4e16);
+        vm.warp(block.timestamp + 7 days);
+        reg.applyPendingRate(VAULT);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 2e16);
+        assertEq(reg.declaredRate(VAULT), 2e16);
+        (uint256 pending, uint64 validAt) = reg.pendingRate(VAULT);
+        assertEq(pending, 0);
+        assertEq(validAt, 0);
+    }
+
+    function test_PrimaryRateLateActivation_SplitsAprAllowanceExactlyAtNoticeBoundary() public {
+        uint256 denominator = 1e18 * 365 days;
+        uint256 aum = 12_345e18;
+        uint256 oldRate = 3e16;
+        uint256 newRate = 7e16;
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, oldRate);
+        vm.warp(block.timestamp + 7 days);
+        reg.applyPendingRate(VAULT);
+        _credit(VAULT, aum);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, newRate);
+        (, uint64 validAt) = reg.pendingRate(VAULT);
+        uint256 target = uint256(validAt) + 3 days + 17;
+        vm.warp(target);
+        assertEq(block.timestamp, target, "fixture crosses the authoritative notice boundary");
+
+        uint256 numerator = oldRate * aum * 7 days + newRate * aum * (3 days + 17);
+        assertEq(reg.aprAllowance(VAULT), numerator / denominator, "preview uses old/new segments at validAt");
+        assertEq(
+            reg.checkpointAprAllowance(VAULT),
+            numerator / denominator,
+            "the settlement checkpoint materializes a matured raise automatically"
+        );
+        assertEq(reg.accruedAprAllowance(VAULT), numerator / denominator);
+        assertEq(reg.aprAllowanceRemainder(VAULT), numerator % denominator, "one exact remainder spans both rates");
+        assertEq(reg.declaredRate(VAULT), newRate);
+        assertEq(reg.lastDeclareTime(VAULT), validAt, "late crank records the economic activation boundary");
+    }
+
+    function test_PrimaryRateActivationAtExactBoundary_ChargesOldRateThroughNotice() public {
+        uint256 aum = 1000e18;
+        uint256 oldRate = 2e16;
+        uint256 newRate = 8e16;
+        _init(ENGINE);
+        factory.setVault(VAULT, true);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, oldRate);
+        vm.warp(block.timestamp + 7 days);
+        reg.applyPendingRate(VAULT);
+        _credit(VAULT, aum);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, newRate);
+        (, uint64 validAt) = reg.pendingRate(VAULT);
+        vm.warp(validAt);
+
+        uint256 expected = oldRate * aum * 7 days / (1e18 * 365 days);
+        assertEq(reg.checkpointAprAllowance(VAULT), expected, "new rate owns zero elapsed seconds at validAt");
+        assertEq(reg.declaredRate(VAULT), newRate);
+    }
+
     function test_DeclareRate_RejectsForeignCaller() public {
         _init(ENGINE);
         reg.list(VAULT);
@@ -682,133 +1014,145 @@ contract CuratorRegistryTest is Test {
         reg.declareRate(VAULT, 3e16);
     }
 
+    function test_RedemptionIndexWrappersReadSatelliteMembership() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, type(uint256).max);
+        _credit(VAULT, 100e18);
+        _syncExposure(VAULT, 100e18);
+
+        assertEq(reg.nextRedemptionBucket(0), 0);
+        assertEq(reg.redemptionBucketAum(0), 100e18);
+        (address[] memory vaults, uint256[] memory aums, uint256 nextIndex) = reg.redemptionBucketSlice(0, 0, 1);
+        assertEq(vaults.length, 1);
+        assertEq(vaults[0], VAULT);
+        assertEq(aums[0], 100e18);
+        assertEq(nextIndex, 1);
+    }
+
+    function test_RedemptionExposure_OnlyTransmuterAndTrackedAumHasNoEffect() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        _credit(VAULT, 100e18);
+
+        assertEq(reg.trackedAum(VAULT), 100e18);
+        assertEq(reg.redemptionExposure(VAULT), 0);
+        assertFalse(reg.inRedemptionSet(VAULT));
+        assertEq(reg.nextRedemptionBucket(0), reg.noBucketSentinel());
+
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotTransmuter.selector, address(this)));
+        reg.syncRedemptionExposure(VAULT, 100e18);
+
+        _syncExposure(VAULT, 40e18);
+        assertEq(reg.redemptionExposure(VAULT), 40e18);
+        assertEq(reg.redemptionBucketAum(0), 40e18);
+
+        _credit(VAULT, 10e18);
+        _debit(VAULT, 55e18);
+        assertEq(reg.trackedAum(VAULT), 55e18);
+        assertEq(reg.redemptionExposure(VAULT), 40e18);
+        assertEq(reg.redemptionBucketAum(0), 40e18);
+    }
+
+    function test_RedemptionExposure_PrimaryVaultCannotSyncWithoutLedger() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        factory.setPrimaryCuratorVault(VAULT, true, address(0));
+
+        vm.prank(TRANSMUTER);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.MissingCuratorCarryLedger.selector, VAULT));
+        reg.syncRedemptionExposure(VAULT, 1);
+        assertEq(reg.redemptionExposure(VAULT), 0);
+    }
+
+    function test_RedemptionExposure_MismatchedPrimaryLedgerRevertsAtomically() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        RegistryExposureLedgerMock foreignLedger = new RegistryExposureLedgerMock(address(0xBAD));
+        factory.setPrimaryCuratorVault(VAULT, true, address(foreignLedger));
+
+        vm.prank(TRANSMUTER);
+        vm.expectRevert(abi.encodeWithSelector(RegistryExposureLedgerMock.WrongRegistry.selector, address(reg)));
+        reg.syncRedemptionExposure(VAULT, 1);
+        assertEq(reg.redemptionExposure(VAULT), 0);
+        assertEq(foreignLedger.calls(), 0);
+    }
+
+    function test_RedemptionExposure_NonPrimaryFamilyCannotChooseLedger() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        RegistryExposureLedgerMock candidate = new RegistryExposureLedgerMock(address(reg));
+        factory.setPrimaryCuratorVault(VAULT, false, address(candidate));
+
+        _syncExposure(VAULT, 1);
+        assertEq(reg.redemptionExposure(VAULT), 1);
+        assertEq(candidate.calls(), 0, "non-primary family selected a carry ledger");
+    }
+
+    function test_RedemptionExposure_PartialFullRedrawAndRateMoveHaveNoDrift() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        reg.list(VAULT2);
+        _credit(VAULT, 100e18);
+        _credit(VAULT2, 100e18);
+
+        _syncExposure(VAULT, 70e18);
+        _syncExposure(VAULT2, 30e18);
+        assertEq(reg.redemptionBucketAum(0), 100e18);
+
+        _syncExposure(VAULT, 20e18);
+        assertEq(reg.redemptionBucketAum(0), 50e18);
+        _syncExposure(VAULT, 0);
+        assertFalse(reg.inRedemptionSet(VAULT));
+        assertEq(reg.redemptionBucketAum(0), 30e18);
+
+        _syncExposure(VAULT, 25e18);
+        assertTrue(reg.inRedemptionSet(VAULT));
+        assertEq(reg.redemptionBucketAum(0), 55e18);
+
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 2e16);
+        uint256 movedBucket = reg.bucketOf(VAULT);
+        assertEq(movedBucket, 0, "declaration remains outside redemption rank");
+        assertEq(reg.redemptionBucketAum(0), 55e18);
+        assertEq(reg.redemptionBucketAum(movedBucket), 55e18);
+        (address[] memory moved, uint256[] memory weights,) = reg.redemptionBucketSlice(movedBucket, 0, 32);
+        assertEq(moved.length, 2);
+        assertEq(moved[0], VAULT2, "swap-pop survivor retains its slot");
+        assertEq(weights[0], 30e18);
+        assertEq(moved[1], VAULT);
+        assertEq(weights[1], 25e18);
+
+        for (uint256 i; i < 4; ++i) {
+            _syncExposure(VAULT, 0);
+            _syncExposure(VAULT, 25e18);
+        }
+        assertEq(reg.redemptionBucketAum(movedBucket), 55e18);
+        (moved, weights,) = reg.redemptionBucketSlice(movedBucket, 0, 32);
+        assertEq(moved.length, 2, "no duplicate membership after repeated cycles");
+        assertEq(moved[0], VAULT2);
+        assertEq(weights[0], 30e18);
+        assertEq(moved[1], VAULT);
+        assertEq(weights[1], 25e18);
+    }
+
     // ================================================================
-    // slash: auth, 10% cap, RevDist routing, ramp reset
-    // ================================================================
-
-    function test_Slash_OnlyRedemptionEngine() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotRedemptionEngine.selector, address(this)));
-        reg.slash(VAULT, 100e18);
-    }
-
-    function test_Slash_RevertsWhenEngineUnset() public {
-        _init(address(0)); // engine unwired
-        _listBonded(VAULT, 1_000e18);
-        vm.prank(ENGINE);
-        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotRedemptionEngine.selector, ENGINE));
-        reg.slash(VAULT, 100e18);
-    }
-
-    function test_Slash_CapsAtTenPercentOfBond() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        // failedAmount 500e18 but cap is bond/10 = 100e18.
-        vm.prank(ENGINE);
-        uint256 slashed = reg.slash(VAULT, 500e18);
-        assertEq(slashed, 100e18);
-        assertEq(reg.bondOf(VAULT), 900e18);
-        assertEq(reg.totalBonded(), 900e18);
-    }
-
-    function test_Slash_UnderCapTakesFullAmount() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        vm.prank(ENGINE);
-        uint256 slashed = reg.slash(VAULT, 50e18); // below 100e18 cap
-        assertEq(slashed, 50e18);
-        assertEq(reg.bondOf(VAULT), 950e18);
-    }
-
-    function test_Slash_RoutesToRevenueDistributor() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        vm.prank(ENGINE);
-        reg.slash(VAULT, 500e18);
-
-        // CDT physically moved to the distributor AND recordRevenue called.
-        assertEq(cdt.balanceOf(address(revdist)), 100e18);
-        assertEq(revdist.totalRecorded(), 100e18);
-        // INVERTED: the old pin asserted `lastAsset == bytes32("CDT")` — the
-        // undeliverable canonical key that permanently stranded slash revenue in
-        // the RevenueDistributor's held* ledgers. Slash revenue now keys on the
-        // configured served-asset denom.
-        assertEq(revdist.lastAsset(), SERVED_DENOM);
-        assertEq(revdist.lastAmount(), 100e18);
-        assertEq(revdist.callCount(), 1);
-    }
-
-    /// @notice UNSET-denom guard (load-bearing): with `servedAssetDenom` at
-    ///         bytes32(0), a slash must STILL succeed and move the CDT (slashing
-    ///         liveness is sacred), but must SKIP `recordRevenue` (attributing
-    ///         under a zero key would be silent misfiling) and emit the
-    ///         `SlashRevenueUnattributed` diagnostic instead.
-    function test_Slash_UnsetDenom_SkipsRecordRevenue_EmitsUnattributed() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-
-        // Un-wire the denom (fresh registries start unset; this reverts to it).
-        vm.prank(OWNER);
-        reg.setServedAssetDenom(bytes32(0));
-
-        vm.expectEmit(true, false, false, true, address(reg));
-        emit CuratorRegistry.SlashRevenueUnattributed(VAULT, 100e18);
-        vm.prank(ENGINE);
-        uint256 slashed = reg.slash(VAULT, 500e18);
-
-        // The slash itself is fully live: capped amount, bond debited, CDT moved.
-        assertEq(slashed, 100e18, "slash executed at the 10% cap");
-        assertEq(reg.bondOf(VAULT), 900e18, "bond debited");
-        assertEq(cdt.balanceOf(address(revdist)), 100e18, "CDT still transferred to the distributor");
-        // But NO attribution happened — the CDT sits unattributed until the
-        // denom is configured (then a permissionless flush can deliver it).
-        assertEq(revdist.callCount(), 0, "recordRevenue skipped while the denom is unset");
-        assertEq(revdist.totalRecorded(), 0, "nothing attributed under any key");
-    }
-
-    function test_Slash_ResetsRampClock() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        vm.warp(block.timestamp + 90 days);
-        assertEq(reg.rampOf(VAULT), 1e18); // fully ramped
-
-        vm.prank(ENGINE);
-        reg.slash(VAULT, 10e18);
-        assertEq(reg.rampOf(VAULT), 0); // ramp clock reset
-        // cap now uses the strict 20% curve again on the surviving bond.
-        assertEq(reg.aumCap(VAULT), BASE_CAP + (1_000e18 - 10e18) * 5);
-    }
-
-    function test_Slash_ZeroBond_NoRoutingNoRevert() public {
-        _init(ENGINE);
-        reg.list(VAULT); // no bond
-        vm.prank(ENGINE);
-        uint256 slashed = reg.slash(VAULT, 100e18);
-        assertEq(slashed, 0);
-        assertEq(revdist.callCount(), 0); // recordRevenue not called on zero
-    }
-
-    // ================================================================
-    // slashOnLoss (S3 allocation-loss bridge) + slash() points forfeiture
+    // slashOnLoss (S3 allocation-loss bridge)
     // ================================================================
 
     function test_SlashOnLoss_OnlyTheVaultItself() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.prank(address(0xBAD));
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(0xBAD), VAULT)
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(0xBAD), VAULT));
         reg.slashOnLoss(VAULT, 1e17);
     }
 
     function test_SlashOnLoss_RejectsUnlisted() public {
         _init(ENGINE);
         vm.prank(VAULT); // factory-recognized but never listed
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, VAULT)
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotListedError.selector, VAULT));
         reg.slashOnLoss(VAULT, 1e17);
     }
 
@@ -816,7 +1160,7 @@ contract CuratorRegistryTest is Test {
     ///         allocation losses bleed the bond exactly as share capital).
     function test_SlashOnLoss_ProRataRoutesAndResetsRamp() public {
         _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
+        _listBonded(VAULT, 1000e18);
         vm.warp(block.timestamp + 90 days);
         assertEq(reg.rampOf(VAULT), 1e18);
 
@@ -848,67 +1192,26 @@ contract CuratorRegistryTest is Test {
         assertEq(revdist.callCount(), 0);
     }
 
-    /// @notice The redemption-incident slash() forfeits the curator's points:
-    ///         it resolves vault -> curator and reports lossRatio 0 (pure
-    ///         forfeiture) to the wired PointsSystem.
-    function test_Slash_FiresPointsForfeiture() public {
+    function test_SlashAmountOnLoss_UsesExactIncidentDeltaAndVaultAuth() public {
         _init(ENGINE);
-        MockPointsSink pts = new MockPointsSink();
-        vm.prank(OWNER);
-        reg.setPointsSystem(address(pts));
+        _listBonded(VAULT, 100e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
+        reg.slashAmountOnLoss(VAULT, 37e18, 37e16);
 
-        // A vault with a curator() getter (the IVaultCurator probe target).
-        MockCuratorVaultShell shell = new MockCuratorVaultShell(address(0xC0));
-        factory.setVault(address(shell), true);
-        _listBonded(address(shell), 1_000e18);
-
-        vm.prank(ENGINE);
-        reg.slash(address(shell), 10e18);
-
-        assertEq(pts.calls(), 1, "reportCuratorLoss fired");
-        assertEq(pts.lastCurator(), address(0xC0), "resolved via curator()");
-        assertEq(pts.lastRatio(), 0, "pure forfeiture signal");
-    }
-
-    /// @notice A bare-address vault (no curator() code) skips the points
-    ///         report but the slash itself is untouched — liveness is sacred.
-    function test_Slash_PointsProbeFailureNeverBricksSlash() public {
-        _init(ENGINE);
-        MockPointsSink pts = new MockPointsSink();
-        vm.prank(OWNER);
-        reg.setPointsSystem(address(pts));
-        _listBonded(VAULT, 1_000e18); // bare address, no curator() to probe
-
-        vm.prank(ENGINE);
-        uint256 slashed = reg.slash(VAULT, 10e18);
-        assertEq(slashed, 10e18, "slash proceeds");
-        assertEq(pts.calls(), 0, "probe failed silently, no report");
-    }
-
-    // ================================================================
-    // Bond conservation invariant across a slash
-    // ================================================================
-
-    function test_BondConservation_HoldsThroughSlash() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 1_000e18);
-        vm.prank(ENGINE);
-        reg.slash(VAULT, 500e18);
-        assertEq(cdt.balanceOf(address(reg)), reg.totalBonded());
-        assertEq(reg.totalBonded(), 900e18);
+        vm.prank(VAULT);
+        assertEq(reg.slashAmountOnLoss(VAULT, 37e18, 37e16), 37e18);
+        assertEq(reg.bondOf(VAULT), 63e18, "registry applies the vault-derived incident delta exactly");
+        assertEq(cdt.balanceOf(address(reg)), reg.totalBonded(), "exact slash preserves bond custody");
     }
 
     // ================================================================
     // Avoidance rate (IAvoidanceRateSource, HP-35 / HP-35b)
     // ================================================================
 
-    /// @dev Give a listed vault an AUM + one payment (small ⇒ realizedRate stays
-    ///      under 0.5% ⇒ bucket 0), so several such vaults co-locate in the
-    ///      lowest bucket and exercise the AUM-weighted average.
-    function _seedRate(address vault, uint256 aum, uint256 pay) internal {
+    function _seedRate(address vault, uint256 aum, uint256 rate) internal {
         _credit(vault, aum); // fresh vault ⇒ a credit from 0 IS the level
         vm.prank(vault);
-        reg.recordPayment(vault, pay);
+        reg.declareRate(vault, rate);
     }
 
     function test_Avoidance_GenesisSeedBeforeAnyPayment() public {
@@ -917,85 +1220,332 @@ contract CuratorRegistryTest is Test {
         assertEq(reg.avoidanceRate(), 1e16); // 1% (§A11 pin)
     }
 
-    function test_Avoidance_LowestBucketAumWeighted() public {
+    function test_AvoidanceIgnoresTrackedAumAndDeclarationsWithoutEligibleCarry() public {
         _init(ENGINE);
         _listBonded(VAULT, 0);
         _listBonded(VAULT2, 0);
-        _seedRate(VAULT, 50_000e18, 5e18);
-        _seedRate(VAULT2, 100_000e18, 15e18);
+        _seedRate(VAULT, 5000e18, 1e16); // cheapest 5% of 100k
+        _seedRate(VAULT2, 95_000e18, 3e16); // only 4k reaches the 9k boundary
+        _syncExposure(VAULT, 5000e18);
+        _syncExposure(VAULT2, 95_000e18);
 
-        uint256 r1 = reg.realizedRate(VAULT);
-        uint256 r2 = reg.realizedRate(VAULT2);
-        // both under 0.5% ⇒ both in bucket 0 (the discovery set).
-        assertEq(reg.bucketOf(VAULT), 0);
-        assertEq(reg.bucketOf(VAULT2), 0);
-        uint256 expected = (r1 * 50_000e18 + r2 * 100_000e18) / (150_000e18);
-        assertEq(reg.avoidanceRate(), expected);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
     }
 
     function test_Avoidance_HoldsLastWhenNoExposedAum() public {
         _init(ENGINE);
         // A CDT-denominated vault is NOT redemption-exposed (HP-35): even listed
-        // + paying, it never enters the discovery set ⇒ rate holds genesis.
+        // + declared, it never enters the discovery set ⇒ rate holds genesis.
         MockCdtVault cdtVault = new MockCdtVault(address(cdt));
         factory.setVault(address(cdtVault), true);
         _listBonded(address(cdtVault), 0);
-        _seedRate(address(cdtVault), 100_000e18, 10e18);
+        _seedRate(address(cdtVault), 100_000e18, 10e16);
 
         assertFalse(reg.redemptionExposed(address(cdtVault)));
         assertEq(reg.avoidanceRate(), 1e16); // still genesis (hold-last)
     }
 
-    // --- G4 de-minimis floor stress: 3% of total exposed AUM ---
-    //
-    // A dust vault parked in the lowest bucket (rate ≈ 0) tries to drag the
-    // borrower avoidance rate down. The 3% floor decides whether it can. These
-    // two cases bracket the pinned 3% — below it the dust is ignored (the legit
-    // vault sets the rate), at/above it the vault is a real participant. Gaming
-    // the rate therefore costs ≥ 3% of exposed TVL in bonded capital.
-
-    function test_Avoidance_DeMinimisFloor_BlocksDustBelow3pct() public {
-        _init(ENGINE);
-        _listBonded(VAULT, 0); // legit, larger
-        _listBonded(VAULT2, 0); // dust
-        _seedRate(VAULT, 97_000e18, 97e18); // ~1.2% ⇒ a higher bucket
-        _seedRate(VAULT2, 2_000e18, 1); // ~0% ⇒ bucket 0; 2% of 99k < 3% floor
-
-        assertEq(reg.bucketOf(VAULT2), 0); // dust sits in the lowest bucket
-        assertGt(reg.bucketOf(VAULT), 0); // legit is higher
-        // Dust is excluded ⇒ the LOWEST QUALIFYING bucket (the legit vault) wins,
-        // NOT the dust's ~0 in bucket 0.
-        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
-        assertGt(reg.avoidanceRate(), 0);
-    }
-
-    function test_Avoidance_DeMinimisFloor_AdmitsVaultAbove3pct() public {
+    function test_AvoidanceUsesObservedBandsRatherThanDeclaredOrder() public {
         _init(ENGINE);
         _listBonded(VAULT, 0);
         _listBonded(VAULT2, 0);
-        _seedRate(VAULT, 97_000e18, 97e18); // higher bucket
-        _seedRate(VAULT2, 5_000e18, 1); // bucket 0; ~4.9% of 102k ≥ 3% floor
+        // Both fall in bucket 2, but VAULT2 has the cheaper exact APR. The
+        // cheapest 9% is wholly inside VAULT2, so address/list order cannot win.
+        _seedRate(VAULT, 50_000e18, 12e15);
+        _seedRate(VAULT2, 50_000e18, 11e15);
+        _syncExposure(VAULT, 50_000e18);
+        _syncExposure(VAULT2, 50_000e18);
+        assertEq(reg.bucketOf(VAULT), reg.bucketOf(VAULT2));
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+    }
 
-        // Now the low-bucket vault QUALIFIES and sets the rate (its ~0), dragging
-        // the avoidance rate below the legit vault's — it is a real participant,
-        // not dust.
-        assertEq(reg.bucketOf(VAULT2), 0);
-        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT2));
-        assertLt(reg.avoidanceRate(), reg.realizedRate(VAULT));
+    function test_Avoidance_FloorsNinePercentTargetAndHoldsWhenZero() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _seedRate(VAULT, 11, 7e16); // floor(11 * 9%) == 0
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+    }
+
+    function test_AvoidanceCannotBeChangedByTrackedAumCorruption() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _seedRate(VAULT, 100, 2e16);
+        _syncExposure(VAULT, 100);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+
+        // Corrupt only the member AUM to model a stale/inconsistent aggregate:
+        // aggregate target remains 9 while the walk can fill only 1. A partial
+        // computation must never overwrite the last complete observation.
+        stdstore.target(address(reg)).sig(reg.trackedAum.selector).with_key(VAULT).checked_write(1);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 4e16);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+    }
+
+    function test_MaxDeclarationCannotOverflowOrSetAvoidance() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        // target=floor(100*9%)=9. Slice: 4 at MAX-2 plus 5 at MAX.
+        // Exact floor mean is MAX-1 and requires cross-term remainder carry.
+        _seedRate(VAULT, 4, type(uint256).max - 2);
+        _seedRate(VAULT2, 96, type(uint256).max);
+        _syncExposure(VAULT, 4);
+        _syncExposure(VAULT2, 96);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+    }
+
+    function testFuzz_Avoidance_MatchesSortedCheapestNinePercentReference(
+        uint256 rate1,
+        uint256 rate2,
+        uint256 aum1,
+        uint256 aum2
+    ) public {
+        rate1 = bound(rate1, 0, 10e18);
+        rate2 = bound(rate2, 0, 10e18);
+        aum1 = bound(aum1, 1e18, 50_000e18);
+        aum2 = bound(aum2, 1e18, 50_000e18);
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _seedRate(VAULT, aum1, rate1);
+        _seedRate(VAULT2, aum2, rate2);
+
+        _syncExposure(VAULT, aum1);
+        _syncExposure(VAULT2, aum2);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
     }
 
     function test_Avoidance_CdtVaultExcludedFromWeighting() public {
         _init(ENGINE);
         _listBonded(VAULT, 0);
-        _seedRate(VAULT, 100_000e18, 10e18);
+        _seedRate(VAULT, 100_000e18, 2e16);
 
         MockCdtVault cdtVault = new MockCdtVault(address(cdt));
         factory.setVault(address(cdtVault), true);
         _listBonded(address(cdtVault), 0);
-        _seedRate(address(cdtVault), 100_000e18, 40e18); // would drag the blend
+        _seedRate(address(cdtVault), 100_000e18, 1); // would drag the blend
 
-        // Only the exposed vault sets the rate; the CDT vault is skipped.
-        assertEq(reg.avoidanceRate(), reg.realizedRate(VAULT));
+        _syncExposure(VAULT, 100_000e18);
+        // Neither tracked AUM nor declaration can enter observed discovery;
+        // the non-redemption CDT vault is excluded as well.
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD());
+    }
+
+    // ================================================================
+    // Segmented declared-APR allowance
+    // ================================================================
+
+    function test_AprAllowance_CheckpointsBeforeRateAndAumChanges() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, 10_000e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 10e16); // 10%
+
+        vm.warp(block.timestamp + 182 days);
+        _credit(VAULT, 10_000e18); // closes 10% × 10k × 182d
+        uint256 first = (uint256(10e16) * 10_000e18 * 182 days) / (1e18 * 365 days);
+        assertEq(reg.accruedAprAllowance(VAULT), first);
+
+        vm.warp(block.timestamp + 183 days);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 20e16); // closes 10% × 20k × 183d
+        uint256 second = (uint256(10e16) * 20_000e18 * 183 days) / (1e18 * 365 days);
+        assertEq(reg.accruedAprAllowance(VAULT), first + second);
+    }
+
+    function test_AprAllowance_ConsumeCarriesUnusedAllowanceAndRemainder() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, 1000e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 1e17);
+        vm.warp(block.timestamp + 182 days + 12 hours);
+        assertEq(reg.checkpointAprAllowance(VAULT), 50e18);
+        uint256 remainder = reg.aprAllowanceRemainder(VAULT);
+
+        vm.prank(VAULT);
+        assertEq(reg.consumeAprAllowance(VAULT, 20e18), 30e18);
+
+        assertEq(reg.accruedAprAllowance(VAULT), 30e18, "unused allowance carries");
+        assertEq(reg.aprAllowanceRemainder(VAULT), remainder, "division remainder carries");
+    }
+
+    function test_AprAllowance_ConsumeRejectsForeignAndOverdraw() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.NotVault.selector, address(this), VAULT));
+        reg.consumeAprAllowance(VAULT, 1);
+
+        vm.prank(VAULT);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.InsufficientAprAllowance.selector, 0, 1));
+        reg.consumeAprAllowance(VAULT, 1);
+    }
+
+    function test_AprAllowance_RemainderCarriesAcrossCheckpoints() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, 1);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 1e18);
+
+        vm.warp(block.timestamp + 182 days);
+        reg.checkpointAprAllowance(VAULT);
+        assertEq(reg.accruedAprAllowance(VAULT), 0);
+        assertGt(reg.aprAllowanceRemainder(VAULT), 0);
+
+        vm.warp(block.timestamp + 183 days);
+        reg.checkpointAprAllowance(VAULT);
+        assertEq(reg.accruedAprAllowance(VAULT), 1, "two segments equal one exact year");
+        assertEq(reg.aprAllowanceRemainder(VAULT), 0);
+    }
+
+    function test_AprAllowance_OneSecondWindowsEqualOneAggregateWindow() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _credit(VAULT, 1000e18);
+        _credit(VAULT2, 1000e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 0.137e18);
+        vm.prank(VAULT2);
+        reg.declareRate(VAULT2, 0.137e18);
+
+        for (uint256 i; i < 1000; ++i) {
+            skip(1);
+            reg.checkpointAprAllowance(VAULT);
+        }
+        reg.checkpointAprAllowance(VAULT2);
+
+        assertEq(reg.accruedAprAllowance(VAULT), reg.accruedAprAllowance(VAULT2));
+        assertEq(reg.aprAllowanceRemainder(VAULT), reg.aprAllowanceRemainder(VAULT2));
+    }
+
+    function test_AprAllowance_IrregularAndLongWindowsEqualOneAggregateWindow() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _listBonded(VAULT2, 0);
+        _credit(VAULT, 9876e18);
+        _credit(VAULT2, 9876e18);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 0.07123456789e18);
+        vm.prank(VAULT2);
+        reg.declareRate(VAULT2, 0.07123456789e18);
+
+        uint256[8] memory spans = [uint256(1), 7 days, 14 days, 30 days, 365 days, 10 * 365 days, 97, 1_234_567];
+        uint256 totalElapsed;
+        for (uint256 i; i < spans.length; ++i) {
+            skip(spans[i]);
+            totalElapsed += spans[i];
+            reg.checkpointAprAllowance(VAULT);
+        }
+        reg.checkpointAprAllowance(VAULT2);
+
+        uint256 denominator = 1e18 * 365 days;
+        uint256 exactNumerator = uint256(0.07123456789e18) * 9876e18 * totalElapsed;
+        assertEq(reg.accruedAprAllowance(VAULT), exactNumerator / denominator, "whole assets round down");
+        assertEq(reg.aprAllowanceRemainder(VAULT), exactNumerator % denominator, "fraction remains sub-asset state");
+        assertEq(reg.accruedAprAllowance(VAULT), reg.accruedAprAllowance(VAULT2));
+        assertEq(reg.aprAllowanceRemainder(VAULT), reg.aprAllowanceRemainder(VAULT2));
+    }
+
+    function test_AprAllowance_HighLimbSaturatesExactly() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, type(uint256).max);
+        stdstore.target(address(reg)).sig(reg.trackedAum.selector).with_key(VAULT).checked_write(type(uint256).max);
+
+        vm.warp(block.timestamp + 1);
+        reg.checkpointAprAllowance(VAULT);
+        assertEq(reg.accruedAprAllowance(VAULT), type(uint256).max);
+        assertEq(reg.aprAllowanceRemainder(VAULT), 0);
+    }
+
+    function test_AprAllowance_IntegerFitsButFractionSaturates() public {
+        uint256 denom = 1e18 * 365 days;
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, 1);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, denom + 1); // q=1, r=1 per second
+        stdstore.target(address(reg)).sig(reg.accruedAprAllowance.selector).with_key(VAULT)
+            .checked_write(type(uint256).max - 1);
+        stdstore.target(address(reg)).sig(reg.aprAllowanceRemainder.selector).with_key(VAULT).checked_write(denom - 1);
+
+        vm.warp(block.timestamp + 1);
+        reg.checkpointAprAllowance(VAULT);
+        assertEq(reg.accruedAprAllowance(VAULT), type(uint256).max);
+        assertEq(reg.aprAllowanceRemainder(VAULT), 0);
+    }
+
+    function test_AprAllowance_MaxCanonicalizesRemainder() public {
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, 1);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, 1e18);
+        stdstore.target(address(reg)).sig(reg.accruedAprAllowance.selector).with_key(VAULT)
+            .checked_write(type(uint256).max);
+        stdstore.target(address(reg)).sig(reg.aprAllowanceRemainder.selector).with_key(VAULT).checked_write(123);
+
+        vm.warp(block.timestamp + 1);
+        reg.checkpointAprAllowance(VAULT);
+        assertEq(reg.accruedAprAllowance(VAULT), type(uint256).max);
+        assertEq(reg.aprAllowanceRemainder(VAULT), 0);
+    }
+
+    function testFuzz_AprAllowance_MatchesExactSingleSegment(uint256 rate, uint256 aum, uint64 elapsed) public {
+        rate = bound(rate, 0, 10e18);
+        aum = bound(aum, 1, 100_000e18);
+        elapsed = uint64(bound(elapsed, 1, 10 * 365 days));
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, aum);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, rate);
+
+        vm.warp(block.timestamp + elapsed);
+        uint256 expected = (rate * aum * elapsed) / (1e18 * 365 days);
+        assertEq(reg.aprAllowance(VAULT), expected, "live preview matches exact reference");
+        assertEq(reg.checkpointAprAllowance(VAULT), expected, "checkpoint matches preview");
+        assertLt(reg.aprAllowanceRemainder(VAULT), 1e18 * 365 days);
+    }
+
+    function testFuzz_AprAllowance_MatchesTwoSegmentReference(
+        uint256 rate1,
+        uint256 rate2,
+        uint256 aum1,
+        uint256 extraAum,
+        uint64 elapsed1,
+        uint64 elapsed2
+    ) public {
+        rate1 = bound(rate1, 0, 10e18);
+        rate2 = bound(rate2, 0, 10e18);
+        aum1 = bound(aum1, 1e18, 50_000e18);
+        extraAum = bound(extraAum, 1e18, 50_000e18);
+        elapsed1 = uint64(bound(elapsed1, 7 days, 10 * 365 days));
+        elapsed2 = uint64(bound(elapsed2, 1, 10 * 365 days));
+        _init(ENGINE);
+        _listBonded(VAULT, 0);
+        _credit(VAULT, aum1);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, rate1);
+
+        vm.warp(block.timestamp + elapsed1);
+        vm.prank(VAULT);
+        reg.declareRate(VAULT, rate2); // closes rate1 × aum1
+        _credit(VAULT, extraAum); // zero-time close before AUM mutation
+        vm.warp(block.timestamp + elapsed2);
+        reg.checkpointAprAllowance(VAULT); // closes rate2 × (aum1 + extra)
+
+        uint256 denominator = 1e18 * 365 days;
+        uint256 numerator = rate1 * aum1 * elapsed1 + rate2 * (aum1 + extraAum) * elapsed2;
+        assertEq(reg.accruedAprAllowance(VAULT), numerator / denominator);
+        assertEq(reg.aprAllowanceRemainder(VAULT), numerator % denominator);
     }
 }
 

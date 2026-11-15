@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-auction-authenticated-shares-pre.GLf0S9/mutation-results/AuctionAuthenticatedSharesDerivationPre/AuctionStreaming4626.original.sol	2026-09-16 09:35:27
++++ /private/tmp/membrane-auction-authenticated-shares-pre.GLf0S9/contracts/vaults/AuctionStreaming4626.sol	2026-09-16 09:43:37
+@@ -368,7 +368,7 @@
+         uint256 innerAfter = _checkedVenueBalance();
+         uint256 retired = innerBefore >= innerAfter ? innerBefore - innerAfter : 0;
+         if (retired != shares) revert InvalidInnerShareDelta(shares, retired);
+-        _requireUnchanged(controllerAssetsBefore, token.balanceOf(controller));
++        // MUTANT: controller immobility guard omitted.
+ 
+         NativeStatus memory opened = _checkedStatus(workRoot);
+         terminal = opened.terminal;

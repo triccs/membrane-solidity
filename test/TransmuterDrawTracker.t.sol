@@ -8,20 +8,105 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 import {ICollateral} from "../contracts/interfaces/IPhaseD.sol";
+import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
+import {ICuratorCarryLedger} from "../contracts/interfaces/ICuratorCarryLedger.sol";
+import {ICuratorBondEscrow} from "../contracts/interfaces/ICuratorBondEscrow.sol";
+import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+import {deployCuratorVaultFactory} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 /// @notice Minimal Collateral mock — every asset is valid, never onboarding.
 contract DTMockCollateral is ICollateral {
     function requireWithdrawAllowed(bytes32) external pure {}
     function requireBorrowAllowed(bytes32, uint256, uint256, uint256) external pure {}
-    function currentMaxLTV(bytes32) external pure returns (uint256) { return 0; }
-    function isAssetInOnboarding(bytes32) external pure returns (bool) { return false; }
-    function isValidCollateral(bytes32) external pure returns (bool) { return true; }
+
+    function currentMaxLTV(bytes32) external pure returns (uint256) {
+        return 0;
+    }
+
+    function isAssetInOnboarding(bytes32) external pure returns (bool) {
+        return false;
+    }
+
+    function isValidCollateral(bytes32) external pure returns (bool) {
+        return true;
+    }
+}
+
+contract DTMockBondEscrow {
+    function enforceCoverage(uint256) external pure {}
+    function enforceCoverage(uint256, uint256) external pure {}
+}
+
+contract RawExposureCdp {
+    address public immutable liquidationEngine = address(this);
+}
+
+contract RawExposureAllocator {
+    address public immutable cdp;
+    // Paired identity: CuratorVaultFactory._assertOrganIdentity reads these
+    // from the registry's allocator, as it does from the real CuratorAllocator.
+    address public immutable pairedAsset;
+    uint8 public immutable pairedAssetDecimals;
+    uint256 public immutable pairedScale;
+
+    constructor(address cdp_, address pairedAsset_, uint8 pairedAssetDecimals_, uint256 pairedScale_) {
+        cdp = cdp_;
+        pairedAsset = pairedAsset_;
+        pairedAssetDecimals = pairedAssetDecimals_;
+        pairedScale = pairedScale_;
+    }
+
+    function onSharesBurned(address, uint256, uint256) external pure returns (uint256) {
+        return 0;
+    }
 }
 
 /// @notice Curator registry mock with a settable `isListed` bit (W4 seam).
 contract MockCuratorRegistry {
+    error CheckpointFailed();
+
     mapping(address => bool) public isListed;
-    function setListed(address vault, bool listed) external { isListed[vault] = listed; }
+    mapping(address => bool) public redemptionExposed;
+    mapping(address => uint256) public redemptionExposure;
+    address public transmuter;
+    address public immutable defaultBondEscrow = address(new DTMockBondEscrow());
+    mapping(address => address) public curatorBondEscrow;
+    mapping(address => uint256) public trackedAum;
+    mapping(address => uint256) public owedPhi;
+    bool public rejectExposureSync;
+
+    function setOwedPhi(address vault, uint256 amount) external {
+        owedPhi[vault] = amount;
+    }
+
+    function setTransmuter(address transmuter_) external {
+        transmuter = transmuter_;
+    }
+
+    function setRejectExposureSync(bool reject) external {
+        rejectExposureSync = reject;
+    }
+
+    function setListed(address vault, bool listed) external {
+        isListed[vault] = listed;
+        if (listed) {
+            redemptionExposed[vault] = true;
+            curatorBondEscrow[vault] = defaultBondEscrow;
+        }
+    }
+
+    function syncRedemptionExposure(address vault, uint256 next) external {
+        require(msg.sender == transmuter, "only transmuter");
+        if (rejectExposureSync) revert CheckpointFailed();
+        redemptionExposure[vault] = next;
+    }
+
+    /// @dev This mock exercises the legacy CDT draw-budget seam only. Paired
+    ///      bond sufficiency is covered against the real Registry separately.
+    function enforcePairedBondCoverage(address) external pure {}
 }
 
 /// @title  W4 — ITransmuterDrawTracker (per-vault draw/retire budget) tests.
@@ -89,6 +174,7 @@ contract TransmuterDrawTrackerTest is Test {
         registry = new MockCuratorRegistry();
 
         tr = _deployTransmuter();
+        registry.setTransmuter(address(tr));
 
         // Wire the registry (SET-ONCE) and list VAULT.
         vm.prank(OWNER);
@@ -134,11 +220,61 @@ contract TransmuterDrawTrackerTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = false; v[0] = pairedAmt;
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = pairedAmt;
         vm.startPrank(user);
         paired.approve(address(tr), pairedAmt);
         tr.enterVault(user, 0, pairedAmt, a, j, v, bytes32(0));
         vm.stopPrank();
+    }
+
+    function test_drawCarryForVault_onlyCdpAndFixedDestination() public {
+        uint256 amount = 100e18;
+        vm.prank(OWNER);
+        cdt.mint(CDP, amount);
+        vm.prank(CDP);
+        cdt.approve(address(tr), amount);
+
+        uint256 vaultBefore = paired.balanceOf(VAULT);
+        vm.prank(LP);
+        vm.expectRevert(Transmuter.NotCdp.selector);
+        tr.drawCarryForVault(VAULT, amount);
+
+        vm.prank(CDP);
+        uint256 out = tr.drawCarryForVault(VAULT, amount);
+        assertEq(out, amount);
+        assertEq(paired.balanceOf(VAULT) - vaultBefore, amount, "output fixed to exposure vault");
+        assertEq(paired.balanceOf(CDP), 0, "Cdp cannot redirect output to itself");
+        assertEq(tr.drawnOf(VAULT), amount, "exposure attributed to output vault");
+        assertEq(registry.redemptionExposure(VAULT), amount, "registry saw exact exposure");
+    }
+
+    function testFuzz_arbitraryCirculatingCdtCannotReachCarrySelector(address caller, uint96 rawAmount) public {
+        vm.assume(caller != CDP && caller != address(0));
+        uint256 amount = bound(uint256(rawAmount), 1, 1_000_000e18);
+        vm.prank(OWNER);
+        cdt.mint(caller, amount);
+        // Delta, not absolute: the fuzzer draws callers from this file's
+        // constants, and fixtures like ALLOW/LP/VAULT are pre-funded with paired.
+        uint256 callerPairedBefore = paired.balanceOf(caller);
+        uint256 trPairedBefore = paired.balanceOf(address(tr));
+        vm.startPrank(caller);
+        cdt.approve(address(tr), amount);
+        vm.expectRevert(Transmuter.NotCdp.selector);
+        tr.drawCarryForVault(VAULT, amount);
+        vm.stopPrank();
+
+        assertEq(tr.drawnOf(VAULT), 0, "unauthorized CDT created no carry exposure");
+        assertEq(registry.redemptionExposure(VAULT), 0, "unauthorized CDT created no registry exposure");
+        assertEq(paired.balanceOf(caller), callerPairedBefore, "unauthorized caller received no paired asset");
+        assertEq(paired.balanceOf(address(tr)), trPairedBefore, "no paired left the Transmuter");
+    }
+
+    /// Pins the counterexample that made the absolute-balance version fail:
+    /// a pre-funded fixture address (ALLOW) as the unauthorized caller.
+    function test_carrySelector_prefundedFixtureCallerStillRejected() public {
+        testFuzz_arbitraryCirculatingCdtCannotReachCarrySelector(ALLOW, 250786558);
     }
 
     // -----------------------------------------------------------------
@@ -195,10 +331,30 @@ contract TransmuterDrawTrackerTest is Test {
         // Fee-exempt, 1:1.
         assertEq(usdcOut, 100e18);
         assertEq(tr.drawnOf(VAULT), 100e18);
+        assertEq(registry.redemptionExposure(VAULT), 100e18);
         // Vault received USDC, paid CDT.
         assertEq(paired.balanceOf(VAULT), vaultUsdcBefore + 100e18);
         assertEq(paired.balanceOf(address(tr)), trPairedBefore - 100e18);
         assertEq(cdt.balanceOf(address(tr)), trCdtBefore + 100e18);
+    }
+
+    function test_drawForVault_checkpointFailureRollsBackTokensAndCounters() public {
+        uint256 vaultCdtBefore = cdt.balanceOf(VAULT);
+        uint256 vaultPairedBefore = paired.balanceOf(VAULT);
+        uint256 transmuterCdtBefore = cdt.balanceOf(address(tr));
+        uint256 transmuterPairedBefore = paired.balanceOf(address(tr));
+        registry.setRejectExposureSync(true);
+
+        vm.prank(VAULT);
+        vm.expectRevert(MockCuratorRegistry.CheckpointFailed.selector);
+        tr.drawForVault(100e18);
+
+        assertEq(tr.drawnOf(VAULT), 0);
+        assertEq(registry.redemptionExposure(VAULT), 0);
+        assertEq(cdt.balanceOf(VAULT), vaultCdtBefore);
+        assertEq(paired.balanceOf(VAULT), vaultPairedBefore);
+        assertEq(cdt.balanceOf(address(tr)), transmuterCdtBefore);
+        assertEq(paired.balanceOf(address(tr)), transmuterPairedBefore);
     }
 
     function test_drawForVault_revertsUnlistedCaller() public {
@@ -236,6 +392,23 @@ contract TransmuterDrawTrackerTest is Test {
         tr.drawForVault(25e18);
         assertEq(tr.drawnOf(VAULT2), 25e18);
         assertEq(tr.drawnOf(VAULT), 100e18);
+        assertEq(registry.redemptionExposure(VAULT2), 25e18);
+        assertEq(registry.redemptionExposure(VAULT), 100e18);
+    }
+
+    function test_owedPhiBlocksNewDrawButRetirementRemainsLive() public {
+        vm.prank(VAULT);
+        tr.drawForVault(100e18);
+        registry.setOwedPhi(VAULT, 7e18);
+
+        vm.prank(VAULT);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.OutstandingPhi.selector, VAULT, 7e18));
+        tr.drawForVault(1e18);
+        assertEq(tr.drawnOf(VAULT), 100e18);
+
+        vm.prank(VAULT);
+        assertEq(tr.retireForVault(40e18), 40e18);
+        assertEq(tr.retiredOf(VAULT), 40e18);
     }
 
     // -----------------------------------------------------------------
@@ -252,9 +425,31 @@ contract TransmuterDrawTrackerTest is Test {
 
         assertEq(cdtOut, 60e18); // fee-exempt, 1:1
         assertEq(tr.retiredOf(VAULT), 60e18);
+        assertEq(registry.redemptionExposure(VAULT), 40e18);
         // Vault received CDT, paid USDC; Transmuter sent CDT out.
         assertEq(cdt.balanceOf(VAULT), vaultCdtBefore + 60e18);
         assertEq(cdt.balanceOf(address(tr)), trCdtBefore - 60e18);
+    }
+
+    function test_retireForVault_checkpointFailureRollsBackTokensAndCounters() public {
+        vm.prank(VAULT);
+        tr.drawForVault(100e18);
+        uint256 vaultCdtBefore = cdt.balanceOf(VAULT);
+        uint256 vaultPairedBefore = paired.balanceOf(VAULT);
+        uint256 transmuterCdtBefore = cdt.balanceOf(address(tr));
+        uint256 transmuterPairedBefore = paired.balanceOf(address(tr));
+        registry.setRejectExposureSync(true);
+
+        vm.prank(VAULT);
+        vm.expectRevert(MockCuratorRegistry.CheckpointFailed.selector);
+        tr.retireForVault(60e18);
+
+        assertEq(tr.retiredOf(VAULT), 0);
+        assertEq(registry.redemptionExposure(VAULT), 100e18);
+        assertEq(cdt.balanceOf(VAULT), vaultCdtBefore);
+        assertEq(paired.balanceOf(VAULT), vaultPairedBefore);
+        assertEq(cdt.balanceOf(address(tr)), transmuterCdtBefore);
+        assertEq(paired.balanceOf(address(tr)), transmuterPairedBefore);
     }
 
     function test_retireForVault_revertsOverBudget() public {
@@ -290,7 +485,7 @@ contract TransmuterDrawTrackerTest is Test {
 
     function test_retireForVault_exemptFromLpFloor_whilePublicPathReverts() public {
         // Deposit 1000 paired as LP → cumulativePairedDeposited = 1000e18.
-        _depositPairedLP(LP, 1_000e18);
+        _depositPairedLP(LP, 1000e18);
 
         // Vault draws 500 (cdtIn direction — does NOT touch swappedIn).
         vm.prank(VAULT);
@@ -302,18 +497,16 @@ contract TransmuterDrawTrackerTest is Test {
         vm.prank(OWNER);
         tr.setSwapAllowlisted(ALLOW, true);
         vm.prank(ALLOW);
-        tr.transmute(false, 1_000e18, ALLOW);
-        assertEq(tr.cumulativePairedSwappedIn(), 1_000e18);
-        assertEq(tr.cumulativePairedDeposited(), 1_000e18);
+        tr.transmute(false, 1000e18, ALLOW);
+        assertEq(tr.cumulativePairedSwappedIn(), 1000e18);
+        assertEq(tr.cumulativePairedDeposited(), 1000e18);
 
         // Public non-allowlisted paired→CDT now reverts on the floor. At u=1
         // the public fee is the curve max (5%), so effectiveOffered = 9.5 and
         // requested = 1000 + 9.5 = 1009.5. (Floor check precedes the pull, so
         // LP needs no allowance to hit it.)
         vm.prank(LP);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10095e17, 1_000e18)
-        );
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10_095e17, 1000e18));
         tr.transmute(false, 10e18, LP);
 
         // Vault retire (within budget) succeeds — EXEMPT from the floor, and
@@ -322,7 +515,8 @@ contract TransmuterDrawTrackerTest is Test {
         uint256 cdtOut = tr.retireForVault(200e18);
         assertEq(cdtOut, 200e18);
         assertEq(tr.retiredOf(VAULT), 200e18);
-        assertEq(tr.cumulativePairedSwappedIn(), 1_000e18); // unchanged by retire
+        assertEq(registry.redemptionExposure(VAULT), 300e18);
+        assertEq(tr.cumulativePairedSwappedIn(), 1000e18); // unchanged by retire
     }
 
     // -----------------------------------------------------------------
@@ -347,19 +541,19 @@ contract TransmuterDrawTrackerTest is Test {
         // No LP deposited: u = 0 ⇒ base.
         assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
         // With LP but no swaps: still u = 0.
-        _depositPairedLP(LP, 1_000e18);
+        _depositPairedLP(LP, 1000e18);
         assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
     }
 
     function test_utilizationFee_atHalfEqualsBasePlusQuarterGap() public {
-        _driveUtilization(1_000e18, 500e18); // u = 0.5
+        _driveUtilization(1000e18, 500e18); // u = 0.5
         uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
         uint256 expected = BASE_FEE + (maxFee - BASE_FEE) / 4; // u^2 = 0.25
         assertEq(tr.currentUtilizationFeeWad(), expected);
     }
 
     function test_utilizationFee_atOneEqualsMax() public {
-        _driveUtilization(1_000e18, 1_000e18); // u = 1.0
+        _driveUtilization(1000e18, 1000e18); // u = 1.0
         assertEq(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
     }
 
@@ -367,7 +561,7 @@ contract TransmuterDrawTrackerTest is Test {
     ///         paired→CDT swap at u=0.5 pays the curve rate (2%), higher than
     ///         the flat 1% base; vault draw/retire pay nothing.
     function test_utilizationFee_appliedOnPublicSwapOnly() public {
-        _driveUtilization(1_000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
+        _driveUtilization(1000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
         uint256 curveRate = tr.currentUtilizationFeeWad();
         assertEq(curveRate, 2e16);
 
@@ -387,6 +581,178 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(usdcOut, 50e18);
         uint256 cdtOut = tr.retireForVault(50e18);
         assertEq(cdtOut, 50e18);
+        assertEq(registry.redemptionExposure(VAULT), 0);
         vm.stopPrank();
+    }
+}
+
+contract TransmuterRawExposureIntegrationTest is Test {
+    address internal constant OWNER = address(0xA11CE);
+    address internal constant GOV = address(0xB0B);
+    address internal constant CURATOR = address(0xC0FFEE);
+    address internal constant REVENUE = address(0xDDD);
+
+    MembraneToken internal cdt;
+    MembraneToken internal paired;
+    DTMockCollateral internal collateral;
+    Transmuter internal transmuter;
+    CuratorRegistry internal registry;
+    CuratorVaultFactory internal factory;
+    CuratorVault internal vault;
+    CuratorCarryLedger internal ledger;
+    RedemptionEngine internal engine;
+    RawExposureCdp internal cdp;
+    RawExposureAllocator internal allocator;
+
+    function setUp() public {
+        vm.warp(1 days);
+        cdt = new MembraneToken("CDT", "CDT", OWNER);
+        paired = new MembraneToken("USDC", "USDC", OWNER);
+        collateral = new DTMockCollateral();
+        cdp = new RawExposureCdp();
+        allocator = new RawExposureAllocator(address(cdp), address(paired), 18, 1);
+
+        Transmuter.TConfig memory cfg = Transmuter.TConfig({
+            discounts_contract: address(0),
+            cdp_contract: address(cdp),
+            collateral_contract: address(collateral),
+            acquisition_contract: address(0xACC),
+            revenue_distributor: REVENUE,
+            cdt_denom: bytes32("CDT"),
+            paired_asset_denom: bytes32("USDC"),
+            usage_fee: 1e16,
+            affiliate_fee: 0,
+            send_swap_fee: false,
+            revenue_distributor_fee_percentage: 1e17,
+            max_management_fee: 1e17,
+            switching_period: 14 days,
+            switching_execution_window: 2 days
+        });
+        transmuter = new Transmuter(OWNER, GOV, cfg, IERC20(address(cdt)), IERC20(address(paired)));
+        registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
+        engine = new RedemptionEngine(address(registry), address(cdt), address(paired), address(transmuter));
+        factory = deployCuratorVaultFactory(address(0xD3F10));
+
+        vm.startPrank(OWNER);
+        registry.initialize(REVENUE, address(factory), address(engine), address(allocator));
+        registry.setTransmuter(address(transmuter));
+        transmuter.setCuratorRegistry(address(registry));
+        cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
+        cdt.grantRole(cdt.BURNER_ROLE(), address(transmuter));
+        paired.grantRole(paired.MINTER_ROLE(), OWNER);
+        paired.grantRole(paired.BURNER_ROLE(), address(transmuter));
+        vm.stopPrank();
+
+        CuratorVault.CoreParams memory params = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(paired),
+            name: "raw exposure vault",
+            symbol: "raw-exp",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(transmuter),
+            revenueDistributor: REVENUE,
+            timelock: 1 days,
+            bufferTargetWad: 0
+        });
+        vault = CuratorVault(payable(factory.createCuratorVault(params, bytes32("raw-exposure"))));
+        vm.startPrank(OWNER);
+        vault.setCdpContract(address(cdp));
+        vault.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        registry.list(address(vault));
+        ledger = CuratorCarryLedger(factory.carryLedgerOf(address(vault)));
+
+        vm.startPrank(OWNER);
+        cdt.mint(address(vault), 1000e18);
+        cdt.mint(address(transmuter), 1000e18);
+        paired.mint(address(transmuter), 1000e18);
+        paired.mint(OWNER, 2000e18);
+        ICuratorBondEscrow escrow = ICuratorBondEscrow(factory.bondEscrowOf(address(vault)));
+        paired.approve(address(escrow), 2000e18);
+        escrow.contribute(1000e18);
+        escrow.contributeBridge(1000e18);
+        vm.stopPrank();
+        vm.startPrank(address(vault));
+        cdt.approve(address(transmuter), type(uint256).max);
+        paired.approve(address(transmuter), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    function test_ProductionDrawRetireRedeemWritesExactExposureHistory() public {
+        uint64 drawAt = uint64(block.timestamp);
+        vm.prank(address(vault));
+        transmuter.drawForVault(100e18);
+        uint64 retireAt = drawAt + 10;
+        vm.warp(retireAt);
+        vm.prank(address(vault));
+        transmuter.retireForVault(40e18);
+        uint64 redeemAt = retireAt + 5;
+        vm.warp(redeemAt);
+        vm.prank(address(engine));
+        transmuter.recordVaultRedemption(address(vault), 25e18);
+
+        assertEq(transmuter.drawnOf(address(vault)), 100e18);
+        assertEq(transmuter.retiredOf(address(vault)), 40e18);
+        assertEq(transmuter.redeemedOf(address(vault)), 25e18);
+        assertEq(registry.redemptionExposure(address(vault)), 35e18);
+        assertEq(ledger.liveExposure(), 35e18);
+        assertEq(ledger.exposureCheckpointCount(), 3);
+        assertEq(ledger.cumulativeExposureAt(drawAt), 0);
+        assertEq(ledger.cumulativeExposureAt(retireAt), 1000e18);
+        assertEq(ledger.cumulativeExposureAt(redeemAt), 1300e18);
+    }
+
+    function test_ProductionCheckpointFailureRollsBackDrawAndTokenMovement() public {
+        address ledgerAddress = address(ledger);
+        vm.mockCallRevert(
+            ledgerAddress,
+            abi.encodeWithSelector(ICuratorCarryLedger.recordExposureCheckpoint.selector),
+            abi.encodeWithSelector(CuratorCarryLedger.NotRegistry.selector)
+        );
+        uint256 vaultCdtBefore = cdt.balanceOf(address(vault));
+        uint256 vaultPairedBefore = paired.balanceOf(address(vault));
+        uint256 transmuterCdtBefore = cdt.balanceOf(address(transmuter));
+        uint256 transmuterPairedBefore = paired.balanceOf(address(transmuter));
+
+        vm.prank(address(vault));
+        vm.expectRevert(CuratorCarryLedger.NotRegistry.selector);
+        transmuter.drawForVault(100e18);
+
+        assertEq(transmuter.drawnOf(address(vault)), 0);
+        assertEq(registry.redemptionExposure(address(vault)), 0);
+        assertEq(ledger.exposureCheckpointCount(), 0);
+        assertEq(cdt.balanceOf(address(vault)), vaultCdtBefore);
+        assertEq(paired.balanceOf(address(vault)), vaultPairedBefore);
+        assertEq(cdt.balanceOf(address(transmuter)), transmuterCdtBefore);
+        assertEq(paired.balanceOf(address(transmuter)), transmuterPairedBefore);
+        vm.clearMockedCalls();
+    }
+
+    function test_ProductionCheckpointFailureRollsBackRedemptionCounter() public {
+        vm.prank(address(vault));
+        transmuter.drawForVault(100e18);
+
+        address ledgerAddress = address(ledger);
+        vm.mockCallRevert(
+            ledgerAddress,
+            abi.encodeWithSelector(ICuratorCarryLedger.recordExposureCheckpoint.selector),
+            abi.encodeWithSelector(CuratorCarryLedger.NotRegistry.selector)
+        );
+
+        vm.prank(address(engine));
+        vm.expectRevert(CuratorCarryLedger.NotRegistry.selector);
+        transmuter.recordVaultRedemption(address(vault), 25e18);
+
+        assertEq(transmuter.drawnOf(address(vault)), 100e18);
+        assertEq(transmuter.redeemedOf(address(vault)), 0);
+        assertEq(registry.redemptionExposure(address(vault)), 100e18);
+        assertEq(ledger.liveExposure(), 100e18);
+        assertEq(ledger.exposureCheckpointCount(), 1);
+        vm.clearMockedCalls();
     }
 }

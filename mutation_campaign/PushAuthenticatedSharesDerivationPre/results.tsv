@@ -1,0 +1,71 @@
+id	status	mutation
+deposit_mirror_omitted	KILLED	deposit omits mirror increase
+deposit_mirror_duplicated	KILLED	deposit increases mirror twice
+deposit_mirror_wrong_amount	KILLED	deposit increases mirror by assets
+deposit_mirror_uses_physical_total	KILLED	deposit assigns donated physical total
+deposit_mint_omitted	KILLED	deposit omits outer mint
+deposit_mint_duplicated	KILLED	deposit mints twice
+deposit_mint_wrong_amount	KILLED	deposit mints terminal assets
+deposit_mint_wrong_recipient	KILLED	deposit mints to child
+deposit_announce_before_commits	KILLED	deposit announces before rights commits
+deposit_backing_guard_removed	KILLED	deposit accepts callback-created active-share deficit
+request_mirror_omitted	KILLED	request omits mirror decrease
+request_mirror_duplicated	KILLED	request decreases mirror twice
+request_mirror_wrong_amount	KILLED	request decreases mirror by one fewer share
+request_mirror_uses_physical_total	KILLED	request assigns donated physical total
+request_burn_omitted	KILLED	request omits outer burn
+request_burn_duplicated	KILLED	request burns twice
+request_burn_wrong_amount	KILLED	request burns one fewer share
+request_burn_wrong_recipient	KILLED	request burns child balance
+request_announce_before_commits	KILLED	request announces before rights commits
+request_delta_guard_removed	KILLED	request accepts short venue-share retirement
+request_controller_guard_removed	KILLED	request accepts controller asset mutation
+request_zero_id_guard_removed	KILLED	request accepts native id zero
+request_replay_guard_removed	KILLED	request reuses a consumed native id
+request_terminal_relation_guard_removed	KILLED	request accepts contradictory terminal state
+request_remaining_bound_removed	KILLED	request accepts work above retired shares
+request_physical_guard_removed	KILLED	request trusts counter without physical receipt
+request_receipt_uses_physical_delta	KILLED	request attributes excess physical custody as receipt
+request_inert_uses_total_child	KILLED	request treats paid receipt as inert custody
+request_wrong_beneficiary	KILLED	ledger assigns pending right to venue
+request_wrong_retired_units	KILLED	ledger records remaining work as retired shares
+request_wrong_reserved_basis	KILLED	ledger records retired shares as basis
+request_wrong_external_key	KILLED	ledger loses native work-root provenance
+request_wrong_immediate_receipt	KILLED	ledger omits authenticated immediate receipt
+request_native_used_omitted	KILLED	request does not consume native id
+request_state_index_not_advanced	KILLED	request leaves state index unchanged
+request_receipt_index_not_advanced	KILLED	immediate receipt leaves receipt index unchanged
+request_inert_not_updated	KILLED	request leaves stale inert custody
+request_immediate_settlement_omitted	KILLED	immediate terminal request remains pending
+request_immediate_settlement_after_delivery	KILLED	immediate terminal settlement occurs after controller delivery
+request_active_ticket_wrong	KILLED	request stores zero active ticket
+request_active_id_wrong	KILLED	request stores wrong native id
+request_active_remaining_wrong	KILLED	request stores retired shares as remaining work
+request_active_paid_wrong	KILLED	request stores zero cumulative paid
+request_post_send_share_guard_removed	KILLED	request delivery may mutate active venue shares
+request_backing_guard_removed	KILLED	request accepts an active-share deficit
+checkpoint_remaining_guard_removed	KILLED	checkpoint accepts increased remaining work
+checkpoint_counter_guard_removed	KILLED	checkpoint loses typed cumulative-decrease error
+checkpoint_terminal_relation_removed	KILLED	checkpoint accepts contradictory terminal state
+checkpoint_receipt_uses_child_balance	KILLED	checkpoint counts inert donation as receipt
+checkpoint_physical_guard_removed	KILLED	checkpoint trusts counter without physical custody
+checkpoint_objective_guard_removed	KILLED	checkpoint accepts no native progress
+checkpoint_receipt_record_omitted	KILLED	checkpoint omits ledger receipt accounting
+checkpoint_receipt_wrong_amount	KILLED	checkpoint records one fewer receipt unit
+checkpoint_state_index_not_advanced	KILLED	checkpoint leaves state index unchanged
+checkpoint_receipt_index_not_advanced	KILLED	paid checkpoint leaves receipt index unchanged
+checkpoint_inert_not_updated	KILLED	checkpoint leaves stale inert custody
+checkpoint_settlement_omitted	KILLED	terminal checkpoint omits ledger settlement
+checkpoint_active_ticket_not_cleared	KILLED	terminal checkpoint leaves ticket live
+checkpoint_active_id_not_cleared	KILLED	terminal checkpoint leaves native id live
+checkpoint_active_remaining_not_cleared	KILLED	terminal checkpoint leaves remaining work live
+checkpoint_active_paid_not_cleared	KILLED	terminal checkpoint leaves cumulative paid live
+checkpoint_send_omitted	KILLED	checkpoint does not deliver authenticated receipt
+checkpoint_post_send_share_guard_removed	KILLED	checkpoint delivery may mutate active venue shares
+inner_child_decrease_guard_removed	KILLED	delivery accepts a child-side surcharge
+max_deposit_backing_guard_removed	KILLED	maxDeposit reports capacity despite deficient backing
+max_deposit_runtime_guard_removed	KILLED	maxDeposit ignores venue runtime mutation
+deposit_runtime_guard_removed	KILLED	deposit loses typed runtime-mutation error
+request_runtime_guard_removed	KILLED	request loses typed runtime-mutation error
+checkpoint_runtime_guard_removed	KILLED	checkpoint loses typed runtime-mutation error
+view_backing_guard_removed	KILLED	authenticated views ignore physical backing below rights

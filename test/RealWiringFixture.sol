@@ -156,12 +156,17 @@ abstract contract RealWiringFixture is Test {
         _deployRealSystem();
     }
 
+    /// @dev Override only the paired token's decimal shape in derived fixtures.
+    function _newPairedToken() internal virtual returns (MembraneToken) {
+        return new MembraneToken("USD Coin", "USDC", OWNER);
+    }
+
     function _deployRealSystem() internal {
         // ---------------- tokens ----------------
         cdt = new MembraneToken("Membrane CDT", "CDT", OWNER);
         mbrn = new MembraneToken("Membrane MBRN", "MBRN", OWNER);
         wethToken = new MembraneToken("Wrapped Ether", "WETH", OWNER);
-        usdc = new MembraneToken("USD Coin", "USDC", OWNER);
+        usdc = _newPairedToken();
 
         oracle = new RW_Oracle();
         oracle.setPrice(WETH, 2000e18);

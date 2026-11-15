@@ -37,18 +37,15 @@ interface IPointsAwardable {
     ///         RiskManager-class weight for the fee's dollar value, shaped
     ///         by the L1 skin multiplier and the L3 realized-loss discount
     ///         (docs/CURATOR-INCENTIVE-ALIGNMENT.md §L1/§L3). Auth:
-    ///         `curatorRegistry.isListed(msg.sender)` — listed vaults are
-    ///         owner-audited templates, the same trust root the redemption
-    ///         walk already relies on.
+    ///         requires both `curatorRegistry.isListed(msg.sender)` and the
+    ///         primary-factory-derived `incentivesEnabled(msg.sender)` bit.
     /// @param  curator      the risk-management actor being credited
     /// @param  dollarValue  full pre-sacrifice fee value (1e18 ≈ $1)
-    /// @param  skinRatioWad curator skin ÷ managed TVL (WAD), where skin =
-    ///                      registry bond + time-weighted value of the
-    ///                      curator's own vault shares (OWNER RULING
-    ///                      2026-08-26: bond and own-shares are
-    ///                      interchangeable capital — no separate bond
-    ///                      eligibility gate; bond==0 && shares==0 falls
-    ///                      below the floor on its own). Below
+    /// @param  skinRatioWad curator skin ÷ managed TVL (WAD), measured from
+    ///                      the time-weighted value of the curator's own vault
+    ///                      shares. Permissionless registry bonds are excluded
+    ///                      because their economic owner is not attributable
+    ///                      to the curator. Below
     ///                      `OWNER_TBD_SKIN_FLOOR_WAD` the award is ZERO
     ///                      (L1 floor-to-earn); the caller (audited
     ///                      template) measures it.
@@ -66,14 +63,13 @@ interface IPointsAwardable {
     ///         FORFEITS the curator's unvested RiskManager weight for every
     ///         epoch still inside the vesting window at report time (coarse,
     ///         curator-keyed) AND feeds the L3 decaying loss score. Auth: a
-    ///         listed vault (`curatorRegistry.isListed(msg.sender)`, the
-    ///         settle-loss path) OR the `curatorRegistry` itself (the
-    ///         redemption-incident slash path). S3 WIRED (2026-08-27): per the
-    ///         2026-08-26 bond-counts-toward-skin ruling, the caller
-    ///         (`AlignedVaultBase._handleRealizedLoss`) ALSO calls
+    ///         incentive-enabled listed vault (the settle-loss path) OR the
+    ///         `curatorRegistry` itself (the legacy engine-only slash
+    ///         compatibility path; the current share route does not invoke it).
+    ///         S3 WIRED (2026-08-27): per the
+    ///         caller (`AlignedVaultBase._handleRealizedLoss`) ALSO calls
     ///         `CuratorRegistry.slashOnLoss(vault, lossRatio)` in the same tx,
-    ///         so the registry bond bleeds pro-rata on loss — bond counts as
-    ///         skin only because it is at risk.
+    ///         so the registry bond remains an independent loss backstop.
     /// @param  curator      the risk-management actor whose loss is reported
     /// @param  lossRatioWad realized principal loss ÷ managed TVL (WAD);
     ///                      may be 0 for a pure forfeiture (e.g. a slash
@@ -113,10 +109,12 @@ interface IVolWindowSource {
     function observeMany(bytes32[] calldata assets) external returns (uint256);
 }
 
-/// @notice Listing check on the curator registry — the auth root for
-///         `awardCuratorFee` (listed vaults are owner-audited templates).
+/// @notice Listing and factory-derived incentive-eligibility checks on the
+///         curator registry. Canonical CuratorVault listing and activation are
+///         permissionless; pooled families remain outside this model.
 interface ICuratorRegistryIsListed {
     function isListed(address vault) external view returns (bool);
+    function incentivesEnabled(address vault) external view returns (bool);
 }
 
 /// @notice Read surface of the CDP consumed by the permissionless
@@ -578,13 +576,16 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         interest slice; Transmuter → Lender-class fees out of a
     ///         depositor's realized share-price appreciation, pointed not
     ///         paid) plus any LISTED curator vault (RiskManager-class share
-    ///         of the curator fee) via the same audited-template trust root
-    ///         as `awardCuratorFee`. The caller names the class because only
-    ///         the caller knows whose activity generated the fee.
+    ///         of the curator fee) via the same factory-derived registry
+    ///         eligibility gate as `awardCuratorFee`. The caller names the class
+    ///         because only the caller knows whose activity generated the fee.
     function awardAffiliateFee(address affiliate, uint256 dollarValue, Class class_) external {
         if (msg.sender != ltvDisco && msg.sender != cdp && msg.sender != transmuter) {
             ICuratorRegistryIsListed registry = curatorRegistry;
-            if (address(registry) == address(0) || !registry.isListed(msg.sender)) {
+            if (
+                address(registry) == address(0) || !registry.isListed(msg.sender)
+                    || !registry.incentivesEnabled(msg.sender)
+            ) {
                 revert NotAffiliateSource(msg.sender);
             }
         }
@@ -621,7 +622,10 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         uint256 gainRatioWad
     ) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
-        if (address(registry) == address(0) || !registry.isListed(msg.sender)) {
+        if (
+            address(registry) == address(0) || !registry.isListed(msg.sender)
+                || !registry.incentivesEnabled(msg.sender)
+        ) {
             revert NotListedVault(msg.sender);
         }
         if (curator == address(0)) revert ZeroUser();
@@ -651,6 +655,40 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
         shaped = MembraneMath.mulRatio(shaped, 1e18 - discount, 1e18);
         if (shaped == 0) return;
         _accrueFee(Class.RiskManager, curator, shaped);
+    }
+
+    /// @notice Credit a curator-selected affiliate without allowing the split
+    ///         to bypass the curator's RiskManager skin or loss discount. The
+    ///         vault first calls `awardCuratorFee` to materialize earn-back;
+    ///         this hook applies the worse of the curator and affiliate live
+    ///         loss scores to the affiliate's own sacrifice-adjusted weight.
+    function awardCuratorAffiliateFee(
+        address affiliate,
+        address curator,
+        uint256 dollarValue,
+        uint256 skinRatioWad
+    ) external {
+        ICuratorRegistryIsListed registry = curatorRegistry;
+        if (
+            address(registry) == address(0) || !registry.isListed(msg.sender)
+                || !registry.incentivesEnabled(msg.sender)
+        ) {
+            revert NotListedVault(msg.sender);
+        }
+        if (affiliate == address(0) || curator == address(0)) revert ZeroUser();
+        if (dollarValue == 0) return;
+
+        uint256 mult = _skinMultiplier(skinRatioWad);
+        if (mult == 0) return;
+        uint256 e = currentEpoch();
+        uint256 curatorScore = _decayedLossScore(curator, e);
+        uint256 affiliateScore = _decayedLossScore(affiliate, e);
+        uint256 score = curatorScore > affiliateScore ? curatorScore : affiliateScore;
+        uint256 discount = MembraneMath.mulRatio(score, OWNER_TBD_LOSS_SLOPE_WAD, 1e18);
+        if (discount > OWNER_TBD_DISCOUNT_CAP_WAD) discount = OWNER_TBD_DISCOUNT_CAP_WAD;
+        uint256 shaped = MembraneMath.mulRatio(dollarValue, mult, 1e18);
+        shaped = MembraneMath.mulRatio(shaped, 1e18 - discount, 1e18);
+        if (shaped != 0) _accrueFee(Class.RiskManager, affiliate, shaped);
     }
 
     /// @inheritdoc IPointsAwardable
@@ -684,12 +722,15 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
         // Auth: a listed vault (settle-loss path) OR the registry itself (the
-        // redemption-incident slash path, contracts/CuratorRegistry.sol
-        // slash()) — the registry IS the auth trust root, more trusted than
-        // any single listed vault it lists.
+        // legacy engine-only slash compatibility path; the current share route
+        // does not invoke `CuratorRegistry.slash`). The registry IS the auth
+        // trust root, more trusted than any single listed vault it lists.
         if (
             address(registry) == address(0)
-                || (msg.sender != address(registry) && !registry.isListed(msg.sender))
+                || (
+                    msg.sender != address(registry)
+                        && (!registry.isListed(msg.sender) || !registry.incentivesEnabled(msg.sender))
+                )
         ) {
             revert NotListedVault(msg.sender);
         }
