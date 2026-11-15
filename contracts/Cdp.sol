@@ -2912,7 +2912,28 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //         false`), FROZEN (residual debt backed by not-yet-liquidatable
         //         USDC pending the blacklist auction; priced 0 pre, live post),
         //         and the timer-only lane (position untouched by design).]
-        if (p.exists && !frozen && !timerOnlyLane) {
+        //         Q68 (R55), carried by the Q89 merge: ALSO skip when the engine
+        //         armed a timer in this call. After a real cascade that is only
+        //         the CONTINUATION timer of a work-capped call: the queue repaid
+        //         part of the target and the next call resumes.
+        //         ⚠ Q89 CONFLICT, REPORTED, NOT RESOLVED: `master`'s rule above
+        //         (LTV must not increase, 2026-09-17) and PR #37's pay-as-bid
+        //         queue with no premium bound (owner rulings 2026-11-12: H6, "no
+        //         bound", "a liquidation must never stall") contradict whenever a
+        //         fill at a premium above 1 - LTV does not close the debt: such a
+        //         fill RAISES the LTV. As merged, that call reverts here unless
+        //         the engine armed a continuation timer for it (a work-capped
+        //         call, or a call that met its target through the queue and is
+        //         still above max LTV — `LiquidationEngine._runLiquidation`).
+        //         A continuation call is therefore NOT covered by `master`'s
+        //         barrier. Owner decision pending (board Q89, register row L11).
+        if (
+            p.exists && !frozen && !timerOnlyLane
+                && !(
+                    address(liquidationEngine) != address(0)
+                        && liquidationEngine.hasArmedTimer(positionOwner, positionId)
+                )
+        ) {
             CdpInternal.Position memory mpPost = _loadMemPosition(p);
             uint256 debtPost = CdpInternal.totalPositionDebt(mpPost);
             if (debtPost * cvPre > debtPre * CdpInternal.collateralValue(mpPost, _resolvePrices(p))) {

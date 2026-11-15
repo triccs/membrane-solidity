@@ -160,7 +160,7 @@ contract LqBidderVaultTest is TransmuterTest {
 
         vm.startPrank(OWNER);
         q.initialize(address(0xF0F0));
-        q.addQueue(ASSET, 3, 1_000_000e18, IERC20(address(coll)));
+        q.addQueue(ASSET, 12, 1_000_000e18, IERC20(address(coll)));
         reg.initialize(address(adapter));
         reg.setLiquidator(address(q));
         reg.setVirtualSeeder(address(tr));
@@ -193,7 +193,7 @@ contract LqBidderVaultTest is TransmuterTest {
 
         vm.startPrank(OWNER);
         q2.initialize(address(0xF0F1));
-        q2.addQueue(ASSET, 10, 1_000_000e18, IERC20(address(coll)));
+        q2.addQueue(ASSET, 19, 1_000_000e18, IERC20(address(coll)));
         cdt.grantRole(cdt.MINTER_ROLE(), address(v3));
         coll.grantRole(coll.MINTER_ROLE(), OWNER);
         sellRouter.setSwapConfig(address(coll), ASSET, abi.encodePacked(address(coll), uint24(3000), address(cdt)));
@@ -205,8 +205,8 @@ contract LqBidderVaultTest is TransmuterTest {
         // rungs sit within queue `q`'s maxPremium (3); lowest rung == 1.
         uint256[] memory tiers = new uint256[](2);
         uint256[] memory weights = new uint256[](2);
-        tiers[0] = 1;
-        tiers[1] = 2;
+        tiers[0] = 10; // Q68 grid: slot 10 = 1 %
+        tiers[1] = 11; // slot 11 = 2 %
         weights[0] = 6e17;
         weights[1] = 4e17;
 
@@ -436,7 +436,7 @@ contract LqBidderVaultTest is TransmuterTest {
     function test_lens_saleFloorAndTrancheShares() public {
         _deposit(ALICE, 1_000e18);
 
-        assertEq(vault.lowestTier(), 1, "lowest rung is tier 1");
+        assertEq(vault.lowestTier(), 10, "lowest rung is tier 1");
         assertEq(
             rlens.saleFloorFor(address(vault), 1_000e18),
             (uint256(1_000e18) * 100) / 101,
@@ -462,17 +462,17 @@ contract LqBidderVaultTest is TransmuterTest {
         vault.elect(); // permissionless
 
         // 60/40 split of the pooled 1000 shares.
-        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 600e18, "tier-1 = 60%");
-        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 2), 400e18, "tier-2 = 40%");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 10), 600e18, "tier-1 = 60%");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 11), 400e18, "tier-2 = 40%");
         // Aggregate virtual depth reached the LQ registry (F2).
-        assertEq(reg.beliefOf(ASSET, 1), 600e18, "registry depth tier-1");
-        assertEq(reg.beliefOf(ASSET, 2), 400e18, "registry depth tier-2");
+        assertEq(reg.beliefOf(ASSET, 10), 600e18, "registry depth tier-1");
+        assertEq(reg.beliefOf(ASSET, 11), 400e18, "registry depth tier-2");
 
         // A second deposit + re-elect tops the election up to the new stake.
         _deposit(ALICE, 1_000e18);
         vault.elect();
-        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 1_200e18, "topped up");
-        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 2), 800e18);
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 10), 1_200e18, "topped up");
+        assertEq(tr.lqElected(address(vault), ASSET, false, ASSET, 11), 800e18);
     }
 
     function test_elect_revertsWhenLqRegistryUnwired() public {
@@ -480,7 +480,7 @@ contract LqBidderVaultTest is TransmuterTest {
         Transmuter t2 = new Transmuter(OWNER, GOV, _defaultConfig(), cdt, paired);
         uint256[] memory tiers = new uint256[](1);
         uint256[] memory weights = new uint256[](1);
-        tiers[0] = 1;
+        tiers[0] = 10; // Q68 grid: slot 10 = 1 %
         weights[0] = 1e18;
         LqBidderVault v2 = new LqBidderVault(
             LqBidderVault.Params({
@@ -513,8 +513,8 @@ contract LqBidderVaultTest is TransmuterTest {
     function _baseParams() internal view returns (LqBidderVault.Params memory p) {
         uint256[] memory t = new uint256[](2);
         uint256[] memory w = new uint256[](2);
-        t[0] = 1;
-        t[1] = 2;
+        t[0] = 10; // Q68 grid: slot 10 = 1 %
+        t[1] = 11; // slot 11 = 2 %
         w[0] = 6e17;
         w[1] = 4e17;
         p = LqBidderVault.Params({
@@ -540,7 +540,7 @@ contract LqBidderVaultTest is TransmuterTest {
     ///         forever, so the check moves to construction (§1 new check).
     function test_constructor_rejectsRungAboveQueueCeiling() public {
         LqBidderVault.Params memory p = _baseParams();
-        p.tiers[1] = 4; // queue `q` caps maxPremium at 3
+        p.tiers[1] = 13; // queue `q` caps maxPremium at slot 12
         vm.expectRevert(LqBidderVault.BadLadder.selector);
         new LqBidderVault(p);
     }
@@ -627,7 +627,7 @@ contract LqBidderVaultTest is TransmuterTest {
         assertApproxEqAbs(cdt.balanceOf(ALICE) - balBefore, 550e18, 2, "served in CDT");
         // Tranche position halved; LQ election deflated pro-rata.
         assertApproxEqAbs(vault.totalAssets(), 550e18, 3, "half remains");
-        assertLt(tr.lqElected(address(vault), ASSET, false, ASSET, 1), 600e18, "election deflated");
+        assertLt(tr.lqElected(address(vault), ASSET, false, ASSET, 10), 600e18, "election deflated");
     }
 
     // ================================================================
@@ -669,7 +669,7 @@ contract LqBidderVaultTest is TransmuterTest {
         assertEq(vault.totalWeight(), 1e18);
         // The static ladder + auction curve are fixed for the life of the
         // contract — no owner/guardian/setter exists to move them.
-        assertEq(vault.lowestTier(), 1, "lowest rung anchors the sale floor");
+        assertEq(vault.lowestTier(), 10, "lowest rung anchors the sale floor");
         assertEq(vault.auctionStartMultWad(), 13e17, "kick multiplier immutable");
         assertEq(vault.auctionDuration(), 1 days, "decay window immutable");
     }
@@ -683,8 +683,8 @@ contract LqBidderVaultTest is TransmuterTest {
     function _harness() internal returns (LqBidderVaultHarness h) {
         uint256[] memory t = new uint256[](2);
         uint256[] memory w = new uint256[](2);
-        t[0] = 1;
-        t[1] = 2;
+        t[0] = 10; // Q68 grid: slot 10 = 1 %
+        t[1] = 11; // slot 11 = 2 %
         w[0] = 6e17;
         w[1] = 4e17;
         h = new LqBidderVaultHarness(
@@ -857,7 +857,7 @@ contract LqBidderVaultTest is TransmuterTest {
         coll.mint(address(vault), 1_000e18);
         vault.kickAuction();
 
-        uint256 floorMult = (uint256(1e18) * 100) / (100 + vault.lowestTier());
+        uint256 floorMult = (uint256(1e18) * 1e18) / (1e18 + vault.lowestPremium());
         assertEq(vault.auctionPriceMultWad(), vault.auctionStartMultWad(), "t=0 starts at startMult");
 
         skip(6 hours);

@@ -1105,6 +1105,37 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         an O(legs) walk executed per filled bid, so it must be bounded.
     uint256 public constant MAX_LEGS_PER_PRINCIPAL = 8;
 
+    // -----------------------------------------------------------------
+    // Q68 (R55) — WORK WEIGHTS of the leg fill. A pro-rata fill touches EVERY
+    // leg bid it includes, whatever the CDT amount, and the eager cross-leg
+    // patch then touches every OTHER leg of the same principal. The gas is
+    // therefore per OBJECT, not per CDT. One work point is about 1,000 gas.
+    // The weights are the measured marginal gas of one liquidation through
+    // the real engine, rounded up (membrane-board RESULT Q68):
+    //   a slot that fills at least one leg      ~184k  (two registry calls,
+    //                                                   the draw record)
+    //   a VIRT leg / a PHY leg                  ~172k / ~111k
+    //   each OTHER leg of the leg's principal   up to ~79k / ~75k (its shrink,
+    //                                           and its close with a
+    //                                           swap-and-pop in a full slot)
+    // The queue passes a work allowance into `legConsume`; a slot whose legs
+    // do not all fit is filled over its FIRST legs only and reports `more`.
+    // -----------------------------------------------------------------
+    uint256 internal constant W_LEGSLOT = 190;
+    uint256 internal constant W_VIRT = 180;
+    uint256 internal constant W_VIRT_X = 80;
+    uint256 internal constant W_PHY = 116;
+    uint256 internal constant W_PHY_X = 76;
+
+    /// @dev Q68 — the leg bids of one kind at one slot that fit a work allowance.
+    struct _Chunk {
+        uint256 depth; // believed depth of the included legs, clamped (seed, budget)
+        uint256 sum; // Σ amount of the included legs, unclamped (pro-rata base)
+        uint256 m; // how many legs are included: bids[0 .. m)
+        uint256 used; // work points the included legs cost
+        bool more; // true iff at least one leg did not fit
+    }
+
     /// @notice Leg bid ids live in a DISJOINT id space from the queue's own
     ///         escrowed bid ids, which start at 1 and increment once per
     ///         `submitBid`. `claimLiquidations` tells the two apart by asking
@@ -1144,6 +1175,12 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     /// @notice `asset` → `base + premium` → the leg bids seated there.
     mapping(bytes32 => mapping(uint256 => LegSlot)) internal legSlots;
+
+    /// @notice Q68 — NON-EMPTY-SLOT BITMAP of the leg book. Bit `p` of
+    ///         `legMask[asset]` is set while premium slot `p` holds a VIRT or a
+    ///         PHY leg bid. Exact: set in `_seatLeg`, cleared in `_removeLegBid`
+    ///         when both shadow slots are empty. The queue walks set bits only.
+    mapping(bytes32 => uint256) public legMask;
 
     /// @notice `asset` → leg bid id → its location.
     mapping(bytes32 => mapping(uint256 => LegLoc)) internal legIndex;
@@ -1417,6 +1454,7 @@ contract LqProfileRegistry is MembraneAccessControl {
             legs.push(PrincipalLeg({asset: asset, premium: premium}));
         }
         vs.totalBidAmount += amount;
+        legMask[asset] |= uint256(1) << premium;
         emit LegSeated(asset, bidId, depositor, premium, amount);
     }
 
@@ -1524,6 +1562,12 @@ contract LqProfileRegistry is MembraneAccessControl {
         }
         list.pop();
         delete legIndex[asset][bidId];
+        // Q68: clear the slot's bit when its LAST leg bid of either kind left.
+        if (last == 0) {
+            uint256 premium = slotIdx % VIRTUAL_SLOT_BASE;
+            uint256 sibling = (slotIdx >= PHY_SLOT_BASE ? VIRTUAL_SLOT_BASE : PHY_SLOT_BASE) + premium;
+            if (legSlots[asset][sibling].bids.length == 0) legMask[asset] &= ~(uint256(1) << premium);
+        }
     }
 
     // =================================================================
@@ -1564,7 +1608,9 @@ contract LqProfileRegistry is MembraneAccessControl {
     {
         if (budget == 0) return 0;
         bool virt = base == VIRTUAL_SLOT_BASE;
-        for (uint256 p = 0; p <= maxPremium; ++p) {
+        // Q68: only the slots that hold a leg bid, lowest first.
+        for (uint256 m = legMask[asset] & ((uint256(2) << maxPremium) - 1); m != 0; m &= m - 1) {
+            uint256 p = OZMath.log2(m & (~m + 1));
             uint256 d = legSlots[asset][base + p].totalBidAmount;
             if (virt) {
                 uint256 seed = _seedDepthOf(asset, p);
@@ -1593,6 +1639,67 @@ contract LqProfileRegistry is MembraneAccessControl {
         pDepth = _legDepth(asset, premium, PHY_SLOT_BASE, phyBudget);
     }
 
+    /// @dev Q68 — pick the leading leg bids of ONE kind at ONE slot that fit
+    ///      `work`. Cost of a leg = base + extra × (other legs of its principal),
+    ///      which is the measured shape of `_fillLeg` + `_depleteOtherLegs`.
+    ///      Depth is clamped exactly as `_legDepth` clamps it. A zero `budget`
+    ///      means the kind cannot fill at all, so nothing is included or charged.
+    function _legChunk(bytes32 asset, uint256 premium, uint256 base, uint256 budget, uint256 work)
+        internal
+        view
+        returns (_Chunk memory k)
+    {
+        if (budget == 0) return k;
+        bool virt = base == VIRTUAL_SLOT_BASE;
+        LegBid[] storage bids = legSlots[asset][base + premium].bids;
+        uint256 n = bids.length;
+        for (; k.m < n; ++k.m) {
+            LegBid storage b = bids[k.m];
+            bytes32 src = virt ? _srcKey(b.user, b.trancheAsset, b.junior, false) : _srcKey(b.user, bytes32(0), false, true);
+            uint256 others = principalLegs[src].length;
+            if (others != 0) others -= 1;
+            uint256 c = virt ? W_VIRT + W_VIRT_X * others : W_PHY + W_PHY_X * others;
+            if (k.used + c > work) {
+                k.more = true;
+                break;
+            }
+            k.used += c;
+            k.sum += b.amount;
+        }
+        k.depth = k.sum;
+        if (virt) {
+            uint256 seed = _seedDepthOf(asset, premium);
+            if (seed < k.depth) k.depth = seed;
+        }
+        if (k.depth > budget) k.depth = budget;
+    }
+
+    /// @notice Q68 — what `legConsume` would believe at one slot under a work
+    ///         allowance: the two leg depths, the work they cost, and whether a
+    ///         leg was left out. Read by the queue's `liquidationReach`.
+    function legPlan(bytes32 asset, uint256 premium, uint256 potBudget, uint256 phyBudget, uint256 work)
+        external
+        view
+        returns (uint256 vDepth, uint256 pDepth, uint256 used, bool more)
+    {
+        (_Chunk memory v, _Chunk memory ph, uint256 u) = _legChunks(asset, premium, potBudget, phyBudget, work);
+        return (v.depth, ph.depth, u, v.more || ph.more);
+    }
+
+    /// @dev Q68 — both kinds at one slot. VIRT is planned first, PHY gets what
+    ///      is left. `W_LEGSLOT` is held back first and charged when a leg fits.
+    function _legChunks(bytes32 asset, uint256 premium, uint256 potBudget, uint256 phyBudget, uint256 work)
+        internal
+        view
+        returns (_Chunk memory v, _Chunk memory ph, uint256 used)
+    {
+        uint256 w = work > W_LEGSLOT ? work - W_LEGSLOT : 0;
+        v = _legChunk(asset, premium, VIRTUAL_SLOT_BASE, potBudget, w);
+        ph = _legChunk(asset, premium, PHY_SLOT_BASE, phyBudget, w - v.used);
+        used = v.used + ph.used;
+        if (v.m + ph.m != 0) used += W_LEGSLOT;
+    }
+
     // =================================================================
     // Leg book — the fill
     // =================================================================
@@ -1614,11 +1721,20 @@ contract LqProfileRegistry is MembraneAccessControl {
         uint256 escrowedTotal,
         uint256 cdtBudget,
         uint256 potBudget,
-        uint256 phyBudget
+        uint256 phyBudget,
+        uint256 work
     )
         external
         onlyLiquidator
-        returns (uint256 consume, uint256 nPart, uint256 vFilled, uint256 pFilled, uint256 vRequested)
+        returns (
+            uint256 consume,
+            uint256 nPart,
+            uint256 vFilled,
+            uint256 pFilled,
+            uint256 vRequested,
+            uint256 used,
+            bool more
+        )
     {
         // Open the draw record for the paired `legCredit`. Zeroing the two
         // lengths is exactly what `delete _drawV` / `delete _drawP` did: the
@@ -1629,10 +1745,17 @@ contract LqProfileRegistry is MembraneAccessControl {
         _drawPremium = premium;
         _drawOpen = true;
 
-        uint256 vDepth = _legDepth(asset, premium, VIRTUAL_SLOT_BASE, potBudget);
-        uint256 pDepth = _legDepth(asset, premium, PHY_SLOT_BASE, phyBudget);
+        // Q68: only the legs that fit `work` take part in this call. VIRT is
+        // planned first, PHY gets what is left. A leg left out reports `more`,
+        // and the queue stops its walk at this slot.
+        _Chunk memory kv;
+        _Chunk memory kp;
+        (kv, kp, used) = _legChunks(asset, premium, potBudget, phyBudget, work);
+        more = kv.more || kp.more;
+        uint256 vDepth = kv.depth;
+        uint256 pDepth = kp.depth;
         uint256 slotDepth = escrowedTotal + vDepth + pDepth;
-        if (slotDepth == 0) return (0, 0, 0, 0, 0);
+        if (slotDepth == 0) return (0, 0, 0, 0, 0, used, more);
 
         uint256 c = slotDepth < cdtBudget ? slotDepth : cdtBudget;
         uint256 vPart = vDepth == 0 ? 0 : OZMath.mulDiv(c, vDepth, slotDepth);
@@ -1656,11 +1779,11 @@ contract LqProfileRegistry is MembraneAccessControl {
 
         // Fill the two legs; a shortfall shrinks the consumption.
         if (vPart != 0) {
-            vFilled = _fillLeg(asset, premium, vPart, VIRTUAL_SLOT_BASE);
+            vFilled = _fillLeg(asset, premium, vPart, VIRTUAL_SLOT_BASE, kv.m, kv.sum);
             if (vFilled < vPart) c -= (vPart - vFilled);
         }
         if (pPart != 0) {
-            pFilled = _fillLeg(asset, premium, pPart, PHY_SLOT_BASE);
+            pFilled = _fillLeg(asset, premium, pPart, PHY_SLOT_BASE, kp.m, kp.sum);
             if (pFilled < pPart) c -= (pPart - pFilled);
         }
         consume = c;
@@ -1684,14 +1807,15 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///      EVERY OTHER LEG is eagerly shrunk by the consumed amount. That is
     ///      the cross-asset core: a WETH fill immediately reduces what the WBTC
     ///      and ATOM queues believe the same capital can honour.
-    function _fillLeg(bytes32 asset, uint256 premium, uint256 want, uint256 base)
+    ///      Q68: the fill runs over the first `n` leg bids only (the chunk the
+    ///      work allowance admitted), pro-rata over THEIR sum `vTotal`. With
+    ///      every leg admitted this is the whole slot, exactly as before.
+    function _fillLeg(bytes32 asset, uint256 premium, uint256 want, uint256 base, uint256 n, uint256 vTotal)
         internal
         returns (uint256 filled)
     {
         bool virt = base == VIRTUAL_SLOT_BASE;
         LegSlot storage vs = legSlots[asset][base + premium];
-        uint256 vTotal = vs.totalBidAmount;
-        uint256 n = vs.bids.length;
 
         // Same effect as the old `drawn.push(0)` x n against a freshly
         // `delete`d storage array: length n, every element zero. Set BEFORE the

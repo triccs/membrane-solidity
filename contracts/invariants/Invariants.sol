@@ -220,6 +220,11 @@ library Invariants {
         CDP_floating_segments_single,
         CDP_interest_ledger_conserved,
         CDP_fixed_excess_bounded,
+        // --- LiqQueue, Q68 (appended 2026-11-12; port-only, solidity_lift/lq_work_cap.qnt)
+        LQ_walk_work_bounded,
+        LQ_slot_mask_covers_records,
+        LQ_premium_grid_monotone,
+        LQ_slot_priced_by_premium,
         // --- Sentinel (must remain last)
         _SENTINEL_END
     }

@@ -326,8 +326,42 @@ Participates in invariants: `inv_only_one_in_flight`,
 
 ### 1.4 `LiqQueue`
 
-Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
-`MIN_BID_THRESHOLD = 1_000_000`, `MAX_BID_THRESHOLD = 10_000_000` (l.93).
+Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 59` (slot index; 50 %), `FINE_SLOTS = 10`,
+`MIN_BID_THRESHOLD = 1_000_000`, `MAX_BID_THRESHOLD = 10_000_000`.
+Q68 (2026-11-12, PORT-ONLY): `WALK_WORK_BUDGET = 5700`, `W_SLOT = 90`, `W_BID = 50`, `DRAIN_MAX = 8`,
+`PROMOTE_MAX = 2`.
+
+**Q68 — premium grid, bitmap, work cap, and the H6 price (2026-11-12).**
+
+- **Grid.** Every "premium" argument, field and event value is a SLOT INDEX. `premiumOf(slot)` (pure, WAD):
+  slots 0..9 are 0, 10, .. 90 bp; slot `10 + k` is `(1 + k)` %. 30 % is slot 39. `PremiumSlot.liqPremium` is
+  written from `premiumOf` in `addQueue` / `updateQueue`.
+- **Bitmap.** `slotMask: mapping(bytes32 ⇒ uint256)` (public). Bit `p` is set while slot `p` holds a bid record
+  (active or waiting). Set in `submitBid`. Cleared by `_syncSlotBit` when the last record leaves (`retractBid`,
+  a full drain, any walk that finds the slot empty). The promotion loop, `_totalBidSupply`, `_reach` and the
+  `liquidate` walk visit set bits only, lowest first. The registry keeps `legMask` the same way for leg bids.
+- **Work cap (R55).** `_slotPlan(slot)` gives the escrowed depth a slot offers and its work:
+  `W_SLOT + W_BID × min(active + waiting records, DRAIN_MAX)`. A slot with more than `DRAIN_MAX` active records
+  offers `total − 1`, so it always takes the O(1) `_partialDraw`. `LqProfileRegistry.legConsume(.., work)` fills
+  only the leading leg bids that fit (`_legChunk`: leg slot 190, VIRT leg 180 + 80 per other leg of its
+  principal, PHY leg 116 + 76) and returns `more`. When a slot does not fit, or `more` is set, the walk STOPS.
+  No cursor is stored. `_processWaitingBids` promotes at most `PROMOTE_MAX` bids per call.
+- **`liquidationReach(asset, maxAmount, maxGross, work)` (view)** returns `(cdt, gross, used, capped)`: the plan
+  `liquidate` executes. `gross = Σ consumed / (1 − premiumOf(slot))`. The fill stops at `maxAmount` CDT, at
+  `maxGross` collateral value, or at the work cap (`capped`).
+- **H6 — price.** `liquidate` plans first (`_reach`) and allocates
+  `slotCollateral = sent × (consume / (1 − premiumOf(p))) / gross`, floored and capped at what is left of `sent`.
+  The P/S attribution inside a slot is unchanged. Rust: `bid.rs:607-608`.
+- **Engine.** `_queueReach` (between Step 2 and Step 9) reads the reach of every collateral asset under one
+  `QUEUE_WORK_BUDGET` (5,700; 400 points per further queue call). If the cap stops it, `repayTarget` is narrowed
+  to what this call repays, `queueCapped` is set, Step 5 (sell wall) is skipped, and after Step 8 a
+  CONTINUATION timer is armed (`LiquidationTimer.continuation = true`, event `LiquidationContinues`). The same
+  timer is armed when a call met its target through the queue and the position is still above max LTV (the
+  premium took collateral the target did not plan for). Step 2 treats a continuation timer as expired at once;
+  `isTimerActive` returns false for it. Step 4 seizes collateral worth `gross` and debits the in-memory ledger by
+  `sentColl` (what left the position), not by `amountSold`.
+- **Cdp.** `Cdp.liquidate` STEP 6 skips `_assertPositionSolventPostOp` when `liquidationEngine.hasArmedTimer`
+  is true after the cascade.
 
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
@@ -2203,6 +2237,9 @@ markers visible in the four source files. Tests under `test/`.)
 | LQ-D-08 / Finding #16 | dust-bid spam DoS | `BidTooSmall(amount, minimumBid)` | `test_SubmitBid_RejectsBelowMinimum` (CL-5) |
 | LQ-D-12 | cross-epoch / cross-scale two-portion claim recovery | CLOSED (Stream5 Rust-parity pass): `_calculateLiquidatedCollateral` ports `bid.rs:779-834`; `epochScaleSum` is written on every consumption (`_partialDraw` + `_drainSlot`) and read at claim/retract time; second-portion path consults `(epoch, scale+1)` and divides by `SCALE_FACTOR`. | `test_LQ_D_12_TwoPortionClaim_AcrossEpoch`, `test_LQ_D_12_ScaleBumpDuringPartialDraw` |
 | LQ-D-14 (Track 1 / M1-LE-1) | inbound double-pull | balance-check-only path | `test_LiqQueue_DoesNotDoublePull` |
+| R55 (Q68, 2026-11-12) | one `liquidate` could cost more gas than the EIP-7825 per-tx cap (18.3M end to end; one slot at the leg caps 32.8M) | work budget per call + `DRAIN_MAX` near-drain + bounded promotions + registry leg chunks + engine continuation | `test/regression/R55QueueWorkCap.t.sol`, `test/LiqQueueWorkCap.t.sol`, `test/gas/LiquidationGasSnapshot.t.sol` |
+| H6 (2026-11-12) | `liqPremium` written, never read: every bid bought at the oracle price | `_reach` + `slotCollateral = sent × (consume/(1−premium)) / gross`; engine seizes `gross` | `test/regression/H6QueuePremiumSetsPrice.t.sol`, `testFuzz_H6_slotPricedByPremium` |
+| Q68 ledger = custody (2026-11-12) | engine debited the collateral ledger by `amountSold` while `sentColl` left custody; dust drift made a later seize-all fail and read as a FREEZE | debit `sentColl` | `test/gas/Q68LiquidationGas.t.sol` (multi-call sequences end in a seize-all) |
 | Finding #3, #4 | non-reentrant external surface | `ReentrancyGuard` on every external | N-0 |
 | Finding #5 | duplicate-id grief in `claimLiquidations` | strictly-increasing `bidIds` | `test_ClaimLiquidations_RejectsDuplicates` (CL-4) |
 | CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-684). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
@@ -2969,6 +3006,15 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-17 | `IERC20(cdt).balanceOf(LiqQueue) ≥ Σ_{(asset, premium)} slots[asset][premium].totalBidAmount` | composite | cross-organ |
 | V-LQ-18 | For every asset, `collateralToken[asset].balanceOf(LiqQueue) ≥ Σ over active bids of b.pendingLiquidatedCollateral` | composite | cross-organ |
 | V-LQ-25 | [PORT-ONLY, AAW-R3] `addQueue` succeeds for a non-owner iff `msg.sender ∈ {config.positionsContract, ltvDiscoContract}`; else `NotOwnerOrPositions`. Create-once per asset (`DuplicateQueue`) is unchanged. | `addQueue` | trivial |
+| V-LQ-26 | [PORT-ONLY, Q68] One `liquidate` call spends at most `WALK_WORK_BUDGET` work points; `liquidationReach(.., work).used ≤ work` | `liquidate`, `_reach`, `_walkSlot`, `LqProfileRegistry.legConsume` | structural |
+| V-LQ-27 | [PORT-ONLY, Q68] `liquidate(asset, cdt, ..)` with `cdt = liquidationReach(asset, x, ∞, WALK_WORK_BUDGET).cdt` consumes exactly `cdt` (absent a leg that under-delivers) | `liquidate`, `liquidationReach` | cross-organ |
+| V-LQ-28 | [PORT-ONLY, Q68] A slot with a bid record has its `slotMask` bit; a slot with a leg bid has its `legMask` bit | `submitBid`, `retractBid`, `_walkSlot`, `_seatLeg`, `_removeLegBid` | structural |
+| V-LQ-29 | [PORT-ONLY, Q68] `premiumOf` rises strictly on `[0, MAX_PREMIUM]` and `premiumOf(MAX_PREMIUM) = 0.5e18` | `premiumOf` | trivial |
+| V-LQ-30 | [H6] For every consumed slot `p`: `slotCollateral ≤ sent × (consume/(1−premiumOf(p)))/gross`, and `Σ slotCollateral ≤ sent` | `_walkSlot`, `liquidate` | arithmetic |
+| V-LQ-31 | [PORT-ONLY, Q68] A walk never consumes slot `q` while a lower slot `p < q` it visited still offers depth, except where the collateral bound ended the fill (lowest premium first survives the cap) | `liquidate`, `_walkSlot` | structural |
+| V-LE-Q68-1 | [PORT-ONLY, Q68] On a capped call `repayTarget` is narrowed BEFORE Step 9, so Σ ramp fees over a multi-call liquidation is charged on each repaid CDT once | `_queueReach`, `_step9_feeTransfer` | cross-organ |
+| V-LE-Q68-2 | [PORT-ONLY, Q68] A continuation timer is armed only after a call that repaid > 0 through the queue; the next call never classifies as `TimerStarted` while it is armed | `_runLiquidation`, `_step2_collateralAssess` | structural |
+| V-LE-Q68-3 | [Q68] After Step 4 the in-memory `collateralAmounts[i]` equals the pre-call amount minus every amount that physically left custody | `_step4_lqQueue` | arithmetic |
 | V-X-01 | T3: `Debt.basket.cdt_minted == genesisCdtMinted + Σ mintBorrow − Σ decreaseOutstanding`. Physical `totalSupply()` additionally reflects bad-debt supply burns that don't retire principal (retire-at-absorption). | global | cross-organ |
 | V-X-02 (T3) | `Cdp.creditMinted() == Debt.positionDebtOutstanding() == Debt.basket.cdt_minted − genesisCdtMinted` (exact equality — single writer + view) at every reachable state | global | cross-organ |
 | V-X-02b (T3) | Venue-recall + partial liquidation retires the recalled principal exactly once (`_recalledDebtThisLiq` netting); no double-retire / segment over-drain | global | cross-organ |

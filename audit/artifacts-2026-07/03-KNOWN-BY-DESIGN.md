@@ -1733,3 +1733,20 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
 - **A fixed-rate borrower pays no liquidity-stress surcharge.** Looks like a missed charge.
   Intentional (memo decision D4, from FG-9 "the borrower pays the all-in rate F"); flagged for
   owner confirmation in the memo §12.
+- **LiqQueue work cap, slot bitmap, premium grid, continuation lane (PORT-ONLY; owner ruling 2026-11-12,
+  membrane-board Q68 / R55)** — the port's queue differs from the Rust queue on purpose: (1) a premium value
+  is a SLOT INDEX on a non-uniform grid (`LiqQueue.premiumOf`: 10 bp steps below 1 %, then 1 %), so
+  `MAX_PREMIUM = 59` and the deploy `LQ_MAX_PREMIUM = 39` are 50 % and 30 %, not drift from Rust's 50 / 30;
+  (2) one `liquidate` call stops at a WORK budget and the liquidation resumes on the next call — a call that
+  returns before the repay target, leaves the position above max LTV and arms a `continuation` timer is the
+  designed lane, not a failed liquidation; `Cdp.liquidate` skips its post-op solvency revert on it;
+  (3) a slot with more than 8 bid records is never fully drained and keeps 1 wei; (4) at most 2 waiting bids
+  are promoted per call. Do NOT flag these as parity drift. DO flag any change that lets a single call exceed
+  the 8M line in `test/gas/LiquidationGasSnapshot.t.sol`. → Source: `specs/SPEC_MAP.md` rows `Q68.port.*`;
+  `specs/quint/solidity_lift/lq_work_cap.qnt`; `docs/LIQUIDATION_GAS.md`.
+- **H6 is FIXED (owner ruling 2026-11-12)** — the queue premium sets the price (pay-as-bid per slot, Rust
+  `bid.rs:607-608`). Three consequences are open design questions, recorded and NOT bugs to re-file: the
+  engine accepts any premium the queue holds (a fill at premium ≥ 1 − LTV raises the LTV and the liquidation
+  then continues toward a full close); the repay target and the fee cap do not include the premium; and a
+  promotion inside `liquidate` can shift a fill to a lower slot than the engine previewed, in which case the
+  bidders receive the previewed (higher) collateral. → Source: membrane-board RESULT Q68.

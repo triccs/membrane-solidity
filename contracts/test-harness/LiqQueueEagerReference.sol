@@ -23,6 +23,18 @@ pragma solidity ^0.8.24;
 // still byte-identical to master's pre-D15 `contracts/LiqQueue.sol` modulo the
 // mechanical renames below; only the commit it names is fixed.
 //
+// Q89 RE-SYNC (2026-11-15, canonical merge). The merged `LiqQueue` carries
+// PR #37 on top of PROPOSAL D15: the premium grid, the H6 price (a slot's
+// fill of c CDT receives collateral worth c / (1 - premium)) and at most
+// two waiting-bid promotions per call. Those three change WHAT a liquidation
+// pays, not HOW it is settled, so they are mirrored here mechanically — the
+// SETTLEMENT stays eager (per-bid fold on the spot, full drain loops over the
+// tier), which is the one thing this oracle exists to compare. Each mirrored
+// site is marked "Q89 re-sync". The H6 price is mirrored for the
+// escrowed-only walk (registry unwired), which is the only walk the
+// differential test drives; with a registry wired this file keeps the pre-H6
+// split.
+//
 // Mechanical differences from the original, and ONLY these:
 //   - relative imports re-pointed one directory up;
 //   - `LiqQueue` -> `LiqQueueEagerReference`, `ILqVirtualDepth` ->
@@ -283,8 +295,14 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
 
     /// @notice qnt:32 — `MIN_PREMIUM = 1`.
     uint256 public constant MIN_PREMIUM = 1;
-    /// @notice qnt:33 — `MAX_PREMIUM = 50`.
-    uint256 public constant MAX_PREMIUM = 50;
+    /// @notice qnt:33 — Q89 re-sync: slot 59 = 50 % on the Q68 grid.
+    uint256 public constant MAX_PREMIUM = 59;
+    /// @notice Q89 re-sync: `LiqQueue.FINE_SLOTS` / `LiqQueue.premiumOf`.
+    uint256 public constant FINE_SLOTS = 10;
+
+    function premiumOf(uint256 slot) public pure returns (uint256) {
+        return slot < FINE_SLOTS ? slot * 1e15 : (slot - (FINE_SLOTS - 1)) * 1e16;
+    }
     /// @notice qnt:34 — `MIN_BID_THRESHOLD = 1_000_000`.
     /// @dev    PORT NOTE (LQ-D-06): inherited from Quint's unitless
     ///         integer model. At 18-decimal CDT this floor is
@@ -1169,7 +1187,7 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
             // qnt:275 — productSnapshot init at DECIMAL_ONE.
             s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
             // qnt:273 — liq_premium == Decimal::percent(p).
-            s.liqPremium = p * 1e16;
+            s.liqPremium = premiumOf(p); // Q89 re-sync
             s.lastTotal = uint64(block.timestamp);
         }
 
@@ -1206,7 +1224,7 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
                 for (uint256 p = q.maxPremium + 1; p <= maxPremium_; ++p) {
                     PremiumSlot storage s = slots[bidFor][p];
                     s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
-                    s.liqPremium = p * 1e16;
+                    s.liqPremium = premiumOf(p); // Q89 re-sync
                     s.lastTotal = uint64(block.timestamp);
                 }
             }
@@ -1473,9 +1491,14 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
         //          across both loops and every `_rangeMask` argument.
         uint256 mp = q.maxPremium;
         uint256 wm = waitingTierMask[asset] & _rangeMask(mp);
-        for (uint256 p = 0; p <= mp; ++p) {
-            if ((wm >> p) & 1 == 0) continue;
-            _processWaitingBids(asset, p);
+        {
+            // Q89 re-sync: `LiqQueue.PROMOTE_MAX` — at most two promotions
+            // per call, lowest slot first.
+            uint256 promoLeft = 2;
+            for (uint256 p = 0; p <= mp && promoLeft != 0; ++p) {
+                if ((wm >> p) & 1 == 0) continue;
+                promoLeft = _processWaitingBids(asset, p, promoLeft);
+            }
         }
         // [/STEP 3]
 
@@ -1513,6 +1536,8 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
         uint256 cdtBudget = wantTotal;
         uint256 cdtConsumed;
         uint256 collateralAllocated;
+        // Q89 re-sync: H6 plan for the escrowed-only walk (0 = legacy split).
+        uint256 refGross = vw.active ? 0 : _refGross(asset, mp, wantTotal);
 
         // R1: tier-occupancy gate on the consume walk, read AFTER STEP 3 so
         // every promotion's freshly-set bit is visible.
@@ -1549,7 +1574,18 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
             // OG_LIQUITY_REF: Liquity StabilityPool `_computeLiquidationGains`
             //                 pro-rates the offered collateral over the
             //                 consumed deposit principal.
-            uint256 slotCollateral = OZMath.mulDiv(sentAmount, f.consume, wantTotal);
+            uint256 slotCollateral;
+            if (refGross != 0) {
+                // Q89 re-sync: H6 — the slot's share of what was sent is its
+                // share of the fill's value at each slot's own price.
+                slotCollateral =
+                    OZMath.mulDiv(sentAmount, OZMath.mulDiv(f.consume, 1e18, 1e18 - premiumOf(p)), refGross);
+                if (slotCollateral > sentAmount - collateralAllocated) {
+                    slotCollateral = sentAmount - collateralAllocated;
+                }
+            } else {
+                slotCollateral = OZMath.mulDiv(sentAmount, f.consume, wantTotal);
+            }
 
             // [The slot's collateral splits at the SAME rate the CDT did —
             //  collateral-per-CDT is identical for all three capital sources in
@@ -2229,14 +2265,14 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
     ///      either (a) the bid's `waitEnd` has passed OR (b) the slot's
     ///      `totalBidAmount` is below the queue's `bidThreshold`. Called
     ///      at the head of every per-premium liquidate walk.
-    function _processWaitingBids(bytes32 asset, uint256 premium) internal {
+    function _processWaitingBids(bytes32 asset, uint256 premium, uint256 promo) internal returns (uint256) {
         Queue storage q = queues[asset];
         PremiumSlot storage s = slots[asset][premium];
         uint256 i = 0;
         // We use a while-loop because waiting-list size shrinks during
         // promotions and the iterator must NOT advance when an in-place
         // swap-and-pop just moved a tail element into position `i`.
-        while (i < s.waitingBids.length) {
+        while (i < s.waitingBids.length && promo != 0) {
             Bid storage w = s.waitingBids[i];
             bool waitElapsed = w.waitEnd <= block.timestamp;
             bool capacityAvailable = s.totalBidAmount <= q.bidThreshold;
@@ -2274,6 +2310,7 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
                 // R1: and the active list is now certainly non-empty.
                 _setTierBit(asset, premium, false);
                 emit WaitingBidActivated(asset, bidId, premium);
+                --promo; // Q89 re-sync
                 // Do NOT advance i — the new occupant of slot i was just
                 // swapped in from the tail.
             } else {
@@ -2281,6 +2318,21 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
                     ++i;
                 }
             }
+        }
+        return promo;
+    }
+
+    /// @dev Q89 re-sync — `LiqQueue._reach` for the escrowed-only walk: the
+    ///      fill `wantTotal` valued at each slot's own price, Σ c / (1 - π).
+    function _refGross(bytes32 asset, uint256 mp, uint256 wantTotal) internal view returns (uint256 gross) {
+        uint256 rem = wantTotal;
+        for (uint256 p = 0; p <= mp && rem > 0; ++p) {
+            PremiumSlot storage sp = slots[asset][p];
+            uint256 d = sp.bids.length == 0 ? 0 : sp.totalBidAmount;
+            uint256 c = d < rem ? d : rem;
+            if (c == 0) continue;
+            gross += OZMath.mulDiv(c, 1e18, 1e18 - premiumOf(p));
+            rem -= c;
         }
     }
 

@@ -2151,7 +2151,7 @@ contract LtvDisco is
     ///         asset. Matches `DeployFullSystem.s.sol` LQ_MAX_PREMIUM (30) /
     ///         LQ_BID_THRESHOLD (1e24) — the launch-configured defaults every
     ///         genesis collateral is wired with.
-    uint256 public constant LQ_DEFAULT_MAX_PREMIUM = 30;
+    uint256 public constant LQ_DEFAULT_MAX_PREMIUM = 39; // Q68 grid: slot 39 = 30 %
     uint256 public constant LQ_DEFAULT_BID_THRESHOLD = 1e24;
 
     /// @notice Minimum `observationCardinality` a pool must carry to enter the

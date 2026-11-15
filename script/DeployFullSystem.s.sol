@@ -207,7 +207,7 @@ contract DeployFullSystem is Script {
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
     uint256 internal constant LQ_MIN_BID = 5e18;
     uint256 internal constant LQ_MAX_WAITING_BIDS = 5000;
-    uint256 internal constant LQ_MAX_PREMIUM = 30;
+    uint256 internal constant LQ_MAX_PREMIUM = 39; // slot 39 = 30 % (Q68 grid: 10 bp steps to 1 %, then 1 %)
     uint256 internal constant LQ_BID_THRESHOLD = 1e24;
     uint256 internal constant ORACLE_FALLBACK_STALENESS_S = 600;
     uint256 internal constant ORACLE_MAX_DEVIATION_PCT = 5e16;
