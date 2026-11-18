@@ -727,6 +727,69 @@ contract LtvDiscoTest is Test {
         assertEq(realPoints.userWeight(epoch, PointsSystem.Class.Lender, affiliate), 1e18);
     }
 
+    /// @notice R77 (board Q82): the affiliate fee is split by the TIME each
+    ///         affiliate was the user's newest one in the claim period, as in
+    ///         Rust `split_affiliate_fee`. The port split it equally over
+    ///         every listed affiliate, for ever.
+    /// @dev    REAL LtvDisco. Balance deltas only. Times are plain numbers
+    ///         (via-IR evaluates a `block.timestamp` read after a warp late).
+    ///         N10 direction: a replaced affiliate wants to keep drawing a
+    ///         share for ever, and the user wants the pool not to exceed the
+    ///         fee. Both are pinned: each share is exact and the shares sum
+    ///         to the 1 % pool.
+    function test_R77_AffiliateFee_IsSplitByTimeAffiliated() public {
+        address a1 = address(0xAFF1);
+        address a2 = address(0xAFF2);
+        address a3 = address(0xAFF3);
+        uint256 t0 = 2_000_000_000;
+        vm.warp(t0);
+        _seed(ALICE, ATOM, 100e18);
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, a1, bytes32("a1"));
+        vm.warp(t0 + 300 days);
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, a2, bytes32("a2"));
+        vm.warp(t0 + 350 days);
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, a3, bytes32("a3"));
+
+        // Period 1 is [t0, t0 + 400 d]: a1 300 d, a2 50 d, a3 50 d.
+        vm.warp(t0 + 400 days);
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 400e18); // pool = 1 % = 4e18
+        uint256 aliceBefore = cdt.balanceOf(ALICE);
+        disco.claimRevenueForUser(ALICE, ATOM);
+        assertEq(cdt.balanceOf(a1), 3e18, "a1: 300 of 400 days");
+        assertEq(cdt.balanceOf(a2), 5e17, "a2: 50 of 400 days");
+        assertEq(cdt.balanceOf(a3), 5e17, "a3: 50 of 400 days");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 396e18, "the user keeps 99 %");
+
+        // Period 2 is [t0 + 400 d, t0 + 500 d]: a3 was the newest for all of
+        // it. The two it replaced earn nothing more.
+        vm.warp(t0 + 500 days);
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 400e18);
+        aliceBefore = cdt.balanceOf(ALICE);
+        disco.claimRevenueForUser(ALICE, ATOM);
+        assertEq(cdt.balanceOf(a1), 3e18, "a1 was replaced: nothing in period 2");
+        assertEq(cdt.balanceOf(a2), 5e17, "a2 was replaced: nothing in period 2");
+        assertEq(cdt.balanceOf(a3), 5e17 + 4e18, "a3 takes the whole pool of period 2");
+        assertEq(cdt.balanceOf(ALICE) - aliceBefore, 396e18, "the user keeps 99 %");
+
+        // Removing the oldest keeps the others in time order, so a3 is still
+        // the newest. Period 3 is [t0 + 500 d, t0 + 600 d].
+        vm.prank(ALICE);
+        disco.removeAffiliate(a1);
+        assertEq(disco.affiliateAt(ALICE, 0).affiliateAddress, a2, "order kept after a removal");
+        assertEq(disco.affiliateAt(ALICE, 1).affiliateAddress, a3, "the newest is still last");
+        vm.warp(t0 + 600 days);
+        vm.prank(REVDIST);
+        disco.addRevenue(ATOM, 400e18);
+        disco.claimRevenueForUser(ALICE, ATOM);
+        assertEq(cdt.balanceOf(a2), 5e17, "a2: nothing in period 3");
+        assertEq(cdt.balanceOf(a3), 5e17 + 8e18, "a3 takes the whole pool of period 3");
+    }
+
     function test_addExcessYield_credits_pool() public {
         // A pool needs OUTSTANDING VT before it can take revenue — otherwise
         // the credit is unclaimable (see `test_addExcessYield_reverts_no_claimants`).

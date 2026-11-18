@@ -468,6 +468,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Per-position affiliations.
     mapping(uint256 => AffiliateData[]) internal _affiliations;
 
+    /// @notice R77 — the time a position's affiliates were last paid out of
+    ///         an interest payment. The next payment pays each affiliate for
+    ///         the part of `[this, now]` in which it was the newest one.
+    mapping(uint256 => uint64) public affiliatePaidAt;
+
     // PROPOSAL D2 (gas): `LiquidationPropagation public repayPropagation`
     // removed. It was WRITE-ONLY: set at the top of `liquidate()` and cleared
     // at the end, five storage slots per liquidation, and no contract, lens,
@@ -3489,7 +3494,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 }
                 list[i].fee = fee;
                 list[i].label = label;
-                list[i].timeAffiliated = uint64(block.timestamp);
+                // R77: `timeAffiliated` is NOT rewritten. It is when this row
+                // became the position's affiliate, and the list must stay in
+                // time order for the split in `forwardInterestRevenue`.
                 emit AffiliateAdded(positionId, affiliate, fee);
                 return;
             }
@@ -4932,13 +4939,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // PAID + POINTED; the port had left `_affiliations` as dead
         // bookkeeping while Rust paid on repay out of the revenue slice —
         // `credit_burn_rev_msg` → `split_affiliate_fee`,
-        // positions.rs:3694-3849). Each registered row takes its own fee
-        // rate of the interest slice; the TOTAL is clamped to
-        // `affiliateFeeMax` in registration order (PORT SIMPLIFICATION of
-        // Rust's time-vintage split, matching LtvDisco's equal-split
-        // precedent). Runs inside this self-call's try/catch, so a failure
-        // rolls the whole forward back to the burn path — liveness
-        // unchanged. Points are best-effort per the house pattern.
+        // positions.rs:3694-3849).
+        // R77: each row takes its own fee rate of the interest slice FOR THE
+        // TIME IT WAS THE NEWEST AFFILIATE in the period since the last
+        // payout (Rust `split_affiliate_fee`, positions.rs:3822-3849, and
+        // `update_affiliates`, :3646-3676, which wipes the time of every row
+        // but the newest after a payment). The port paid every row its full
+        // rate on every payment, for ever, clamped in registration order.
+        // The period is `[max(first row's time, last payout), now]`. Row i
+        // is paid for the part between its own time and the next row's. Rows
+        // are in time order (`setAffiliate` appends and never rewrites a
+        // time). A period of zero length pays the NEWEST row. The TOTAL stays
+        // clamped to `affiliateFeeMax`. Runs inside this self-call's
+        // try/catch, so a failure rolls the whole forward back to the burn
+        // path — liveness unchanged. Points are best-effort per the house
+        // pattern.
         uint256 residual = amount;
         {
             AffiliateData[] storage affs = _affiliations[positionId];
@@ -4947,10 +4962,26 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 uint256 capLeft =
                     MembraneMath.mulRatio(amount, affiliateFeeMax, MembraneConstants.DECIMAL_FRACTIONAL);
                 address ps = pointsSystem;
+                uint256 start = affiliatePaidAt[positionId];
+                if (affs[0].timeAffiliated > start) start = affs[0].timeAffiliated;
+                uint256 span = block.timestamp - start;
+                affiliatePaidAt[positionId] = uint64(block.timestamp);
                 for (uint256 i = 0; i < n && capLeft > 0; ++i) {
                     uint256 cut = MembraneMath.mulRatio(
                         amount, affs[i].fee, MembraneConstants.DECIMAL_FRACTIONAL
                     );
+                    if (span == 0) {
+                        if (i + 1 != n) cut = 0;
+                    } else {
+                        uint256 from = affs[i].timeAffiliated;
+                        if (from < start) from = start;
+                        uint256 to = block.timestamp;
+                        if (i + 1 < n) {
+                            to = affs[i + 1].timeAffiliated;
+                            if (to < start) to = start;
+                        }
+                        cut = to > from ? MembraneMath.mulRatio(cut, to - from, span) : 0;
+                    }
                     if (cut > capLeft) cut = capLeft;
                     if (cut == 0) continue;
                     capLeft -= cut;

@@ -386,6 +386,12 @@ contract LtvDisco is
     /// @dev    Stored as fixed-cap dynamic array to keep loop bounded.
     mapping(address => AffiliateData[]) internal _affiliates;
 
+    /// @notice R77 — the time a user's affiliates were last paid out of a
+    ///         revenue claim on `asset`. The next claim pays each affiliate
+    ///         for the part of `[this, now]` in which it was the user's
+    ///         newest affiliate.
+    mapping(address => mapping(bytes32 => uint64)) public affiliatePaidAt;
+
     /// @notice Per-asset minimum-supply floor for `queryAverageLTV`
     ///         (LTV-M-03 / LTVP-M-09). Below this, the function returns 0
     ///         so Collateral falls back to `temp_ltv` instead of believing
@@ -1599,14 +1605,24 @@ contract LtvDisco is
         // diverge within the transaction.
         uint256 sacrificed;
 
-        // [STEP 2: affiliate-fee split]
-        // WHY (LTVP-M-07): Rust runs `split_affiliate_fee` (time-decay) and
-        // pays the per-affiliate share. Port stores `AffiliateData[]` cap'd
-        // at 10 entries. Loop is bounded.
-        // SPEC DIVERGENCE: port uses an EQUAL split across affiliates
-        // (simplification — the Rust time-decay weighting is not
-        // re-implemented here; doing so faithfully requires the
-        // `time_affiliated` epoch math which is off-chain in the port).
+        // [STEP 2: affiliate-fee split, by TIME AFFILIATED (R77).]
+        // WHY (LTVP-M-07): Rust `split_affiliate_fee`
+        // (membrane-core ltv_disco/src/execute.rs:2243-2285) pays each
+        // affiliate for the time it was the user's active affiliate in the
+        // claim period: affiliate i from its own `time_affiliated` to the
+        // next affiliate's. `update_affiliates` (:2288-2313) then wipes the
+        // time of every affiliate but the newest, so an affiliate that was
+        // replaced earns nothing in later periods.
+        // The port split the pool EQUALLY over every listed affiliate, for
+        // ever: one replaced a year ago still took an equal share.
+        // HERE: the period is `[max(first affiliate's time, last payout on
+        // this asset), now]`. Affiliate i is paid for the part of the period
+        // between its own time and the next affiliate's. The list is kept in
+        // time order (`setAffiliate` appends, `removeAffiliate` keeps order).
+        // The shares sum to at most the pool; the user keeps the rounding.
+        // A period of zero length (a claim in the block of the last payout,
+        // or of the first affiliation) pays the NEWEST affiliate, which is
+        // the limit of the rule. Loop bounded by AFFILIATE_LIMIT.
         uint256 affiliateTaken;
         {
             AffiliateData[] storage affs = _affiliates[user];
@@ -1614,9 +1630,25 @@ contract LtvDisco is
             if (m > 0 && config.affiliateFee > 0) {
                 uint256 affPool = MembraneMath.mulRatio(claimed, config.affiliateFee, MembraneConstants.DECIMAL_FRACTIONAL);
                 if (affPool > 0) {
-                    uint256 each = affPool / m;
+                    uint256 start = affiliatePaidAt[user][asset];
+                    if (affs[0].timeAffiliated > start) start = affs[0].timeAffiliated;
+                    uint256 span = block.timestamp - start;
+                    affiliatePaidAt[user][asset] = uint64(block.timestamp);
                     for (uint256 i = 0; i < m; ++i) {
-                        if (each == 0) break;
+                        uint256 each;
+                        if (span == 0) {
+                            if (i + 1 == m) each = affPool;
+                        } else {
+                            uint256 from = affs[i].timeAffiliated;
+                            if (from < start) from = start;
+                            uint256 to = block.timestamp;
+                            if (i + 1 < m) {
+                                to = affs[i + 1].timeAffiliated;
+                                if (to < start) to = start;
+                            }
+                            if (to > from) each = MembraneMath.mulRatio(affPool, to - from, span);
+                        }
+                        if (each == 0) continue;
                         address aff = affs[i].affiliateAddress;
                         affiliateTaken += each;
                         uint256 affPayout = each
@@ -2590,7 +2622,12 @@ contract LtvDisco is
         uint256 len = list.length;
         for (uint256 i = 0; i < len; ++i) {
             if (list[i].affiliateAddress == affiliateAddress) {
-                list[i] = list[len - 1];
+                // R77: keep the list in time order. The split pays affiliate
+                // i up to the time of affiliate i + 1, so a swap-and-pop
+                // would put the newest row in the middle.
+                for (uint256 k = i; k + 1 < len; ++k) {
+                    list[k] = list[k + 1];
+                }
                 list.pop();
                 emit AffiliateSet(msg.sender, affiliateAddress, bytes32(0));
                 return;

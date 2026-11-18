@@ -2155,8 +2155,10 @@ contract CdpTest is Test {
 
     function test_ForwardInterest_ThreeAffiliates_TotalClampedToMax() public {
         // affiliateFeeMax = 5e16 (set in setUp). Three affiliates each at the
-        // 5% max: the TOTAL is clamped to 5% in registration order, so the
-        // first takes the whole 5% and the rest get 0.
+        // 5% max, all added in the block of the payment. R77: a period of
+        // zero length pays the NEWEST affiliate, so the third takes the 5%
+        // and the two before it get 0. (Before R77 the first took the whole
+        // cap, in registration order.) The total is still clamped to the max.
         (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
         uint256 interest = fullDebt - 100e18;
 
@@ -2175,11 +2177,56 @@ contract CdpTest is Test {
         vm.prank(ALICE);
         cdp.repay(pid, ALICE, fullDebt, ATOM);
 
-        uint256 firstCut = cdt.balanceOf(BOB) - bobBefore;
-        assertEq(firstCut, (interest * 5e16) / 1e18, "first affiliate takes the whole 5% cap");
-        assertEq(cdt.balanceOf(aff2) - carolBefore, 0, "second affiliate gets 0 (cap exhausted)");
-        assertEq(cdt.balanceOf(aff3) - daveBefore, 0, "third affiliate gets 0 (cap exhausted)");
-        assertEq(mReserve.recordedRevenue(ATOM), interest - firstCut, "revdist gets the 95% residual");
+        uint256 newestCut = cdt.balanceOf(aff3) - daveBefore;
+        assertEq(newestCut, (interest * 5e16) / 1e18, "the newest affiliate takes the 5% cap");
+        assertEq(cdt.balanceOf(BOB) - bobBefore, 0, "first affiliate gets 0 (replaced)");
+        assertEq(cdt.balanceOf(aff2) - carolBefore, 0, "second affiliate gets 0 (replaced)");
+        assertEq(mReserve.recordedRevenue(ATOM), interest - newestCut, "revdist gets the 95% residual");
+    }
+
+    /// @notice R77 (board Q82): each affiliate takes its fee rate of the
+    ///         interest slice for the TIME it was the position's newest
+    ///         affiliate since the last payout (Rust `split_affiliate_fee`,
+    ///         positions.rs:3822-3849). The port paid every row its full rate
+    ///         on every payment, for ever.
+    /// @dev    REAL Cdp. Balance deltas. N10 direction: a replaced affiliate
+    ///         wants its full rate for ever (the borrower's revenue slice pays
+    ///         it), so each cut is pinned exactly and the residual to the
+    ///         distributor is pinned as `interest - cuts`.
+    function test_R77_ForwardInterest_AffiliatesPaidByTimeAffiliated() public {
+        address aff2 = address(0xCA2);
+        uint256 t0 = 2_000_000_000;
+        vm.warp(t0);
+        uint256 pid = _depositAtom(ALICE, 1000e18);
+        vm.startPrank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 100e18);
+        cdp.setAffiliate(pid, BOB, 3e16, bytes32("a1")); // 3 %
+        vm.stopPrank();
+        vm.warp(t0 + 300 days);
+        vm.prank(ALICE);
+        cdp.setAffiliate(pid, aff2, 2e16, bytes32("a2")); // 2 %
+
+        // First payment at t0 + 400 d: BOB was the newest for 300 of the 400
+        // days, aff2 for 100.
+        vm.warp(t0 + 400 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        uint256 fullDebt = cdp.positionDebt(pid);
+        uint256 interest = fullDebt - 100e18;
+        assertGt(interest, 0, "interest accrued");
+        _mintAndApprove(ALICE, fullDebt);
+
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        uint256 aff2Before = cdt.balanceOf(aff2);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, fullDebt, ATOM);
+
+        uint256 bobCut = cdt.balanceOf(BOB) - bobBefore;
+        uint256 aff2Cut = cdt.balanceOf(aff2) - aff2Before;
+        assertEq(bobCut, (((interest * 3e16) / 1e18) * 300 days) / 400 days, "BOB: 3 % for 300 of 400 days");
+        assertEq(aff2Cut, (((interest * 2e16) / 1e18) * 100 days) / 400 days, "aff2: 2 % for 100 of 400 days");
+        assertEq(mReserve.recordedRevenue(ATOM), interest - bobCut - aff2Cut, "the distributor gets the rest");
+        assertEq(cdt.balanceOf(address(mReserve)), interest - bobCut - aff2Cut, "and the CDT arrived");
+        assertEq(cdp.affiliatePaidAt(pid), t0 + 400 days, "the payout clock moved");
     }
 
     function test_ForwardInterest_NoAffiliates_FullAmountToRevdist() public {

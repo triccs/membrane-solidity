@@ -443,6 +443,50 @@ contract FrontendLensClaimPreviewTest is Test {
         assertEq(disco.revenuePoolOf(ATOM) - poolBefore, sacrificed);
     }
 
+    /// @notice R77: with several affiliates added at different times the
+    ///         preview equals the real claim, in the first period and in the
+    ///         next one (where only the newest affiliate is paid).
+    function test_previewClaimRevenue_R77_timeWeightedAffiliates_matchesRealClaim() public {
+        address a2 = address(0xAFF2);
+        uint256 t0 = 2_000_000_000;
+        vm.warp(t0);
+        vm.prank(ALICE);
+        disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, AFF, bytes32("first"));
+        vm.warp(t0 + 300 days);
+        vm.prank(ALICE);
+        disco.setAffiliate(ALICE, a2, bytes32("second"));
+
+        for (uint256 period = 1; period <= 2; ++period) {
+            vm.warp(t0 + 300 days + period * 100 days);
+            vm.prank(REVDIST);
+            disco.addRevenue(ATOM, 400e18);
+
+            (uint256 grossShare, uint256 affFees, uint256 userPayout, uint256 sacrificed) =
+                lens.previewClaimRevenue(address(disco), ALICE, ATOM);
+            assertEq(grossShare, 400e18, "gross share");
+            assertEq(sacrificed, 0, "nothing sacrificed at r=0");
+
+            uint256 affBefore = cdt.balanceOf(AFF);
+            uint256 a2Before = cdt.balanceOf(a2);
+            uint256 aliceBefore = cdt.balanceOf(ALICE);
+            disco.claimRevenueForUser(ALICE, ATOM);
+            uint256 affGot = cdt.balanceOf(AFF) - affBefore;
+            uint256 a2Got = cdt.balanceOf(a2) - a2Before;
+
+            assertEq(affGot + a2Got, affFees, "affiliate transfers == previewed affiliateFees");
+            assertEq(cdt.balanceOf(ALICE) - aliceBefore, userPayout, "user transfer == previewed userPayout");
+            if (period == 1) {
+                assertEq(affGot, 3e18, "period 1: first affiliate, 300 of 400 days of the 4e18 pool");
+                assertEq(a2Got, 1e18, "period 1: second affiliate, 100 of 400 days");
+            } else {
+                assertEq(affGot, 0, "period 2: the replaced affiliate earns nothing");
+                assertEq(a2Got, 4e18, "period 2: the newest affiliate takes the pool");
+            }
+        }
+    }
+
     /// @notice No deposit ⇒ all-zeros (STEP 1 early-out).
     function test_previewClaimRevenue_noDeposit_returnsZeros() public view {
         (uint256 g, uint256 a, uint256 u, uint256 s) =

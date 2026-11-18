@@ -124,6 +124,8 @@ interface ILtvDiscoClaimViews {
             bool exists
         );
     function affiliateCountOf(address user) external view returns (uint256); // :2281
+    /// @dev R77: when `user`'s affiliates were last paid out of a claim on `asset`.
+    function affiliatePaidAt(address user, bytes32 asset) external view returns (uint64);
     /// @dev `affiliateAt` (:2285) returns the `AffiliateData` struct (:175-181);
     ///      the flat tuple below is ABI-identical (value-type fields).
     function affiliateAt(address user, uint256 i)
@@ -561,7 +563,9 @@ contract FrontendLens {
 
         address ps = d.pointsSystemContract();
 
-        // [STEP 2] affiliate equal-split; per-affiliate Lender sacrifice.
+        // [STEP 2] affiliate split BY TIME AFFILIATED (R77), mirroring
+        // `LtvDisco._claimRevenueInternal` STEP 2 line for line; per-affiliate
+        // Lender sacrifice.
         uint256 affiliateTaken;
         {
             uint256 m = d.affiliateCountOf(user);
@@ -569,10 +573,26 @@ contract FrontendLens {
             if (m > 0 && affiliateFee > 0) {
                 uint256 affPool = MembraneMath.mulRatio(claimed, affiliateFee, MembraneConstants.DECIMAL_FRACTIONAL);
                 if (affPool > 0) {
-                    uint256 each = affPool / m;
+                    uint256 start = d.affiliatePaidAt(user, asset);
+                    uint256 next;
+                    (,, next,) = d.affiliateAt(user, 0);
+                    if (next > start) start = next;
+                    uint256 span = block.timestamp - start;
                     for (uint256 i = 0; i < m; ++i) {
-                        if (each == 0) break;
-                        (address aff,,,) = d.affiliateAt(user, i);
+                        address aff;
+                        uint256 from = next;
+                        (aff,,,) = d.affiliateAt(user, i);
+                        uint256 each;
+                        if (i + 1 < m) (,, next,) = d.affiliateAt(user, i + 1);
+                        if (span == 0) {
+                            if (i + 1 == m) each = affPool;
+                        } else {
+                            if (from < start) from = start;
+                            uint256 to = block.timestamp;
+                            if (i + 1 < m) to = next < start ? start : next;
+                            if (to > from) each = MembraneMath.mulRatio(affPool, to - from, span);
+                        }
+                        if (each == 0) continue;
                         affiliateTaken += each;
                         uint256 affPayout = each
                             - MembraneMath.mulRatio(
