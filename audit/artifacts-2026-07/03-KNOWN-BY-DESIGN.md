@@ -69,6 +69,60 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   after-unstake* gap M6 and *spot-liquidity ranking* H12 are real bugs within that model, not
   objections to the model.)
 
+## LtvDisco LTV slots (Q83 / defect R57 — owner ruling 2026-11-13 "Disco obviously needs to be fixed")
+
+Memo: `docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`. The Rust slot ladder is on-chain: a deposit's `slot` is its
+LTV vote in whole percent, each (asset, slot) is a share pool, the reading is the stake-weighted mean of
+the slots, a slash empties the highest slot first. **Port-plan decision #4 ("slot data lives off-chain")
+is REVERSED** — every older note in this repo that cites it for the Disco slot vector is history.
+The items below are PORT DIVERGENCES from Rust inside that fix. Items marked *(owner decision pending)*
+are built as proposed and are NOT yet ruled; do not cite them as rulings.
+
+- **`queryAverageLTV` does not return the stake-weighted average at once; it glides to it at ≤ 5 pp per
+  14 days, and a new asset's first reading starts at `temp_ltv`.** → PORT-ONLY (N4). Rust has no bound
+  (`query.rs:613-647` is instantaneous; the Rust CDP does not even read it). Without a bound a stake could
+  raise OR cut an asset's LTV in one block. The numbers are the owner-ruled LTV change cap (2026-09-22,
+  "It should be a 5% change cap"), which is built in `Collateral` on `master` and is ABSENT from the
+  `feat/curator-incentives-integration` line, so on this line the Disco reading carries it. Do NOT flag the
+  lag, the `targetAverageLTV` / `queryAverageLTV` pair, or the `Collateral.currentMaxLTV` read inside
+  `LtvDisco._ltvReseat` (it runs only while the reading is unseeded, so there is no read cycle).
+  Inside an asset's 90-day onboarding window the reading is HELD at `temp_ltv` (`checkpointAt` = the
+  window end, a FUTURE timestamp) because Collateral ignores Disco there; do NOT flag the future
+  checkpoint or "stake during onboarding does not move the reading" — without the hold the asset's LTV
+  steps by up to 32 pp in the block the window ends (R70).
+  *(owner decision D-3 pending: keep both glides or one, once the lines are joined.)*
+- **Disco revenue is NOT split with the Rust `calculate_slot_weights` formula.** → Rust weights a SLOT
+  by `1/√(deposits_above + avg_slot)` whatever it holds (`execute.rs:133-204`); 1 MBRN alone in a slot above
+  three 1,000-MBRN slots then takes 31.5 % of the revenue, and one dust slot per empty percent takes 93 %.
+  The port applies the same curve PER TOKEN: `share = (√(above+mbrn) − √above)/√total`. Do NOT flag the
+  different weights as parity drift; DO flag the Rust formula if that contract is ever reused.
+  *(owner decision D-1 pending.)*
+- **A bad-debt auction fill slashes the highest LTV slot first, not every depositor pro-rata.** → This
+  REPLACES the per-asset `deposit_loss_index` (`specs/BAD_DEBT_WATERFALL.md` §2.2 as written before
+  2026-11-13). It is the Rust order (`execute.rs:1789-1807`, SPEC_MAP `DI.inv_bad_debt_slashing_order`),
+  applied at the fill because that is where the port slashes. It also removes the additive-index defect
+  (board task Q4). *(owner decision D-2 pending: slot order vs pro-rata.)*
+- **A slot move takes the WHOLE deposit and keeps its key; `executeLowerLTVMove` is blocked during the
+  asset's auction; a move is refused while the deposit has a pending unstake.** → Rust can split a deposit
+  (new id for the moved part); the port keeps the key stable because wrapper vaults (`DiscoVault`) book by
+  key. Do NOT flag the missing partial move.
+- **`depositOnBehalf(asset, 0, …)` does not revert `InvalidSlot`.** → `Acquisition.submitDeposit` forwards
+  slot 0 (`Acquisition.sol:421`, it has no slot input). Slot 0 on that path means "no LTV opinion": the
+  stake joins the slot at the asset's current average, so it does not move the reading. Every other entry
+  point rejects slot 0. *(owner decision D-4 pending.)*
+- **`assetTotalVT`, `pendingUnstakeVt` and raw `backingDeposits(key).vaultTokens` are NOT stake measures.**
+  → After a slash, one vault token is worth a different amount of MBRN in each slot, and vault tokens of a
+  wiped slot epoch are worth 0. Stake reads go through `depositBalanceOf` / `depositVotingBalanceOf` /
+  `userBalanceOf` / `voterStakeIn`. Do NOT flag `DiscoCapVoting.committedWeight` for summing effective
+  MBRN instead of vault tokens — the old "one loss index cancels" argument no longer holds.
+- **`depositLossIndex`, `lastVTRate`, `AssetFullySlashed` are gone.** → A wiped slot bumps its `epoch` and
+  restarts 1:1; nothing is permanently unusable. `DiscoVault` reads `completedUnstakePayout(requestKey)`
+  (the exact MBRN paid) instead of estimating from the index.
+- **⚠ Nuance — still real, not shielded by the entries above:** on this line a position's stored LTV line is
+  refreshed only at deposit / withdraw (`Cdp._refreshLtvFromCollateral`), `Collateral` steps from `temp_ltv`
+  to the reading at day 90, and the reading drops to `temp_ltv` at once when stake falls below the supply
+  floor. `master` closes these with the Collateral glide; this line does not.
+
 ## Governance (interim Phase-C stand-in)
 
 - `Governance.sol` currently accepts **caller-supplied voting power / total stake** because Staking
@@ -269,7 +323,8 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   has NO on-chain per-entity proposal storage or depositor enumeration (the Rust per-slot vote vector lives
   off-chain, port plan decision #4, `LtvDisco.sol:234-235`), so the proposal ledger + append-only voter set
   live in `DiscoCapVoting`. The applied cap is the deposit-weighted average of live proposals (Σ w·cap / Σ w,
-  mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
+  mirroring `LtvDisco.targetAverageLTV` — a true stake-weighted average only since Q83, 2026-11-13; before
+  that `queryAverageLTV` was `MBRN/VT` and this sentence was wrong — and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
   the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
 
 - **A fresh or exiting deposit confers ZERO cap-vote weight; EVERY cap move — up OR down — is bounded by a
@@ -299,8 +354,11 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   of existing debt, so the "instant crisis response" the asymmetry bought was largely illusory. (2) **Instant
   movement in ANY direction is a WEAPON** — vote low, fire the cut, revote high. (3) **Slow movement in BOTH
   directions is the DISCIPLINING mechanism**: if you cannot yank a cap back, you do not vote near the edge of
-  risk in the first place. The precedent is `LtvDisco.queryAverageLTV` (`contracts/LtvDisco.sol:1700`), a
-  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step. Caps
+  risk in the first place. The precedent CITED on 2026-07-25 was `LtvDisco.queryAverageLTV`, described as a
+  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step.
+  (CORRECTION 2026-11-13, Q83: that view was never a vote — it read 90 % for every unslashed asset, defect
+  R57. Since Q83 the Disco LTV is a stake-weighted slot vote with its OWN explicit 5 pp / 14 d rate limit,
+  for the same reason the cap has one.) Caps
   need an EXPLICIT glide because a cap vote has a degree of freedom the LTV lacks: the WEIGHT is
   capital-bound (14-day cooldown to exit) but the VOTED NUMBER is free, so it can flip without moving any
   capital. The property this buys: **the applied cap is a TIME-INTEGRAL of the vote** — voting hard,

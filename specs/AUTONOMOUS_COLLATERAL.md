@@ -77,10 +77,26 @@ struct CollateralAsset {
 
 **Rule:** for any asset whose `onboarding_window_end == 0` (genesis) OR whose
 window has passed, `currentMaxLTV(asset)` is computed dynamically from
-LTV Disco, **not** from a stored config field. Disco's
-`comparativeSupply(asset)` and the lending pool's comparative ratio drive
-the value (averaged per §5). The CDP reads this on every action that needs
-the LTV (deposit, withdraw, increase debt, liquidate).
+LTV Disco, **not** from a stored config field. The CDP reads this on every
+action that needs the LTV (deposit, withdraw, increase debt, liquidate).
+
+**What the Disco reading is (Q83 / defect R57, owner ruling 2026-11-13).**
+Each Disco deposit names an LTV **slot** (whole percent, 1–90). The reading
+is the **stake-weighted mean of the slots**: Σ(slot × MBRN in slot) ÷ Σ(MBRN)
+(Rust `query_average_ltvs`, `contracts/ltv_disco/src/query.rs:613-647`). The
+stakers in the highest slot are slashed first when the asset's bad debt
+reaches Disco (`BAD_DEBT_WATERFALL.md` §2.2), so the people who vote an LTV
+up carry the first loss for it. A move to a higher slot is immediate; a move
+to a lower slot waits `ltvSwitchingPeriod` (14 d) and the stake stays liable
+in the old slot until then. The reading is **rate-limited to 5 pp per 14 d**
+in both directions, and an asset's first reading starts at the value
+Collateral already reported (`temp_ltv`), so no stake can move an asset's LTV
+in one block. Inside the 90-day onboarding window Collateral ignores Disco,
+so the reading is **held at `temp_ltv` until the window ends** and starts to
+move only then; the hand-off at day 90 has no step. Until 2026-11-13 the code returned `assetTotalMbrn /
+assetTotalVT` capped at 90 % — 90 % for every covered asset — and stored no
+slot. The §4 averaging with a lending-pool ratio is NOT built (no such ratio
+exists in the code). Design memo: `docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`.
 
 **Why:** dynamic, market-driven LTV cannot be manipulated by governance
 toggle. The autonomous collateral path eliminates the need for an admin to
@@ -88,8 +104,12 @@ set/update an LTV per asset — Disco maintains it continuously.
 
 **Implementation:**
 - `Collateral.currentMaxLTV(asset)` is a public view; CDP consumes it.
-- Disco exposes `queueAverageLTV(asset)` and `comparativeSupply(asset)`.
-- The averaging happens in Collateral (or a thin shim), not in Disco.
+- Disco exposes `queryAverageLTV(asset)` (the rate-limited reading),
+  `targetAverageLTV(asset)` (the instantaneous stake-weighted vote) and
+  `comparativeSupply(asset)`.
+- The slot averaging and its rate limit happen in Disco. (On `master` the
+  owner-ruled 5 pp / 14 d glide lives in `Collateral`; this line does not
+  have it — memo §7.)
 
 **Bootstrap:** during the 90-day window, Disco doesn't have enough data to
 produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
@@ -138,10 +158,9 @@ it is one-shot + onlyOwner and the owner renounces, so a null oracle is
 unfixable post-launch. `DeployFullSystem._assertConformance` asserts
 `collateral.discoOracle() == disco`.
 
-**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** a fresh
-(unslashed) Disco pool reports `assetTotalMbrn / assetTotalVT == 1e18`, which
-`queryAverageLTV` caps at `MAX_LTV_HARD_CAP` (90%). Without a floor, a 1-wei
-MBRN deposit into a post-window asset would peg it to 90% LTV. `queryAverageLTV`
+**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** without a
+floor, a 1-wei MBRN deposit in slot 90 of a post-window asset would be the
+whole vote and would walk the asset to 90% LTV. `queryAverageLTV`
 therefore returns 0 (→ Collateral falls back to `temp_ltv`) while the backing
 supply is below `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. The
 `MIN_DISCO_LTV_SUPPLY` **code constant** (1,000 MBRN, `Constants.sol`) is the

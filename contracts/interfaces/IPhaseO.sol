@@ -46,4 +46,29 @@ interface ICollateralForDisco {
         uint256 startingLtv,
         uint64 windowEnd
     ) external;
+
+    /// @notice Q83 — the max LTV Collateral reports for `asset` right now.
+    ///         LtvDisco reads it ONCE, when an asset first gets (or regains)
+    ///         a Disco reading, to seed the rate-limited reading at the value
+    ///         the asset already had (`temp_ltv` while Disco reports 0), so
+    ///         the first stake cannot jump the asset's LTV.
+    function currentMaxLTV(bytes32 asset) external view returns (uint256);
+
+    /// @notice Q83 — Collateral's asset record (the auto-getter of its public
+    ///         `assets` mapping). LtvDisco reads `denom` (zero = Collateral
+    ///         does not know the asset) and `onboarding_window_end`: inside
+    ///         that window Collateral ignores Disco, so Disco holds its
+    ///         rate-limited reading until the window ends.
+    function assets(bytes32 asset)
+        external
+        view
+        returns (
+            bytes32 denom,
+            uint256 temp_ltv,
+            uint256 max_threshold_to_delay,
+            address oracle_source,
+            bool enabled,
+            uint64 onboarding_window_end,
+            uint256 max_ltv_cap // Q89 merge: `master`'s AssetParams ends with the immutable LTV cap
+        );
 }

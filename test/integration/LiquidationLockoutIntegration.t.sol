@@ -358,7 +358,7 @@ contract LiquidationLockoutIntegrationTest is Test {
         returns (bytes32 reqKey)
     {
         vm.prank(who);
-        bytes32 key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
+        bytes32 key = disco.submitDeposit(asset, 90, amount, address(0), address(0));
         vm.prank(who);
         reqKey = disco.requestUnstake(key, vt);
     }

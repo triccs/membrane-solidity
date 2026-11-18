@@ -100,10 +100,12 @@ interface ICuratorVaultViews {
 ///         (line refs inline); reading them keeps the size-constrained
 ///         LtvDisco (EIP-170 trio) from carrying a bespoke preview entrypoint.
 interface ILtvDiscoClaimViews {
-    function assetTotalVT(bytes32 asset) external view returns (uint256); // LtvDisco.sol:349
-    function revenuePoolOf(bytes32 asset) external view returns (uint256); // :341
-    function revenueClaimedOf(address user, bytes32 asset) external view returns (uint256); // :345
-    function pointsSystemContract() external view returns (address); // :402
+    /// @dev Q83: gross CDT `user` can claim under `asset` right now — Σ over
+    ///      the user's deposits of `vt × (slot.revPerVt − snapshot)`. Revenue
+    ///      is split per LTV slot, so the old `pool·userVt/totalVT − claimed`
+    ///      read from three getters cannot reproduce it.
+    function pendingRevenueOf(address user, bytes32 asset) external view returns (uint256);
+    function pointsSystemContract() external view returns (address);
     function userDepositKeysLength(address user, bytes32 asset) external view returns (uint256); // :1871
     function userDepositKeysAt(address user, bytes32 asset, uint256 i) external view returns (bytes32); // :1867
     /// @dev auto-getter for `mapping(bytes32 => BackingDeposit)` (:294); tuple
@@ -524,17 +526,15 @@ contract FrontendLens {
     ///         same order of operations, same DECIMAL_FRACTIONAL scale.
     ///
     ///         EXACTNESS NOTES:
-    ///           - `userVt` is the RAW `Σ backingDeposits[key].vaultTokens` over
-    ///             the user's deposit keys — this equals `_userVtFor`
-    ///             (LtvDisco.sol:1908, the raw `_userVtTotal` aggregate) in every
-    ///             consistent state, and is deliberately NOT the slash-adjusted
-    ///             `depositBalanceOf`/`userBalanceOf` (:1850-1861) which layer
-    ///             `_effectiveBalance` on top. The mutating claim uses the raw
-    ///             value, so this preview does too.
+    ///           - STEP 1 (the gross share) is read from
+    ///             `LtvDisco.pendingRevenueOf` — the SAME internal walk
+    ///             (`_pendingRevenue` per deposit) the mutating claim settles
+    ///             (Q83: revenue is split over the asset's LTV slots, each
+    ///             deposit earns at its slot's accumulator).
     ///           - fee-sacrifice per leg reads `sacrificeRatioWad(actor, class)`
     ///             from `pointsSystemContract` exactly like `_sacrificeOf`
     ///             (:1330-1338); 0 when points is unwired.
-    /// @return grossShare      claimable pool slice = pool·userVt/totalVT − claimed.
+    /// @return grossShare      claimable CDT = Σ deposits vt·(slot acc − snapshot).
     /// @return affiliateFees   Σ affiliate PAYOUTS (post-Lender-sacrifice).
     /// @return userPayout      depositor residual PAYOUT (post-Lender-sacrifice).
     /// @return sacrificedTotal Σ forgone across both legs (folded into
@@ -553,25 +553,10 @@ contract FrontendLens {
     {
         ILtvDiscoClaimViews d = ILtvDiscoClaimViews(disco);
 
-        // [STEP 1] user share (LtvDisco.sol:1347-1366; maxClaim unbounded).
-        uint256 totalVt = d.assetTotalVT(asset);
-        if (totalVt == 0) return (0, 0, 0, 0);
-
-        uint256 nKeys = d.userDepositKeysLength(user, asset);
-        uint256 userVt;
-        for (uint256 i = 0; i < nKeys; ++i) {
-            (,,, uint256 vt,,,) = d.backingDeposits(d.userDepositKeysAt(user, asset, i));
-            userVt += vt;
-        }
-        if (userVt == 0) return (0, 0, 0, 0);
-
-        uint256 claimed;
-        {
-            uint256 share = MembraneMath.mulRatio(d.revenuePoolOf(asset), userVt, totalVt);
-            uint256 already = d.revenueClaimedOf(user, asset);
-            if (share <= already) return (0, 0, 0, 0);
-            claimed = share - already; // maxClaim unbounded ⇒ no cap
-        }
+        // [STEP 1] user share — settled per deposit against its LTV slot's
+        // revenue accumulator (`LtvDisco._claimRevenueInternal` STEP 1).
+        uint256 claimed = d.pendingRevenueOf(user, asset);
+        if (claimed == 0) return (0, 0, 0, 0);
         grossShare = claimed;
 
         address ps = d.pointsSystemContract();

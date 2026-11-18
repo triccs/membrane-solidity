@@ -225,6 +225,10 @@ library Invariants {
         LQ_slot_mask_covers_records,
         LQ_premium_grid_monotone,
         LQ_slot_priced_by_premium,
+        // --- LTV Disco slots (3) — Q83 / R57, APPENDED (ids above unchanged)
+        DI_slot_mbrn_sums_to_asset_total,
+        DI_ltv_numerator_matches_slots,
+        DI_ltv_target_within_occupied_slots,
         // --- Sentinel (must remain last)
         _SENTINEL_END
     }

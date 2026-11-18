@@ -275,6 +275,31 @@ library MembraneConstants {
     uint256 internal constant MIN_DISCO_LTV_SUPPLY = 1000e18;
 
     // -----------------------------------------------------------------
+    // Disco LTV slots (Q83 / defect R57 — port of the Rust slot ladder,
+    // membrane-core `contracts/ltv_disco/src/execute.rs:211-287`).
+    // Memo: docs/Q83-DISCO-LTV-SLOTS-DESIGN.md.
+    // -----------------------------------------------------------------
+
+    /// @notice 1 percentage point — the width of one Disco LTV slot. A
+    ///         deposit's `slot` is its LTV vote in whole percent (Rust
+    ///         `slot: u8`, `packages/membrane/src/ltv_disco.rs:516-521`), so
+    ///         the slot's LTV in WAD is `slot * DISCO_SLOT_STEP`.
+    uint256 internal constant DISCO_SLOT_STEP = 1e16;
+
+    /// @notice Highest Disco LTV slot = `MAX_LTV_HARD_CAP / DISCO_SLOT_STEP`
+    ///         (90). A slot is an index into a `uint256` bitmap, so this must
+    ///         stay below 256.
+    uint256 internal constant MAX_DISCO_SLOT = 90;
+
+    // Q89 merge (2026-11-15): PR #40 declared `MAX_LTV_MOVE_PER_PERIOD`
+    // (5e16) and `LTV_GLIDE_PERIOD_S` (14 days) here for the rate limit
+    // inside LtvDisco, "same value and name as on `master`". `master`'s
+    // declarations above are the single definition; the Disco reading and
+    // the Collateral glide both read them. Two limits in series is the
+    // flagged conflict (owner 2026-11-15: keep one) — see
+    // `Collateral.targetMaxLTV`.
+
+    // -----------------------------------------------------------------
     // Founder vest + revenue share (PORT-ONLY: no Rust analogue).
     // MBRN has no hard max supply (the debt auction may mint past the
     // soft cap), so the founder allocation is supply-PROPORTIONAL, not
