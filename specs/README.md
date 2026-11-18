@@ -407,14 +407,30 @@ These theorems are language-agnostic — they apply equally to the Rust source a
 
 **Lean toolchain**: `leanprover/lean4:v4.13.0` (pinned in [lean-toolchain](lean/lean-toolchain)).
 
-## Floor-loan guarantor invariants (pre-code, 2026-11-09)
+## Floor-loan and guarantor rules (pre-code, 2026-11-09; revision 2 of 2026-11-12)
 
-`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the guarantor rules FG-1 … FG-11
-(owner instruction 2026-11-09, board Q58). Executable predicates:
-`contracts/invariants/FloorGuarantorInvariants.sol`; two-sided tests:
-`test/invariants/FloorGuarantorInvariants.t.sol`. No floor-loan code exists yet. Any floor,
-guarantor, bucket or auction code MUST satisfy every FG rule and call the predicates;
-a design that breaks one needs a new dated owner ruling first.
+`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the floor-loan and guarantor rules
+FG-1 … FG-15 (owner instruction 2026-11-09, board Q58; revision 2 applies the owner rulings
+of 2026-11-12, board Q75). It also holds the loss order before and after, the auction and
+quote rules, the fixed-rate loan terms, a constants audit and the open owner decisions
+D1–D5. Executable predicates: `contracts/invariants/FloorGuarantorInvariants.sol`;
+two-sided tests: `test/invariants/FloorGuarantorInvariants.t.sol` (18 tests). No floor-loan
+code exists yet. Any floor, guarantor, bucket, auction, quote or vault code MUST satisfy
+every FG rule and call the predicates; a design that breaks one needs a new dated owner
+ruling first.
+
+**Revision 5 (2026-11-15, board Q86).** The register now holds FG-1 … FG-27. Owner rulings of
+2026-11-15 add the lock for the loan (FG-21), held revenue (FG-22), the sink that skips the
+Disco (FG-24) and the pro-rata rate split (FG-9). The risk ladder (FG-19, FG-20, FG-23), the
+position transfer (FG-25), rate takers (FG-26) and pay-as-bid asks per rung (FG-27) await
+owner approval (decisions D12 to D17). 48 two-sided tests; twelve mutants of the new
+predicates each fail at least one test.
+
+**Revision 6 (2026-11-17, board Q91).** The register now holds FG-1 … FG-30. Owner ruling of
+2026-11-17: no fixed-rate draw while the stress gate is open (FG-28). The fixed-rate router with
+its two rate-leg modes (FG-29) and the draw floor under the house rule (FG-30) await owner
+approval (decisions D18 to D20). No Solidity was edited: the predicates of FG-28 to FG-30 are
+named in the register and not written, so the test count is unchanged.
 
 ## Open spec questions
 
