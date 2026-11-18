@@ -108,4 +108,41 @@ contract DeployQ93ConformanceTest is Test {
         p.baseInterestRate = 3e16;
         p.maxAdaptiveRate = 1e18;
     }
+
+    // -----------------------------------------------------------------
+    // R62 — MBRN mint role
+    // -----------------------------------------------------------------
+
+    /// @dev Effect, not announcement: the founder's MBRN balance must move.
+    ///      Before the fix `Vesting` held no `MINTER_ROLE` and this call
+    ///      reverted inside the token.
+    function test_R62_DeployedVesting_FounderWithdrawalMintsMbrn() public {
+        // The founder vest is 9 % of the non-founder supply, so a supply is
+        // needed. The deployer is the mock token's admin.
+        vm.startPrank(SENDER);
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), SENDER);
+        s.mbrn.mint(address(0xCAFE), 1_000_000e18);
+        vm.stopPrank();
+
+        address founder = s.vesting.founder();
+        vm.warp(uint256(s.vesting.founderVestStart()) + 365 days);
+        uint256 expected = s.vesting.unlockedFounderFor(block.timestamp);
+        assertGt(expected, 0, "something is unlocked after one year");
+
+        uint256 balBefore = s.mbrn.balanceOf(founder);
+        uint256 supplyBefore = s.mbrn.totalSupply();
+        vm.prank(founder);
+        s.vesting.withdrawFounderUnlocked();
+
+        assertEq(s.mbrn.balanceOf(founder) - balBefore, expected, "founder received the unlocked MBRN");
+        assertEq(s.mbrn.totalSupply() - supplyBefore, expected, "and it was minted, not moved");
+    }
+
+    /// @dev Auction sells MBRN that Disco already holds. It has no mint call,
+    ///      so it must hold no mint right.
+    function test_R62_DeployedAuction_HoldsNoMbrnMintRole() public view {
+        assertFalse(s.mbrn.hasRole(s.mbrn.MINTER_ROLE(), address(s.auction)), "auction must not mint MBRN");
+        assertTrue(s.mbrn.hasRole(s.mbrn.MINTER_ROLE(), address(s.vesting)), "vesting mints MBRN");
+        assertTrue(s.mbrn.hasRole(s.mbrn.MINTER_ROLE(), address(s.points)), "points mints MBRN");
+    }
 }

@@ -669,10 +669,16 @@ contract DeployFullSystem is Script {
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqEscrow));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
-        // MBRN: auction sells it, staking pays rewards. Acquisition is no
-        // longer deployed, so it is NOT granted MINTER_ROLE — a non-deployed
-        // organ holding mint rights is the worst of both worlds.
-        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
+        // MBRN mint rights go ONLY to the organs that call `Tokenfactory.mint`
+        // on it. Acquisition is no longer deployed, so it is NOT granted
+        // MINTER_ROLE — a non-deployed organ holding mint rights is the worst
+        // of both worlds.
+        // R62: Vesting mints in three functions (`withdrawUnlocked`,
+        // `withdrawVestedUnlocked`, `withdrawFounderUnlocked`) and held no
+        // role, so every vesting and founder withdrawal reverted. Auction
+        // sells MBRN that Disco already holds and has no mint call, so it
+        // holds no role any more.
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.vesting));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
         // PointsSystem mints the 100k/month emissions on claim; the epoch
         // pie is the supply cap (claim formula bounds each class's mint).
@@ -1781,6 +1787,16 @@ contract DeployFullSystem is Script {
         require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.liqEscrow)), "DEPLOY: liqEscrow needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.revdist)), "DEPLOY: revdist needs CDT BURNER_ROLE");
+
+        // R62 — MBRN mint authority. Vesting mints on every vesting and
+        // founder withdrawal; without the role those calls revert inside the
+        // token. Auction never mints, so a role on it is a spare mint right.
+        {
+            bytes32 mbrnMinter = s.mbrn.MINTER_ROLE();
+            require(s.mbrn.hasRole(mbrnMinter, address(s.vesting)), "DEPLOY: vesting needs MBRN MINTER_ROLE");
+            require(s.mbrn.hasRole(mbrnMinter, address(s.points)), "DEPLOY: points needs MBRN MINTER_ROLE");
+            require(!s.mbrn.hasRole(mbrnMinter, address(s.auction)), "DEPLOY: auction must not hold MBRN MINTER_ROLE");
+        }
 
         // N4 — LiqQueue <-> LiquidationEscrow conformance. Both directions must
         // be non-zero AND mutually pointing, or the queue is a logic contract
