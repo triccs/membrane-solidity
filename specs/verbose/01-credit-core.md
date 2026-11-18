@@ -816,12 +816,14 @@ row Q85.FD-2. No floor-loan module logic lives in the Cdp.]
       affiliate leg falls back to the whole-slice burn path exactly like
       any other sink failure — liveness unchanged. Each row of
       `_affiliations[positionId]` takes its own `fee` rate of
-      `interestPaid`; the running total is clamped to `affiliateFeeMax` in
-      REGISTRATION ORDER (PORT SIMPLIFICATION of Rust's time-vintage split
-      — `split_affiliate_fee`, `positions.rs:3823-3849` — which weighted
-      by how long each affiliate had been registered; the port instead
-      pays first-registered-first, capped, matching LtvDisco's own
-      equal-priority precedent). Each cut is sent directly in CDT
+      `interestPaid` FOR THE TIME IT WAS THE NEWEST AFFILIATE in the period
+      `[max(first row's time, affiliatePaidAt[positionId]), now]` (R77,
+      Q93 2026-11-18: Rust's time split, `split_affiliate_fee`,
+      `positions.rs:3823-3849`; the port used to pay every row its full
+      rate on every payment, clamped in registration order). The running
+      total stays clamped to `affiliateFeeMax`. A period of zero length
+      pays the newest row. `setAffiliate` no longer rewrites
+      `timeAffiliated` of an existing row. Each cut is sent directly in CDT
       (`Tokenfactory.send`, `AffiliateFeePaid(positionId, affiliate,
       amount)` emitted per row) and best-effort pointed
       `Class.Borrower` via `IPointsAwardable.awardAffiliateFee`
@@ -1153,6 +1155,15 @@ token's native decimals into `assetDecimals[denom]` (duck-typed
 CANONICAL 18-dec units regardless of native decimals (10M of a 6-dec
 token = `10_000_000e18`); the same convention applies to
 `setVotedSupplyCap` targets voted through `DiscoCapVoting`.
+
+[R64, Q93 2026-11-18] An asset onboarded after launch has no `supplyCaps`
+entry until its first voted cap lands (owner, 2026-11-15: "no minimum cap;
+the first vote sets it"). `_writeSupplyCap` starts a NEW entry at
+`current = collateralRateAssurance[denom]` and
+`debt_total = totalBorrowedAgainstAsset[denom]`, the two ledgers the Cdp
+writes for every asset beside `current` and `debt_total`. It used to start
+both at zero, so collateral and debt booked before the vote were never
+counted.
 
 The Stream 3.A cross-organ setters
 (`setOracle`, `setLiquidationEngine`, `setAuctionContract`,
@@ -2940,6 +2951,10 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-C-46 | [new — Q85, FG-9] Interest booked on fixed principal depends only on `fixedRate`, the principal and time: a move of the floating rate never changes it; fixed principal pays no stress surcharge | `_accruePositionAt` | arithmetic (`test_Hook_BorrowerBillDoesNotMoveWithFloating`, `test_Hook_FixedPrincipalPaysNoStressSurcharge`) |
 | V-C-47 | [new — Q85] `excessPaid` only grows; each increase is `≤` the payment and `≤ max(fixedAccrued − floatingAccrued, 0) − excessPaid` at that payment, and is taken only after every other wei of the position's pending interest is paid (pool first); the CDT sent to `fixedRateModule` equals `excessPaid` | `_takeFixedRateExcess`, `_collectInterestRevenue` | cross-organ (`test_Hook_FixedOverFloating_*`, `test_Hook_FixedUnderFloating_*`, `test_Hook_PartialPayments_PoolIsPaidFirst`, `test_Hook_NoClawBack_*`, `testFuzz_Hook_ExcessBounds_AndConservation`) |
 | V-C-48 | [id re-assigned in the Q89 merge 2026-11-15: the curator line numbered this row V-C-39, which `master` already used for the collateral-class rule above; V-C-40 to V-C-47 belong to Q85] `badDebtRecoveryDue[positionId]` increases by exactly the terminal bad debt socialized while that position retains at least one nonzero deployment-principal pointer, whether the write-off originates in the active LiquidationEngine callback or the unsold frozen-collateral terminal. It remains unchanged for out-of-band callbacks, partial liquidations with no bad debt, and terminal positions with no surviving deployment principal. One position has one cap regardless of how many CuratorVault pointers or collateral-denom chunks it has. | `recordPendingBadDebt`, `_routeFrozenToBadDebtInternal`, `_hasSurvivingDeploymentPrincipal`, `liquidate` | cross-organ |
+| V-C-49 | [new 2026-11-18 — Q93 / R73] `increaseDebt*` reverts `BorrowAssetNotHeld` unless the position holds a non-zero amount of the named borrow asset; `repay` reduces `totalBorrowedAgainstAsset` and `supplyCaps[].debt_total` of the position's STORED `borrowAsset` whatever the caller names. OPEN: a position that holds asset A and dust of asset B may still name B (debt is not attributed by collateral value) | `_increaseDebt` STEP 2, `repay` STEP 4 | structural (`test/regression/R73BorrowAssetMustBeHeld.t.sol`) |
+| V-C-50 | [new — Q93 / R64] When a `supplyCaps` entry is created, `current == collateralRateAssurance[denom]` and `debt_total == totalBorrowedAgainstAsset[denom]`; afterwards each pair moves together at every write site | `_writeSupplyCap` | structural (`test/regression/R64SupplyCapCountsEarlierDeposits.t.sol`) |
+| V-C-51 | [new — Q93 / R65] `ratesConfig.baseInterestRate ≤ MAX_INTEREST_RATE_BPS` and `ratesConfig.maxAdaptiveRate ≤ MAX_INTEREST_RATE_BPS` from construction: the constructor reverts above the cap, as `_applyConfigChange` does | constructor, `_applyConfigChange` | trivial (`test_R65_CdpConstructor_RejectsARateAboveTheHardCap`) |
+| V-C-52 | [new — Q93 / R77] One interest payment pays the affiliates of a position cuts that sum to at most `interest × affiliateFeeMax`; row `i` receives `interest × fee_i × (time row i was the newest in the period) / (period)`; a row that was replaced before the period receives 0 | `forwardInterestRevenue` | arithmetic (`test_R77_ForwardInterest_AffiliatesPaidByTimeAffiliated`) |
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |

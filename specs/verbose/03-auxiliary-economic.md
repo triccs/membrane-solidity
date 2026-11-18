@@ -39,6 +39,12 @@ authority over the core:
 | `PointsSystem`    | epoch-budgeted MBRN emissions, split 3 ways, claimed pro-rata by value moved (§6) | yes    | none              |
 | `VolatilityTracker` (new, §6bis) | per-asset volatility ring buffer feeding PointsSystem's borrower predicate only | no | none |
 
+[R76 / R62, Q93 2026-11-18, owner 2026-11-15] `Governance` and `Staking`
+are NOT DEPLOYED: `script/DeployFullSystem.s.sol` creates neither, and its
+conformance gate requires `auction.stakingContract == 0`. The contracts stay
+in the repo and their sections below describe the code, not a deployed organ.
+MBRN minters at deploy are `PointsSystem` and `Vesting` only.
+
 Together they implement: who can change protocol parameters, who earns the
 revenue stream, who acquires MBRN, who gets a borrow discount, and who earns
 loyalty rewards. The credit core CALLS INTO this layer (read-only for
