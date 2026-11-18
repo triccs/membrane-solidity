@@ -1594,11 +1594,28 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit VotedSupplyCapApplied(denom, cap);
     }
 
-    /// @dev Upsert a supply cap for `denom` — new caps start with zeroed
-    ///      `current`/`debt_total`; existing caps update only the `cap` field.
+    /// @dev Upsert a supply cap for `denom`. An existing cap updates only the
+    ///      `cap` field.
+    ///      R64: a NEW entry starts from what is already there. An asset
+    ///      onboarded after launch has no entry until its first Disco cap vote
+    ///      lands, and collateral and debt can be booked before that. Both are
+    ///      tracked for every asset with or without an entry:
+    ///      `collateralRateAssurance[denom]` is written beside `current` at
+    ///      every site, and `totalBorrowedAgainstAsset[denom]` beside
+    ///      `debt_total`, each with the same amount. Starting a new entry at
+    ///      zero left everything booked before the vote out of the count for
+    ///      ever. For an asset with nothing booked yet both read zero, so the
+    ///      launch path (`registerSupplyCap` before any deposit) is unchanged.
     function _writeSupplyCap(bytes32 denom, uint256 cap) internal {
         if (supplyCapIndex[denom] == 0) {
-            supplyCaps.push(SupplyCap({asset_denom: denom, cap: cap, current: 0, debt_total: 0}));
+            supplyCaps.push(
+                SupplyCap({
+                    asset_denom: denom,
+                    cap: cap,
+                    current: collateralRateAssurance[denom],
+                    debt_total: totalBorrowedAgainstAsset[denom]
+                })
+            );
             supplyCapIndex[denom] = supplyCaps.length;
         } else {
             supplyCaps[supplyCapIndex[denom] - 1].cap = cap;
