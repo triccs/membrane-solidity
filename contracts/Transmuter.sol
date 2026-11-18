@@ -387,6 +387,39 @@ contract Transmuter is
     ///         For `JuniorToSenior` we encode junior=true (source side).
     mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256)))) public intentBudget;
 
+    /// @notice R25 — the ONE exit right a holder can have for a seat
+    ///         `(user, asset, junior)`. A junior seat is the `JuniorExit`
+    ///         kind, a senior seat the `SeniorOnboardingExit` kind.
+    /// @dev    Owner, 2026-11-15: "Every unstake/exit intent expires after 2
+    ///         days. The Transmuter exit budget with no expiry is a defect."
+    ///         Before this, `executeSwitch` ADDED the requested amount to
+    ///         `intentBudget`, which never expired and was never checked
+    ///         against a balance, so one request for any amount gave a
+    ///         standing instant exit for any shares that later reached the
+    ///         holder.
+    ///         Three rules now hold together (board Q86 part H):
+    ///         1. ONE LIVE RIGHT per seat. A request reverts while an earlier
+    ///            request is pending or an executed budget is unexpired.
+    ///         2. IT EXPIRES. The executed budget is spendable only until the
+    ///            request's own `expire_time`
+    ///            (`unlock_time + switching_execution_window`, 2 days at
+    ///            deploy).
+    ///         3. IT IS TIED TO THE SHARES. The right starts at the amount
+    ///            requested, which must not exceed the holder's balance, and
+    ///            is lowered to the balance whenever the balance falls. Shares
+    ///            that arrive later never raise it. So it covers only shares
+    ///            held without a break since the request.
+    struct ExitRight {
+        /// Pending request: the shares it may still cover. Zero once executed.
+        uint128 cap;
+        /// Executed budget: the last second it may be spent. Zero if none.
+        uint64 expireTime;
+        /// Pending request id in `switchingIntents`. Zero once executed.
+        uint64 intentId;
+    }
+
+    mapping(address => mapping(bytes32 => mapping(bool => ExitRight))) public exitRights;
+
     // =================================================================
     // Senior haircut ledger — BAD_DEBT_WATERFALL.md §5
     // =================================================================
@@ -781,6 +814,9 @@ contract Transmuter is
     error AffiliateFeeAboveCap();
     error RateHistoryTooSoon(uint256 secondsSince);
     error IntentNotCovered(bytes32 asset, bool junior, uint256 vtAmount);
+    /// @notice R25 — a request while the seat already has a pending request
+    ///         or an unexpired executed budget. Cancel, spend or wait first.
+    error ExitRightAlreadyLive(bytes32 asset, bool junior);
     error AffiliateFeeAboveAffCap();
     error TrancheUpdateUnsupported();
     /// @notice REMEDIATION (P-20): rejected because the supplied asset is not
@@ -1952,6 +1988,7 @@ contract Transmuter is
             }
         }
         userTranches[user][asset][junior] = userBal - vt;
+        _clampExitRight(user, asset, junior, userBal - vt);
         ts.vault_token_supply -= vt;
         ts.total_staked -= stake;
         totalTrancheStaked -= stake;
@@ -2635,6 +2672,7 @@ contract Transmuter is
         _requireIntentCovered(user, asset, junior, sharesBurned);
 
         userTranches[user][asset][junior] = userBal - sharesBurned;
+        _clampExitRight(user, asset, junior, userBal - sharesBurned);
         ts.vault_token_supply = supply - sharesBurned;
         ts.total_staked = staked - canonicalServed;
         totalTrancheStaked -= canonicalServed;
@@ -2998,6 +3036,7 @@ contract Transmuter is
         if (vtBurn > userBal) vtBurn = userBal; // defensive vs mirror drift
 
         userTranches[user][asset][junior] = userBal - vtBurn;
+        _clampExitRight(user, asset, junior, userBal - vtBurn);
         ts.vault_token_supply = supply - vtBurn;
         ts.total_staked = staked - drawn;
         totalTrancheStaked -= drawn;
@@ -3331,6 +3370,7 @@ contract Transmuter is
             revert RepayExceedsUserStake(cdtAmount, available);
         }
         userTranches[msg.sender][asset][junior] = userBal - sharesToBurn;
+        _clampExitRight(msg.sender, asset, junior, userBal - sharesToBurn);
         ts.vault_token_supply -= sharesToBurn;
         // Burn exactly `cdtAmount` of stake (not the share-back-converted
         // amount) so the rate is at least preserved. Any rounding remainder
@@ -3510,6 +3550,9 @@ contract Transmuter is
         uint256 fromBal = userTranches[fromUser][asset][junior];
         if (vtAmount > fromBal) revert InsufficientShares(vtAmount, fromBal);
         userTranches[fromUser][asset][junior] = fromBal - vtAmount;
+        // R25: the shares left `fromUser`, so its exit right no longer covers
+        // them. `toUser` gains shares and NO right: a right is not transferable.
+        _clampExitRight(fromUser, asset, junior, fromBal - vtAmount);
         userTranches[toUser][asset][junior] += vtAmount;
         // Authoritative mirror sync (post-touch, anchors fresh).
         if (sacrificeLedger != address(0)) {
@@ -3657,16 +3700,51 @@ contract Transmuter is
     // Switching-intent flow — Quint:1060-1278
     // =================================================================
 
-    /// @notice Open a switching intent. The caller is recorded as the user.
-    /// @dev    Audit T-4 / P-2 fix: the intent payload's vt_amount is now
-    ///         load-bearing on `executeSwitch`, which credits
-    ///         `intentBudget[user][kind][asset][junior] += vt_amount`.
-    ///         `exitVault` consumes the budget per entry.
+    /// @notice Open an exit request (`JuniorExit` or `SeniorOnboardingExit`).
+    ///         The caller is recorded as the user.
+    /// @dev    Audit T-4 / P-2: the payload's vt_amount is load-bearing.
+    ///         `executeSwitch` turns the request into a budget that
+    ///         `exitVault` consumes per entry.
+    ///         R25: at most one live right per seat, for at most the caller's
+    ///         balance, and the budget dies at the request's `expire_time`.
+    ///         See `ExitRight`.
     function requestSwitch(IntentKind kind, bytes calldata data) external nonReentrant returns (uint256 id) {
         // R40: a move is filed only through `requestTrancheUpdate`, which
         // validates it. A raw TrancheMove payload is refused here.
-        if (kind == IntentKind.TrancheMove) revert UnknownIntentKind();
+        // R25: `JuniorToSenior` and `RemoveAsset` are refused too. Nothing
+        // ever read the budget they credited, so they were dead kinds that
+        // banked an unbounded number for ever.
+        if (kind != IntentKind.JuniorExit && kind != IntentKind.SeniorOnboardingExit) revert UnknownIntentKind();
+
+        (bytes32 asset, uint256 vt, bool side) = _decodeIntentPayload(kind, data);
+        if (vt == 0) revert ZeroAmount();
+        // [R25 rule 3: file only against shares the caller holds now.]
+        uint256 bal = userTranches[msg.sender][asset][side];
+        if (vt > bal || vt > type(uint128).max) revert InsufficientShares(vt, bal);
+
+        // [R25 rule 1: one live right per seat.]
+        ExitRight storage r = exitRights[msg.sender][asset][side];
+        uint64 pending = r.intentId;
+        if (pending != 0) {
+            SwitchingIntent storage old = switchingIntents[pending];
+            if (old.user != address(0)) {
+                if (uint64(block.timestamp) <= old.expire_time) revert ExitRightAlreadyLive(asset, side);
+                // Expired and never pruned: retire it so it cannot execute later.
+                delete switchingIntents[pending];
+                delete userIntentIndex[msg.sender][pending];
+            }
+        }
+        if (r.expireTime != 0) {
+            if (
+                uint64(block.timestamp) <= r.expireTime && intentBudget[msg.sender][uint8(kind)][asset][side] != 0
+            ) revert ExitRightAlreadyLive(asset, side);
+            intentBudget[msg.sender][uint8(kind)][asset][side] = 0; // dead budget
+        }
+
         id = _fileIntent(kind, data);
+        r.cap = uint128(vt);
+        r.expireTime = 0;
+        r.intentId = uint64(id);
     }
 
     /// @dev Store a switching intent for `msg.sender` that unlocks after
@@ -3691,8 +3769,9 @@ contract Transmuter is
         emit SwitchRequested(id, msg.sender, kind, unlock);
     }
 
-    /// @notice Execute a ready intent. Credits `intentBudget` so a
-    ///         subsequent `exitVault` (or matched action) can consume it.
+    /// @notice Execute a ready intent. Sets `intentBudget` so a
+    ///         subsequent `exitVault` (or matched action) can consume it
+    ///         until the intent's `expire_time` (R25).
     ///         A `TrancheMove` intent instead applies the move now, and only
     ///         its owner may execute it (R40 fix).
     /// @dev    Audit T-4 / P-2 fix.
@@ -3720,8 +3799,19 @@ contract Transmuter is
             //          `JuniorToSenior`: source side is junior (we charge that
             //          side on exit). For `JuniorExit`: junior=true. For
             //          `SeniorOnboardingExit` and `RemoveAsset`: junior=false.]
-            (bytes32 asset, uint256 vtAmount, bool side) = _decodeIntentPayload(i.kind, i.data);
-            intentBudget[i.user][uint8(i.kind)][asset][side] += vtAmount;
+            // R25: the budget is SET to what the right still covers (the
+            //      amount requested, lowered by every fall of the balance
+            //      since), and it dies at this request's `expire_time`.
+            (bytes32 asset,, bool side) = _decodeIntentPayload(i.kind, i.data);
+            ExitRight storage r = exitRights[i.user][asset][side];
+            uint256 granted;
+            if (r.intentId == id) {
+                granted = r.cap;
+                r.cap = 0;
+                r.intentId = 0;
+                r.expireTime = i.expire_time;
+            }
+            intentBudget[i.user][uint8(i.kind)][asset][side] = granted;
         }
 
         emit SwitchExecuted(id, i.user, i.kind);
@@ -3733,7 +3823,34 @@ contract Transmuter is
         if (i.user != msg.sender) revert NotIntentOwner();
         delete switchingIntents[id];
         delete userIntentIndex[i.user][id];
+        _clearPendingExitRight(i, id);
         emit SwitchCancelled(id, i.user);
+    }
+
+    /// @dev R25 — a cancelled or pruned exit request frees its seat.
+    function _clearPendingExitRight(SwitchingIntent memory i, uint256 id) internal {
+        if (i.kind != IntentKind.JuniorExit && i.kind != IntentKind.SeniorOnboardingExit) return;
+        (bytes32 asset,, bool side) = _decodeIntentPayload(i.kind, i.data);
+        ExitRight storage r = exitRights[i.user][asset][side];
+        if (r.intentId == id) {
+            r.cap = 0;
+            r.intentId = 0;
+        }
+    }
+
+    /// @dev R25 rule 3 — called at EVERY site that lowers
+    ///      `userTranches[user][asset][junior]`, with the new balance. A right
+    ///      never covers more than the holder has held without a break since
+    ///      the request. One SLOAD when the seat has no right.
+    function _clampExitRight(address user, bytes32 asset, bool junior, uint256 newBal) internal {
+        ExitRight storage r = exitRights[user][asset][junior];
+        uint64 expireTime = r.expireTime;
+        if (r.intentId == 0 && expireTime == 0) return;
+        if (r.cap > newBal) r.cap = uint128(newBal);
+        if (expireTime != 0) {
+            uint8 k = uint8(junior ? IntentKind.JuniorExit : IntentKind.SeniorOnboardingExit);
+            if (intentBudget[user][k][asset][junior] > newBal) intentBudget[user][k][asset][junior] = newBal;
+        }
     }
 
     /// @notice Permissionless prune of an expired intent.
@@ -3747,6 +3864,7 @@ contract Transmuter is
         if (uint64(block.timestamp) <= i.expire_time) revert IntentNotReady();
         delete switchingIntents[id];
         delete userIntentIndex[i.user][id];
+        _clearPendingExitRight(i, id);
     }
 
     // =================================================================
@@ -4121,7 +4239,11 @@ contract Transmuter is
         }
 
         uint256 budget = intentBudget[user][uint8(kind)][asset][side];
-        if (budget < vtAmount) revert IntentNotCovered(asset, junior, vtAmount);
+        // R25 rule 2: an executed budget is spendable only until its
+        // request's `expire_time`.
+        if (budget < vtAmount || uint64(block.timestamp) > exitRights[user][asset][side].expireTime) {
+            revert IntentNotCovered(asset, junior, vtAmount);
+        }
         intentBudget[user][uint8(kind)][asset][side] = budget - vtAmount;
     }
 

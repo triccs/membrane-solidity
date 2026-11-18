@@ -738,16 +738,23 @@ contract TransmuterTest is Test {
     // Switching-intent flow
     // -----------------------------------------------------------------
 
-    function test_requestSwitch_assignsId() public {
-        bytes memory data = abi.encode(ASSET, uint256(100e18), ALICE);
+    /// @dev R25 (Q93): a request is filed only against shares the caller
+    ///      holds, with a decodable payload. These six tests used to file an
+    ///      empty payload from an account with no shares, which pinned the
+    ///      defect. ALICE now holds 100 junior shares first.
+    function _requestJuniorExit100() internal returns (uint256 id) {
+        _enter(ALICE, ASSET, true, 100e18);
         vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, data);
+        id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, abi.encode(ASSET, uint256(100e18), ALICE));
+    }
+
+    function test_requestSwitch_assignsId() public {
+        uint256 id = _requestJuniorExit100();
         assertEq(id, 1);
     }
 
     function test_executeSwitch_revertsBeforeUnlock() public {
-        vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, "");
+        uint256 id = _requestJuniorExit100();
         vm.expectRevert();
         tr.executeSwitch(id);
     }
@@ -758,9 +765,7 @@ contract TransmuterTest is Test {
     // gate (14d unlock + 2d execution window) is also enforced — happy
     // path warps to `unlock_time + 1` (inside the window).
     function test_executeSwitch_happy() public {
-        bytes memory data = abi.encode(ASSET, uint256(100e18), ALICE);
-        vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, data);
+        uint256 id = _requestJuniorExit100();
         vm.warp(block.timestamp + 14 days + 1);
         tr.executeSwitch(id);
         // Budget credited on the junior side for ALICE.
@@ -768,16 +773,14 @@ contract TransmuterTest is Test {
     }
 
     function test_executeSwitch_revertsAfterExpire() public {
-        vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, "");
+        uint256 id = _requestJuniorExit100();
         vm.warp(block.timestamp + 14 days + 3 days);
         vm.expectRevert();
         tr.executeSwitch(id);
     }
 
     function test_cancelSwitch_ownerOnly() public {
-        vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, "");
+        uint256 id = _requestJuniorExit100();
         vm.prank(BOB);
         vm.expectRevert();
         tr.cancelSwitch(id);
@@ -786,8 +789,7 @@ contract TransmuterTest is Test {
     }
 
     function test_pruneExpiredIntent() public {
-        vm.prank(ALICE);
-        uint256 id = tr.requestSwitch(Transmuter.IntentKind.JuniorExit, "");
+        uint256 id = _requestJuniorExit100();
         // Before expiry — reverts.
         vm.expectRevert();
         tr.pruneExpiredIntent(id);
