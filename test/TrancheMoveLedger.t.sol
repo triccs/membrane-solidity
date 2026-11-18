@@ -54,6 +54,9 @@ contract TrancheMoveLedgerFuzzTest is Test {
         tr = new Transmuter(OWNER, address(0xB0B), cfg, IERC20(address(cdt)), IERC20(address(paired)));
         mp = new MockPoints();
         led = new SacrificeLedger();
+        // Q89 merge: the curator line's Transmuter accepts a ledger only when
+        // the ledger is already bound to it, so the ledger is wired first.
+        led.initialize(address(tr), address(mp));
         vm.startPrank(OWNER);
         tr.setPointsSystem(address(mp));
         tr.setSacrificeLedger(address(led));
@@ -63,7 +66,6 @@ contract TrancheMoveLedgerFuzzTest is Test {
         }
         cdt.mint(REVDIST, 1e30);
         vm.stopPrank();
-        led.initialize(address(tr), address(mp));
     }
 
     function _enter(address u, bytes32 a, bool j, uint256 amt) internal {

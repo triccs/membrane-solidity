@@ -259,11 +259,32 @@ contract TransmuterNativeExitTest is Test {
         vm.stopPrank();
         uint256 escrowBefore = tr.seniorRefillEscrow();
 
-        _enter(BOB, 5e18, 95 * _onePaired(), 100e18);
-        uint256 bobShares = tr.userTranches(BOB, ASSET, false);
-        (uint256 supply, uint256 staked) = tr.trancheStates(ASSET, false);
+        // Q89 merge: the curator line had BOB enter the same senior tranche
+        // after the absorb wiped it. `master` (R40, owner ruling 2026-10-13)
+        // closes a wiped tranche to mints (`TrancheWiped`). BOB uses another
+        // asset's senior tranche. The property is unchanged: his native exit
+        // must not draw on the refill escrow that ALICE is owed.
+        bytes32 asset2 = bytes32("btc");
+        bytes32[] memory assets = new bytes32[](1);
+        bool[] memory junior = new bool[](1);
+        uint256[] memory amounts = new uint256[](1);
+        assets[0] = asset2;
+        amounts[0] = 100e18;
+        vm.startPrank(BOB);
+        cdt.approve(address(tr), 5e18);
+        paired.approve(address(tr), 95 * _onePaired());
+        tr.enterVault(BOB, 5e18, 95 * _onePaired(), assets, junior, amounts, bytes32(0));
+        vm.stopPrank();
+        uint256 bobShares = tr.userTranches(BOB, asset2, false);
+        (uint256 supply, uint256 staked) = tr.trancheStates(asset2, false);
         uint256 stake = (bobShares * staked) / supply;
-        (uint256 cdtOut, uint256 pairedOut) = _exit(BOB, bobShares, Transmuter.WithdrawAs.PROPORTIONAL);
+        amounts[0] = bobShares;
+        uint256 cdtOut = cdt.balanceOf(BOB);
+        uint256 pairedOut = paired.balanceOf(BOB);
+        vm.prank(BOB);
+        tr.exitVault(BOB, BOB, assets, junior, amounts, Transmuter.WithdrawAs.PROPORTIONAL);
+        cdtOut = cdt.balanceOf(BOB) - cdtOut;
+        pairedOut = paired.balanceOf(BOB) - pairedOut;
 
         assertEq(cdtOut + pairedOut * _scale(), stake);
         assertEq(tr.seniorRefillEscrow(), escrowBefore);

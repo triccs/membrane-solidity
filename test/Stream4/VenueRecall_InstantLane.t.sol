@@ -63,13 +63,16 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
 
     /// @dev The caller fee the ordinary Step-9 machinery owes for liquidating
     ///      `RECALL` of debt at the PRE-recall LTV (95%), instant-lane reference
-    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount, plus the
-    ///      fixture's 5% protocol liqFee (basefee is 0 in tests).
+    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount (basefee
+    ///      is 0 in tests).
+    ///      Q89 merge: `master` added the fixture's 5% protocol liqFee here.
+    ///      PR #35 (Q58) deleted the protocol fee, so
+    ///      `protoFee` is 0 and only the caller leg debits collateral.
     function _expectedFees() internal pure returns (uint256 callerFee, uint256 protoFee) {
         uint256 lPre = DEBT * 1e18 / COLLATERAL; // 95e16
         uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
         callerFee = RECALL * ramp / 1e18;
-        protoFee = RECALL * 5e16 / 1e18;
+        protoFee = 0;
     }
 
     function _remaining0() internal view returns (uint256) {
@@ -303,7 +306,7 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertLt(target, DEBT, "scenario: target < recall");
         uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
         uint256 callerFee = target * ramp / 1e18;
-        uint256 protoFee = target * 5e16 / 1e18;
+        uint256 protoFee = 0; // Q89 merge: the protocol liqFee is deleted (PR #35)
         assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "fee on the TARGET, not on the whole recall");
     }
 

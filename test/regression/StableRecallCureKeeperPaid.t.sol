@@ -22,6 +22,27 @@ import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
 import {deployCuratorVaultFactory} from "../mocks/MockDeploymentVaultProvenance.sol";
+import {CuratorBondEscrow} from "../../contracts/vaults/CuratorBondEscrow.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {DecimalNormalizer} from "../../contracts/lib/DecimalNormalizer.sol";
+
+/// @dev Q89 merge (2026-11-18): `CuratorVaultFactory` reads the paired-decimals
+///      identity (`pairedAssetDecimals`, `pairedScale`) from the registry's
+///      Transmuter. The curator line's `CS3MockTransmuter` does not have the
+///      two getters, so its own CS3 fixtures revert in `setUp` on the curator
+///      tip. This subclass adds them for THIS fixture only and returns what
+///      the real Transmuter returns. The shared double is left as it is.
+contract SrkMockTransmuter is CS3MockTransmuter {
+    constructor(IERC20 paired_, IERC20 cdt_, uint256 feeWad_) CS3MockTransmuter(paired_, cdt_, feeWad_) {}
+
+    function pairedAssetDecimals() public view returns (uint8) {
+        return IERC20Metadata(address(pairedAsset)).decimals();
+    }
+
+    function pairedScale() external view returns (uint256) {
+        return DecimalNormalizer.scale(pairedAssetDecimals());
+    }
+}
 
 /// @title  SCI-A3 RECALL-ONLY LANE, END TO END THROUGH `Cdp.liquidate`
 ///         (owner ruling 2026-09-17: the recall COMMITS, and "the Keeper needs
@@ -245,7 +266,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///      STEP 4b, Cdp.sol:2983-2989), so the only pointer a position can
     ///      hold is a listed, factory-canonical CuratorVault.
     function _buildContainmentChain() internal {
-        tm = new CS3MockTransmuter(IERC20(address(usdc)), IERC20(address(cdt)), FEE_WAD);
+        tm = new SrkMockTransmuter(IERC20(address(usdc)), IERC20(address(cdt)), FEE_WAD);
         extVenue = new MockExternalVenue(IERC20(address(usdc)));
         dvImpl = new DeploymentVault4626();
         // Q89 merge (2026-11-15): this fixture was copied on `master` from the
@@ -310,6 +331,9 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         cv.setCurator(CURATOR);
         cv.setIsAllocator(ALLOC, true);
         vm.stopPrank();
+        // Curator line: the named curator must accept the role.
+        vm.prank(CURATOR);
+        cv.acceptCurator();
 
         vm.prank(CURATOR);
         cv.submitCap(address(dvPaired), 1_000_000e18); // a raise ⇒ timelocked
@@ -330,6 +354,21 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         vm.prank(OWNER);
         cv.renounceOwnership();
         registry.list(address(cv));
+
+        // Curator line: an allocation into a paired vault needs the curator's
+        // bond and bridge for that AUM (`InsufficientPairedBond` otherwise).
+        {
+            CuratorBondEscrow bondEscrow = CuratorBondEscrow(cvFactory.bondEscrowOf(address(cv)));
+            uint256 bond = bondEscrow.requiredBondForAum(STAKE * 2);
+            uint256 bridge = bondEscrow.requiredBridgeForAum(STAKE * 2);
+            vm.prank(OWNER);
+            usdc.mint(CURATOR, bond + bridge);
+            vm.startPrank(CURATOR);
+            usdc.approve(address(bondEscrow), bond + bridge);
+            bondEscrow.contribute(bond);
+            bondEscrow.contributeBridge(bridge);
+            vm.stopPrank();
+        }
 
         assertTrue(registry.isListed(address(cv)), "fixture: the CV is coverage-eligible");
         assertEq(cv.liquidationEngine(), address(engine), "fixture: LE derived from the Cdp");
@@ -588,7 +627,9 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         // ================================================================
         (uint256 callerFee, uint256 protoFee) = _expectedFees(b.debt, COLLAT, DROP_PX, rRepaid);
         assertGt(callerFee, 0, "vacuity guard: the Euler ramp pays at 90.5% against a 90% line");
-        assertGt(protoFee, 0, "vacuity guard: the static 1% protocol leg is non-zero");
+        // Q89 merge: PR #35 deleted the protocol liqFee, so this leg is zero by
+        // design. The exact-delta assertions below still pin the caller leg.
+        assertEq(protoFee, 0, "the protocol liqFee is deleted: only the caller leg is paid");
 
         assertEq(a.keeperColl, callerFee, "KEEPER PAID: exactly the Step-9 caller fee, in collateral");
         assertEq(a.protoColl, protoFee, "protocol fee recipient paid exactly the static liqFee leg");

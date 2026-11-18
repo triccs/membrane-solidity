@@ -4233,19 +4233,20 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // unchanged; the switch now lands at `sw`, not at `start + 5`.
         vm.prank(ALICE);
         uint256 moveId = t.requestTrancheUpdate(ASSET, false, ASSET, true, 40e18);
-        uint256 sw = block.timestamp + 14 days;
+        // The fixture clock is `start`. Times are written as plain numbers:
+        // under via-IR a `block.timestamp` read after a `vm.warp` is not
+        // reliable inside one test body (see RealWiringFixture).
+        uint256 sw = start + 14 days;
         vm.warp(sw);
         vm.prank(ALICE);
         t.executeSwitch(moveId);
         _assertHistorySupply(t, led, ASSET, false);
         _assertHistorySupply(t, led, ASSET, true);
 
-        vm.warp(sw + 5);
-        assertEq(
-            led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp),
-            100e18 * (sw - start) + 60e18 * 5
-        );
-        assertEq(led.userShareSeconds(ALICE, ASSET, true, start, block.timestamp), 40e18 * 5);
+        uint256 end = start + 14 days + 5;
+        vm.warp(end);
+        assertEq(led.userShareSeconds(ALICE, ASSET, false, start, end), 100e18 * 14 days + 60e18 * 5);
+        assertEq(led.userShareSeconds(ALICE, ASSET, true, start, end), 40e18 * 5);
         (uint256 seniorNow,) = led.historyBalances(ALICE, ASSET, false);
         (uint256 juniorNow,) = led.historyBalances(ALICE, ASSET, true);
         assertEq(seniorNow, 60e18);
