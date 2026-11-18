@@ -201,7 +201,9 @@ contract DeployFullSystem is Script {
     uint256 internal constant BASE_INTEREST_RATE = 3e16;
     uint256 internal constant DEBT_CAP = 1_000_000_000e18;
     uint256 internal constant AFFILIATE_FEE_MAX = 1e16;
-    uint256 internal constant MAX_ADAPTIVE_RATE = 2e18;
+    /// @dev R65: 100 % a year, the code hard cap (`MAX_INTEREST_RATE_BPS`).
+    ///      Owner, 2026-11-15: "Maximum rate 100 %." It was 2e18.
+    uint256 internal constant MAX_ADAPTIVE_RATE = 1e18;
     uint256 internal constant BORROW_LIMIT_PCT = 1e17;
     uint256 internal constant LIQUIDATION_DELAY_S = 8 hours;
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
@@ -1751,6 +1753,16 @@ contract DeployFullSystem is Script {
             address(s.cdp.transmuterForPeg()) == address(s.transmuter),
             "DEPLOY: cdp.transmuterForPeg != transmuter -- every peg-debt borrow reverts TransmuterNotWired"
         );
+        // R65 — the seeded rate ceiling is inside the code hard cap. The Cdp
+        // constructor rejects a higher value; this pins the script constant
+        // so a later edit of it fails HERE with a readable reason.
+        {
+            (, uint256 maxAdaptiveRate,,) = s.cdp.ratesConfig();
+            require(
+                maxAdaptiveRate <= MembraneConstants.MAX_INTEREST_RATE_BPS,
+                "DEPLOY: cdp max adaptive rate above the 100% hard cap"
+            );
+        }
         (, address tmCdp,,,,,,,,,,,,) = s.transmuter.config();
         require(
             tmCdp == address(s.cdp),

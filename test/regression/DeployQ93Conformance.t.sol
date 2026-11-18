@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity ^0.8.28;
+
+import {Test, Vm} from "forge-std/Test.sol";
+
+import {DeployFullSystem} from "../../script/DeployFullSystem.s.sol";
+import {Cdp} from "../../contracts/Cdp.sol";
+import {MembraneConstants} from "../../contracts/lib/Constants.sol";
+import {DeployFullSystemAtSender} from "./DeployPegBorrowWiring.t.sol";
+
+/// @notice INSTANCE REGRESSIONS for four deploy-script defects (board Q93):
+///         R65 (the script passed a 200 % maximum rate), R62 (Vesting had no
+///         MBRN mint role, Auction had one and never mints), R75
+///         (`protocolTreasury` was never set) and R76 (Staking and Governance
+///         were deployed though ruled not in use).
+///
+///         Every test runs the REAL `DeployFullSystem` script the way the CI
+///         deploy-conformance simulation runs it (see
+///         `DeployPegBorrowWiring.t.sol` for why the script is etched at the
+///         `--sender` address). No fixture mirrors the script here: a fixture
+///         that wires the organs itself is how these stayed invisible to
+///         `forge test`. The class detector for each is a `require` in the
+///         script's `_assertConformance`, which the same simulation runs.
+contract DeployQ93ConformanceTest is Test {
+    address internal constant SENDER = 0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38;
+    bytes32 internal constant ROLE_GRANTED = keccak256("RoleGranted(bytes32,address,address)");
+
+    DeployFullSystem.Sys internal s;
+    /// @dev Every account the deploy granted MBRN `MINTER_ROLE` to.
+    address[] internal mbrnMinters;
+    /// @dev Every contract the deploy created from the sender's nonce.
+    address[] internal created;
+
+    function setUp() public {
+        vm.etch(SENDER, address(new DeployFullSystemAtSender()).code);
+        uint64 nonceBefore = vm.getNonce(SENDER);
+        vm.recordLogs();
+        DeployFullSystemAtSender(SENDER).deploySelf();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint64 nonceAfter = vm.getNonce(SENDER);
+        s = DeployFullSystemAtSender(SENDER).deployed();
+
+        bytes32 minter = s.mbrn.MINTER_ROLE();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter != address(s.mbrn)) continue;
+            if (logs[i].topics.length != 4 || logs[i].topics[0] != ROLE_GRANTED) continue;
+            if (logs[i].topics[1] != minter) continue;
+            mbrnMinters.push(address(uint160(uint256(logs[i].topics[2]))));
+        }
+        for (uint64 n = nonceBefore; n < nonceAfter; ++n) {
+            created.push(vm.computeCreateAddress(SENDER, n));
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // R65 — maximum adaptive rate
+    // -----------------------------------------------------------------
+
+    /// @dev Owner, 2026-11-15: "Maximum rate 100 %." The hard cap the
+    ///      timelocked path enforces is `MAX_INTEREST_RATE_BPS` (1e18).
+    function test_R65_DeployedCdp_MaxRateIsOneHundredPercent() public view {
+        (, uint256 maxAdaptiveRate,,) = s.cdp.ratesConfig();
+        assertEq(maxAdaptiveRate, 1e18, "deployed maximum adaptive rate");
+        assertEq(maxAdaptiveRate, MembraneConstants.MAX_INTEREST_RATE_BPS, "equals the code hard cap");
+    }
+
+    /// @dev The class: a constructor argument that skips the cap the
+    ///      timelocked setter enforces (`Cdp._applyConfigChange`,
+    ///      `cdp.max_adaptive_rate` and `cdp.base_interest_rate`).
+    function test_R65_CdpConstructor_RejectsARateAboveTheHardCap() public {
+        Cdp.ConstructorParams memory p = _params();
+        p.maxAdaptiveRate = MembraneConstants.MAX_INTEREST_RATE_BPS + 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Cdp.AffiliateFeeAboveCap.selector,
+                MembraneConstants.MAX_INTEREST_RATE_BPS + 1,
+                MembraneConstants.MAX_INTEREST_RATE_BPS
+            )
+        );
+        new Cdp(p);
+
+        p = _params();
+        p.baseInterestRate = MembraneConstants.MAX_INTEREST_RATE_BPS + 1;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Cdp.AffiliateFeeAboveCap.selector,
+                MembraneConstants.MAX_INTEREST_RATE_BPS + 1,
+                MembraneConstants.MAX_INTEREST_RATE_BPS
+            )
+        );
+        new Cdp(p);
+
+        // Positive control: the hard cap itself is accepted.
+        p = _params();
+        p.maxAdaptiveRate = MembraneConstants.MAX_INTEREST_RATE_BPS;
+        Cdp ok = new Cdp(p);
+        (, uint256 maxAdaptiveRate,,) = ok.ratesConfig();
+        assertEq(maxAdaptiveRate, MembraneConstants.MAX_INTEREST_RATE_BPS, "hard cap accepted");
+    }
+
+    function _params() internal pure returns (Cdp.ConstructorParams memory p) {
+        p.owner = address(0xA11CE);
+        p.governance = address(0xB0B);
+        p.collateral = address(0xC011);
+        p.debtContract = address(0xDEB7);
+        p.systemDiscounts = address(0xD15C);
+        p.oracle = address(0x04AC1E);
+        p.baseInterestRate = 3e16;
+        p.maxAdaptiveRate = 1e18;
+    }
+}

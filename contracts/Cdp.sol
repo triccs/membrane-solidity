@@ -1202,6 +1202,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         liquidationStatLimit = p.liquidationStatLimit;
         currentPositionId = 1;
 
+        // R65: the constructor enforces the same hard cap as the timelocked
+        // path (`_applyConfigChange`, `cdp.base_interest_rate` and
+        // `cdp.max_adaptive_rate`), with the same error. Before this a deploy
+        // script could seed a maximum rate that no later change could set.
+        if (p.baseInterestRate > MembraneConstants.MAX_INTEREST_RATE_BPS) {
+            revert AffiliateFeeAboveCap(p.baseInterestRate, MembraneConstants.MAX_INTEREST_RATE_BPS);
+        }
+        if (p.maxAdaptiveRate > MembraneConstants.MAX_INTEREST_RATE_BPS) {
+            revert AffiliateFeeAboveCap(p.maxAdaptiveRate, MembraneConstants.MAX_INTEREST_RATE_BPS);
+        }
+
         // [Class D] Seed the rate-engine config. The constructor params
         // give sensible defaults; runtime tuning runs through the
         // timelocked `_applyConfigChange` paths below.
