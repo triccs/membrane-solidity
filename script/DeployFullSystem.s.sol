@@ -192,6 +192,11 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 // J. RE-RUN THE GATE — after any wiring change, re-run the deploy sim; the
 //    _assertConformance() block + CI `Deploy conformance (sim)` step must stay
 //    green.
+//
+// K. PROTOCOL TREASURY — set PROTOCOL_TREASURY env to the account that receives
+//    an unsold frozen custody clone (`Cdp.routeFrozenToBadDebt`). It can claim
+//    the clone's tokens if the issuer lifts the freeze. The script default is a
+//    placeholder. The slot cannot be changed after the owner renounces (R75).
 // ===========================================================================
 contract DeployFullSystem is Script {
     uint256 internal constant DECIMAL = 1e18;
@@ -1075,6 +1080,19 @@ contract DeployFullSystem is Script {
         // frozen position would have no write-off path at all.
         s.auction.setCdpBlacklistExtraction(address(s.cdp));
 
+        // R75 — the recipient of an unsold frozen custody clone.
+        // `Cdp.routeFrozenToBadDebt` detaches the clone to `protocolTreasury`,
+        // or to `owner` when that is unset. After the owner renounces, `owner`
+        // is zero and `PositionCustody.detach` reverts on zero, so a frozen
+        // position that no auction sold could never be written off. The
+        // setter is `onlyOwner`, so it must be called HERE.
+        // The recipient claims the clone's tokens with `PositionCustody.claim`
+        // if the issuer ever lifts the freeze, so it must be an account that
+        // can send a transaction. PROTOCOL_TREASURY selects it. The default is
+        // a representative non-zero address for the simulation, like FOUNDER.
+        // Set the REAL address before mainnet (checklist item K).
+        s.cdp.setProtocolTreasury(vm.envOr("PROTOCOL_TREASURY", address(0x7EA5)));
+
         // NOTE — no per-denom custody call here, and none is needed any more.
         // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
         // depositors or curators to flag an asset as blacklistable, and they
@@ -1568,6 +1586,11 @@ contract DeployFullSystem is Script {
         require(
             s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
             "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
+        );
+        // R75 — unset, the frozen write-off path reverts after renounce.
+        require(
+            s.cdp.protocolTreasury() != address(0),
+            "DEPLOY: cdp.protocolTreasury unset -- routeFrozenToBadDebt reverts ZeroAddress after renounce"
         );
         // The clone factory/recycler on Collateral. Unwired, the CDP silently
         // falls back to local minting and never recycles, so every closed or

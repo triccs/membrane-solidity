@@ -145,4 +145,23 @@ contract DeployQ93ConformanceTest is Test {
         assertTrue(s.mbrn.hasRole(s.mbrn.MINTER_ROLE(), address(s.vesting)), "vesting mints MBRN");
         assertTrue(s.mbrn.hasRole(s.mbrn.MINTER_ROLE(), address(s.points)), "points mints MBRN");
     }
+
+    // -----------------------------------------------------------------
+    // R75 — protocol treasury
+    // -----------------------------------------------------------------
+
+    /// @dev `Cdp.routeFrozenToBadDebt` hands an unsold frozen custody clone to
+    ///      `protocolTreasury`, or to `owner` when that is unset. After the
+    ///      owner renounces, `owner` is zero and `PositionCustody.detach`
+    ///      reverts on zero, so the position could never be written off.
+    ///      `setProtocolTreasury` is `onlyOwner`: it must be set at deploy.
+    function test_R75_DeployedCdp_HasAProtocolTreasury_AndKeepsItAfterRenounce() public {
+        address treasury = s.cdp.protocolTreasury();
+        assertTrue(treasury != address(0), "deploy set the protocol treasury");
+
+        vm.prank(SENDER);
+        s.cdp.renounceOwnership();
+        assertEq(s.cdp.owner(), address(0), "owner renounced");
+        assertEq(s.cdp.protocolTreasury(), treasury, "treasury survives the renounce");
+    }
 }
