@@ -766,6 +766,104 @@ contract CuratorPhiIntegrationTest is Test {
         assertEq(registry.avoidanceRate(), unchangedAvoidance);
     }
 
+    /// @notice Q88-T16 (owner, 2026-11-13 and 2026-11-15: cap the unpaid
+    ///         failed-recall charge; "do not charge a curator for something it
+    ///         cannot learn to avoid"). While `owedPhi > 0` a new failed
+    ///         recall brings NO new charge. The rank still moves to the
+    ///         avoidance rate. After `repayPhi` clears the debt, a new failure
+    ///         charges again.
+    /// @dev    REAL stack: every incident is a real failed
+    ///         `Transmuter.redeemTrancheShares` through the RedemptionEngine.
+    ///         The bond is refilled before the second failure, so the second
+    ///         charge COULD be paid in cash. That is what makes this bite: on
+    ///         the pre-fix code the second failure takes the refilled bond.
+    ///         N10 direction: lenders want the charge taken (it is their
+    ///         revenue), the curator wants none. The rule is one open incident
+    ///         at a time, so both a second charge while unpaid and a missing
+    ///         charge after repayment are failures. Each is asserted on the
+    ///         escrow and on the paired reserve.
+    function test_Q88T16_NoNewPhiChargeWhileOwedPhiIsUnpaid_ThenChargesAgainAfterRepay() public {
+        stdstore.target(address(transmuter)).sig(transmuter.redeemedOf.selector).with_key(address(lowVault))
+            .checked_write(6e18);
+        vm.prank(address(transmuter));
+        registry.syncRedemptionExposure(address(lowVault), 4e18);
+        lowVenue.lend(LOW_AUM / PAIRED_SCALE);
+
+        // The loss debit below frees 18,000 native that the first recall can
+        // serve, so the lender's shares fall a little. Later recalls ask less.
+        uint256 LATER_REDEEM = 4e18;
+
+        // Leave 7,000 of the 25,000 bond, so the first incident is underfunded.
+        uint256 firstPaid = 7000;
+        uint256 owed = EXACT_PHI_NATIVE - firstPaid;
+        vm.prank(address(lowVault));
+        registry.debitPairedBondForLoss(address(lowVault), keccak256("q88-t16-loss"), owed, 1);
+
+        // Incident 1: charge 25,000, paid 7,000, owed 18,000.
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, REDEEM_CANONICAL, LENDER, 0, 1);
+        assertEq(registry.owedPhi(address(lowVault)), owed, "incident 1 leaves the unpaid part as debt");
+        assertEq(transmuter.unallocatedPairedRevenue(), firstPaid, "incident 1 paid what the bond held");
+        assertEq(lowEscrow.totalBonded(), 0, "incident 1 emptied the bond");
+        uint64 firstDeadline = registry.phiLockUntil(address(lowVault));
+
+        // The curator refills the bond. The debt stays unpaid.
+        paired.mint(CURATOR, EXACT_PHI_NATIVE);
+        vm.startPrank(CURATOR);
+        paired.approve(address(lowEscrow), EXACT_PHI_NATIVE);
+        lowEscrow.contribute(EXACT_PHI_NATIVE);
+        vm.stopPrank();
+        assertEq(lowEscrow.totalBonded(), EXACT_PHI_NATIVE, "bond refilled");
+
+        // Incident 2, after the 12-hour lock: a real failed recall again.
+        vm.warp(firstDeadline);
+        registry.checkpointVaultRate(address(lowVault), 1);
+        assertEq(registry.phiRankRate(address(lowVault)), 0, "rank released at the deadline");
+        _resetRedemptionCursor();
+        uint256 escrowPairedBefore = paired.balanceOf(address(lowEscrow));
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, LATER_REDEEM, LENDER, 0, 1);
+
+        assertEq(registry.owedPhi(address(lowVault)), owed, "no new debt while the first is unpaid");
+        assertEq(lowEscrow.totalBonded(), EXACT_PHI_NATIVE, "the refilled bond is not charged");
+        assertEq(paired.balanceOf(address(lowEscrow)), escrowPairedBefore, "no token left the escrow");
+        assertEq(transmuter.unallocatedPairedRevenue(), firstPaid, "no new charge reached the reserve");
+        assertEq(
+            registry.phiRankRate(address(lowVault)), registry.avoidanceRate(), "the rank still moves to avoidance"
+        );
+        uint64 secondDeadline = registry.phiLockUntil(address(lowVault));
+        assertEq(secondDeadline, uint64(block.timestamp + 12 hours), "the incident still latches the 12-hour lock");
+
+        // The debt is repaid. Anyone may pay it.
+        paired.mint(PHI_PAYER, owed);
+        vm.startPrank(PHI_PAYER);
+        paired.approve(address(registry), owed);
+        registry.repayPhi(address(lowVault), owed);
+        vm.stopPrank();
+        assertEq(registry.owedPhi(address(lowVault)), 0, "debt cleared");
+        assertEq(transmuter.unallocatedPairedRevenue(), EXACT_PHI_NATIVE, "the repayment reached the reserve");
+
+        // Incident 3: charged in full again, from the bond.
+        vm.warp(secondDeadline);
+        registry.checkpointVaultRate(address(lowVault), 1);
+        _resetRedemptionCursor();
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, LATER_REDEEM, LENDER, 0, 1);
+
+        assertEq(registry.owedPhi(address(lowVault)), 0, "incident 3 was paid in full");
+        assertEq(lowEscrow.totalBonded(), 0, "incident 3 took the bond");
+        assertEq(
+            transmuter.unallocatedPairedRevenue(), 2 * EXACT_PHI_NATIVE, "a new failure charges again after repayment"
+        );
+    }
+
+    /// @dev Start the engine's bounded walk at the low-rate vault again, as
+    ///      `test_OnlyActualPostDeadlineFailedRedemptionChargesANewIncidentOnRealStack` does.
+    function _resetRedemptionCursor() internal {
+        stdstore.target(address(redemptionEngine)).sig(redemptionEngine.cursorBucket.selector).checked_write(uint256(0));
+        stdstore.target(address(redemptionEngine)).sig(redemptionEngine.cursorIndex.selector).checked_write(uint256(0));
+    }
+
     function test_ScanFreeCheckpointRetainsPublishedK1UntilCompletedRefresh() public {
         vm.clearMockedCalls();
         paired.mint(address(lowVenue), 1e6);
