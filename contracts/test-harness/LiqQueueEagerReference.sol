@@ -158,8 +158,19 @@ interface ILqVirtualDepthRef {
         uint256 escrowedTotal,
         uint256 cdtBudget,
         uint256 potBudget,
-        uint256 phyBudget
-    ) external returns (uint256 consume, uint256 nPart, uint256 vFilled, uint256 pFilled, uint256 vRequested);
+        uint256 phyBudget,
+        uint256 work
+    )
+        external
+        returns (
+            uint256 consume,
+            uint256 nPart,
+            uint256 vFilled,
+            uint256 pFilled,
+            uint256 vRequested,
+            uint256 used,
+            bool more
+        );
 
     /// @notice Attribute a filled slot's collateral back to the depositors that
     ///         funded it, at the same collateral-per-CDT rate the escrowed bids
@@ -2465,8 +2476,11 @@ contract LiqQueueEagerReference is MembraneAccessControl, ReentrancyGuardTransie
             f.nPart = f.consume;
             return f;
         }
-        (f.consume, f.nPart, f.vFilled, f.pFilled, f.vRequested) =
-            lqRegistry.legConsume(asset, p, f.slotTotal, cdtBudget, vw.potBudget, vw.phyBudget);
+        // Q89: the registry's `legConsume` takes a work allowance since PR #37.
+        // The eager reference has no work cap, so it passes the maximum and
+        // ignores the two work outputs.
+        (f.consume, f.nPart, f.vFilled, f.pFilled, f.vRequested,,) =
+            lqRegistry.legConsume(asset, p, f.slotTotal, cdtBudget, vw.potBudget, vw.phyBudget, type(uint256).max);
         // `filled <= granted <= depth <= that leg's global budget`, so neither
         // subtraction can underflow.
         vw.potBudget -= f.vFilled;

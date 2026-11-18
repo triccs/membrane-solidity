@@ -106,9 +106,6 @@
     "ICdpForRouter": [
       "Cdp"
     ],
-    "ICdpLiquidationController": [
-      "Cdp"
-    ],
     "ICdpLiquidationEngine": [
       "Cdp"
     ],
@@ -388,9 +385,6 @@
       "Auction"
     ],
     "IRedemptionEngine": [
-      "RedemptionEngine"
-    ],
-    "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
     "IRedemptionShortfallView": [
