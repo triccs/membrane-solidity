@@ -790,18 +790,22 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     }
 
     /// @notice Credit allocator-measured principal to a listed vault's AUM.
-    /// @dev The write is capped by the vault's live bond-backed AUM capacity.
+    /// @dev The write is capped by the vault's live bond-backed AUM capacity
+    ///      (`aumCap`), for every vault. A paired vault must also have its
+    ///      paired escrow cover the new AUM.
     function creditAum(address vault, uint256 amount) external {
         if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
         if (amount == 0) revert ZeroAmount();
         _checkpointAprAllowance(vault);
         uint256 next = trackedAum[vault] + amount;
+        // R59 (owner, 2026-11-13: "the bond should be the same for all
+        // vaults"): the CDT registry bond caps EVERY vault. A paired vault
+        // used to check only its paired escrow and skip this cap.
+        uint256 cap = aumCap(vault);
+        if (next > cap) revert AumExceedsCap(next, cap);
         if (_phiVault[vault]) {
             ICuratorBondEscrow(_requireCanonicalBondEscrow(vault)).enforceCoverage(next, redemptionExposure[vault]);
-        } else {
-            uint256 cap = aumCap(vault);
-            if (next > cap) revert AumExceedsCap(next, cap);
         }
         trackedInflow[vault] += amount;
         _writeTrackedAum(vault, next);

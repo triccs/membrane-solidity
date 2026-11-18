@@ -864,6 +864,63 @@ contract CuratorPhiIntegrationTest is Test {
         stdstore.target(address(redemptionEngine)).sig(redemptionEngine.cursorIndex.selector).checked_write(uint256(0));
     }
 
+    /// @notice R59 (owner, 2026-11-13: "the bond should be the same for all
+    ///         vaults"; USDC-paired vaults carry the CDT registry bond). A
+    ///         paired vault's AUM is capped by `aumCap` — the bond-free base
+    ///         plus what its CDT bond backs — like every other vault. Its
+    ///         paired escrow (phi bond and bridge) is checked as well.
+    /// @dev    REAL Registry, Allocator, CuratorVault and CuratorBondEscrow.
+    ///         The paired escrow is funded for far more than the allocation,
+    ///         so the only thing that can stop the credit is the CDT bond cap.
+    ///         N10 direction: a curator wants AUM above what its bond backs
+    ///         (free capacity, no skin). A cap that also blocked AUM the bond
+    ///         DOES back would be the opposite error. Both sides are run.
+    function test_R59_PairedVaultAumIsCappedByTheCdtRegistryBond() public {
+        address vault = address(anchorVault);
+        uint256 cap = registry.aumCap(vault);
+        assertEq(cap, registry.BASE_CAP(), "no CDT bond posted: the cap is the bond-free base");
+        assertEq(registry.bondOf(vault), 0, "no CDT bond posted");
+
+        // The paired escrow covers 200,000 of AUM. It is not the binding check.
+        _fundCoverage(anchorEscrow, 200_000e18);
+
+        // Up to the cap: admitted.
+        uint256 toCap = cap - registry.trackedAum(vault);
+        _allocate(ANCHOR_DEPOSITOR, anchorVault, 2, toCap / PAIRED_SCALE);
+        assertEq(registry.trackedAum(vault), cap, "AUM filled to the bond-free base");
+
+        // Past the cap with no CDT bond: refused, and no token moves.
+        uint256 extra = 1_000e18;
+        uint256 extraNative = extra / PAIRED_SCALE;
+        paired.mint(ANCHOR_DEPOSITOR, extraNative);
+        uint256 depositorBefore = paired.balanceOf(ANCHOR_DEPOSITOR);
+        uint256 vaultBefore = paired.balanceOf(vault);
+        vm.startPrank(ANCHOR_DEPOSITOR);
+        paired.approve(address(allocator), extraNative);
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, cap + extra, cap));
+        allocator.allocate(2, vault, extraNative);
+        vm.stopPrank();
+        assertEq(paired.balanceOf(ANCHOR_DEPOSITOR), depositorBefore, "the depositor kept the paired asset");
+        assertEq(paired.balanceOf(vault), vaultBefore, "the vault received nothing");
+        assertEq(registry.trackedAum(vault), cap, "AUM unchanged");
+
+        // The CDT bond for the extra capacity, at the vault's place on the curve.
+        uint256 curve = registry.bondCurveWad(registry.rampOf(vault));
+        uint256 bond = (extra * curve) / 1e18 + 1;
+        cdt.mint(CURATOR, bond);
+        vm.startPrank(CURATOR);
+        cdt.approve(address(registry), bond);
+        registry.postBond(vault, bond);
+        vm.stopPrank();
+        assertGe(registry.aumCap(vault), cap + extra, "the CDT bond backs the extra capacity");
+
+        // The same allocation is now admitted.
+        vm.prank(ANCHOR_DEPOSITOR);
+        allocator.allocate(2, vault, extraNative);
+        assertEq(registry.trackedAum(vault), cap + extra, "AUM credited once the bond backs it");
+        assertEq(depositorBefore - paired.balanceOf(ANCHOR_DEPOSITOR), extraNative, "the depositor paid");
+    }
+
     function test_ScanFreeCheckpointRetainsPublishedK1UntilCompletedRefresh() public {
         vm.clearMockedCalls();
         paired.mint(address(lowVenue), 1e6);
