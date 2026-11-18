@@ -426,6 +426,12 @@ position transfer (FG-25), rate takers (FG-26) and pay-as-bid asks per rung (FG-
 owner approval (decisions D12 to D17). 48 two-sided tests; twelve mutants of the new
 predicates each fail at least one test.
 
+**Revision 6 (2026-11-17, board Q91).** The register now holds FG-1 … FG-30. Owner ruling of
+2026-11-17: no fixed-rate draw while the stress gate is open (FG-28). The fixed-rate router with
+its two rate-leg modes (FG-29) and the draw floor under the house rule (FG-30) await owner
+approval (decisions D18 to D20). No Solidity was edited: the predicates of FG-28 to FG-30 are
+named in the register and not written, so the test count is unchanged.
+
 ## Open spec questions
 
 See `OPEN_QUESTIONS.md` for unresolved design decisions that gate certain invariants:
