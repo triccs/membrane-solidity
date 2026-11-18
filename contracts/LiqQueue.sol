@@ -523,6 +523,13 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         ///         `ordinary = cdtConsumed - virtFilled - phyFilled`.
         uint256 virtFilled;
         uint256 phyFilled;
+        /// @notice The two bounds of a PLAN (`_reach`): the collateral value
+        ///         the fill may cost, and the work allowance. Carried in the
+        ///         struct, not as arguments, so the fill path and the preview
+        ///         share ONE compiled copy of the plan. (As literal arguments
+        ///         the optimizer cloned `_reach` for `liquidate`'s constants.)
+        uint256 capGross;
+        uint256 capWork;
     }
 
     /// @notice HP-50 — per-slot split of one liquidation across the THREE
@@ -1067,6 +1074,15 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     function _move(uint8 op, uint256 a, uint256 b, uint256 c) internal {
         escrow.move(op, a, b, c);
     }
+
+    /// @dev 1e18, read as an IMMUTABLE and not written as a literal, in the
+    ///      three price conversions of the plan and the walk (`_reachSlot`,
+    ///      `_walkSlot`). EIP-170 (Q93): for a call with a literal argument the
+    ///      optimizer emits a specialised copy of the callee, and the 512-bit
+    ///      `mulDiv` is large. With the literal there were three copies of it
+    ///      in the runtime code. With this there is one. The value and every
+    ///      result are identical.
+    uint256 private immutable _WAD = 1e18;
 
     /// @dev `LiquidationEscrow.OP_*`. Duplicated as plain literals rather than
     ///      read across the wire — they are part of the frozen ABI between the
@@ -1763,7 +1779,9 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             plan.active = vw.active;
             plan.potBudget = vw.potBudget;
             plan.phyBudget = vw.phyBudget;
-            (wantTotal, gross,,) = _reach(asset, maxAmount, type(uint256).max, WALK_WORK_BUDGET, plan);
+            plan.capGross = type(uint256).max;
+            plan.capWork = WALK_WORK_BUDGET;
+            (wantTotal, gross,,) = _reach(asset, maxAmount, plan);
         }
         vw.sent = sentAmount;
         vw.gross = gross;
@@ -2121,16 +2139,21 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
     {
         if (!queues[asset].exists) revert UnknownQueue(asset);
-        return _reach(asset, maxAmount, maxGross, work, _walk());
+        _VirtualWalk memory vw = _walk();
+        vw.capGross = maxGross;
+        vw.capWork = work;
+        return _reach(asset, maxAmount, vw);
     }
 
     /// @dev The plan `liquidate` executes: same slots, same order, same work.
     ///      `vw` is consumed (its budgets are spent down) — pass a copy.
-    function _reach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work, _VirtualWalk memory vw)
+    function _reach(bytes32 asset, uint256 maxAmount, _VirtualWalk memory vw)
         internal
         view
         returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
     {
+        uint256 maxGross = vw.capGross;
+        uint256 work = vw.capWork;
         uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
         for (
             uint256 m = (activeTierMask[asset] | legM) & _rangeMask(queues[asset].maxPremium);
@@ -2173,11 +2196,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         c = all < capCdt ? all : capCdt;
         // H6: this slot's bids pay `1 - premium` per unit of collateral value.
         uint256 k = 1e18 - premiumOf(p);
-        g = OZMath.mulDiv(c, 1e18, k);
+        g = OZMath.mulDiv(c, _WAD, k);
         if (g > capGross) {
             // The position's collateral runs out inside this slot.
             g = capGross;
-            c = OZMath.mulDiv(g, k, 1e18);
+            c = OZMath.mulDiv(g, k, _WAD);
             stop = 0;
         }
         // The two global budgets fall by each leg's pro-rata share.
@@ -2928,7 +2951,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         // left. Within the slot the P/S attribution below is unchanged: every
         // capital source in a slot gets the same price.
         slotCollateral =
-            OZMath.mulDiv(vw.sent, OZMath.mulDiv(consume, 1e18, 1e18 - premiumOf(p)), vw.gross);
+            OZMath.mulDiv(vw.sent, OZMath.mulDiv(consume, _WAD, 1e18 - premiumOf(p)), vw.gross);
         if (slotCollateral > vw.sent - vw.allocated) slotCollateral = vw.sent - vw.allocated;
 
         // [The slot's collateral splits at the SAME rate the CDT did —
@@ -3133,7 +3156,10 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         }
         list.pop();
         delete bidIndex[asset][bidId];
-        // R1: whichever list was popped may have just emptied.
-        _syncTierBitAfterPop(asset, premium, waiting);
+        // R1: whichever list was popped may have just emptied. Two literal
+        // calls: with a variable flag the optimizer kept a third, generic copy
+        // of the helper beside the two it specialises for `true` and `false`.
+        if (waiting) _syncTierBitAfterPop(asset, premium, true);
+        else _syncTierBitAfterPop(asset, premium, false);
     }
 }

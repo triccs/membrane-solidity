@@ -25,6 +25,25 @@
 # and LiqQueue now sits at 21,203 B with 3,373 B of STRUCTURAL headroom that no
 # optimizer decision can take away. The gate below is what keeps it that way.
 #
+# HISTORY (2026-11-18, Q93): the canonical merge (Q89) put the Q68 grid, work
+# cap and pay-as-bid plan on top of the D15 queue and LiqQueue reached 25,770 B,
+# 1,194 B OVER the limit. It is 24,130 B now (446 B of headroom), with no ABI
+# and no behaviour change. Three code-shape changes did it, and all three work
+# by NOT giving the optimizer a literal argument to specialise a helper on:
+#   - the plan bounds of `_reach` travel in the `_VirtualWalk` struct, so
+#     `liquidate` and `liquidationReach` share one compiled copy of the plan;
+#   - `_removeBid` calls `_syncTierBitAfterPop` with literal flags, which drops
+#     the generic third copy of that helper;
+#   - 1e18 is read from an immutable in three `mulDiv` calls, which drops two
+#     specialised copies of the 512-bit `mulDiv`.
+# BE HONEST ABOUT WHAT THIS IS: unlike the 2026-07-25 move, this headroom is
+# optimizer-shaped, not structural. solc is pinned (0.8.28) and this gate
+# fails on any growth, so a compiler change cannot erode it SILENTLY. The
+# structural option that remains is to move the registry pass-through views
+# (`virtualBidSupply`, `physicalBidSupply`, `virtualDepthAt`, `virtualBidCount`,
+# `legDepthOf`, `biddingPrincipal`, `biddingEscrowTotal`: about 1,100 B) to a
+# lens. That changes the queue's ABI, so it was not done here.
+#
 # Usage:
 #   scripts/check-sizes.sh                  # gate (CI)
 #   scripts/check-sizes.sh --update         # rewrite the baseline from current
