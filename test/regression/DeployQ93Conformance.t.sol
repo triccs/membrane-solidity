@@ -165,6 +165,25 @@ contract DeployQ93ConformanceTest is Test {
         assertEq(s.cdp.protocolTreasury(), treasury, "treasury survives the renounce");
     }
 
+    /// @dev The class: a recipient that is permanent after renounce and has
+    ///      a simulation default. On chain id 1 the gate refuses each default.
+    function test_R75_MainnetGate_RefusesThePlaceholderFounderAndTreasury() public {
+        RecipientGateHarness h = new RecipientGateHarness();
+        address real = address(0xBEEF);
+        // The deploy under test used the defaults, so these are the live placeholders.
+        address simFounder = s.vesting.founder();
+        address simTreasury = s.cdp.protocolTreasury();
+        assertEq(simFounder, h.simFounder(), "sim founder is the default");
+        assertEq(simTreasury, h.simTreasury(), "sim treasury is the default");
+
+        h.gate(31337, simFounder, simTreasury); // sims keep the defaults
+        h.gate(1, real, real);
+        vm.expectRevert(bytes("DEPLOY: FOUNDER env unset -- founder is the simulation placeholder"));
+        h.gate(1, simFounder, real);
+        vm.expectRevert(bytes("DEPLOY: PROTOCOL_TREASURY env unset -- treasury is the simulation placeholder"));
+        h.gate(1, real, simTreasury);
+    }
+
     // -----------------------------------------------------------------
     // R76 — Staking and Governance are not in use
     // -----------------------------------------------------------------
@@ -197,5 +216,20 @@ contract DeployQ93ConformanceTest is Test {
             (bool okS, bytes memory retS) = a.staticcall(abi.encodeWithSignature("stakingTotals()"));
             assertFalse(okS && retS.length >= 32, "a Staking contract was deployed");
         }
+    }
+}
+
+/// @dev Exposes the script's mainnet recipient gate.
+contract RecipientGateHarness is DeployFullSystem {
+    function gate(uint256 chainId, address founder, address treasury) external pure {
+        _requireRealRecipients(chainId, founder, treasury);
+    }
+
+    function simFounder() external pure returns (address) {
+        return SIM_FOUNDER;
+    }
+
+    function simTreasury() external pure returns (address) {
+        return SIM_TREASURY;
     }
 }

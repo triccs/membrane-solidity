@@ -203,6 +203,7 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 //    an unsold frozen custody clone (`Cdp.routeFrozenToBadDebt`). It can claim
 //    the clone's tokens if the issuer lifts the freeze. The script default is a
 //    placeholder. The slot cannot be changed after the owner renounces (R75).
+//    On chain id 1 the gate refuses the placeholder, and the FOUNDER placeholder.
 // ===========================================================================
 contract DeployFullSystem is Script {
     uint256 internal constant DECIMAL = 1e18;
@@ -437,7 +438,7 @@ contract DeployFullSystem is Script {
         // Expiry = now + 4y; Vesting (deployed below, same tx batch ⇒ same
         // block.timestamp) stamps the identical founderVestStart, asserted
         // in _assertConformance.
-        s.founderRevenue = new FounderRevenue(vm.envOr("FOUNDER", address(0xF04D)));
+        s.founderRevenue = new FounderRevenue(vm.envOr("FOUNDER", SIM_FOUNDER));
         s.revdist = new RevenueDistributor(
             owner,
             gov,
@@ -542,7 +543,7 @@ contract DeployFullSystem is Script {
         // the sim exercises the founder paths. Set the REAL founder wallet
         // before mainnet.
         s.vesting =
-            new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18, vm.envOr("FOUNDER", address(0xF04D)));
+            new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18, vm.envOr("FOUNDER", SIM_FOUNDER));
 
         // R76: Staking and Governance are NOT deployed (see the header).
 
@@ -1069,7 +1070,7 @@ contract DeployFullSystem is Script {
         // can send a transaction. PROTOCOL_TREASURY selects it. The default is
         // a representative non-zero address for the simulation, like FOUNDER.
         // Set the REAL address before mainnet (checklist item K).
-        s.cdp.setProtocolTreasury(vm.envOr("PROTOCOL_TREASURY", address(0x7EA5)));
+        s.cdp.setProtocolTreasury(vm.envOr("PROTOCOL_TREASURY", SIM_TREASURY));
 
         // NOTE — no per-denom custody call here, and none is needed any more.
         // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
@@ -1528,6 +1529,22 @@ contract DeployFullSystem is Script {
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
     ///      deploy SIM instead of mainnet (bug-to-hardening). Each unit/integration
     ///      test wires its own stack, so only this gate sees the real graph.
+    /// @dev Simulation defaults of the FOUNDER and PROTOCOL_TREASURY env values.
+    address internal constant SIM_FOUNDER = address(0xF04D);
+    address internal constant SIM_TREASURY = address(0x7EA5);
+
+    /// @notice R75 class detector. On chain id 1 the founder (1 % revenue skim,
+    ///         9 % vest) and the protocol treasury (frozen custody clones) must
+    ///         not be the simulation defaults. Both are permanent after the
+    ///         owner renounces. Other chains (anvil, the CI sim) keep the defaults.
+    function _requireRealRecipients(uint256 chainId, address founder, address treasury) internal pure {
+        if (chainId != 1) return;
+        require(founder != SIM_FOUNDER, "DEPLOY: FOUNDER env unset -- founder is the simulation placeholder");
+        require(
+            treasury != SIM_TREASURY, "DEPLOY: PROTOCOL_TREASURY env unset -- treasury is the simulation placeholder"
+        );
+    }
+
     function _assertConformance(Sys memory s) internal {
         // Liquidation core (from DeployLiquidationCore).
         (address queuePositions,,,,,) = s.liqQueue.config();
@@ -1828,6 +1845,9 @@ contract DeployFullSystem is Script {
         );
         require(s.vesting.founder() != address(0), "DEPLOY: vesting.founder unset");
         require(s.founderRevenue.owner() == s.vesting.founder(), "DEPLOY: founderRevenue.owner != founder");
+        // R75 class: neither recipient can be changed once the owner renounces,
+        // and both have a simulation default. A mainnet deploy must name both.
+        _requireRealRecipients(block.chainid, s.vesting.founder(), s.cdp.protocolTreasury());
 
         // Curator layer (PORT-ONLY, W2): the registry must be initialized with
         // the factory + revdist wiring, and allowlisted as a RevenueDistributor
