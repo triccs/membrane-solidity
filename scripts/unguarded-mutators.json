@@ -189,13 +189,6 @@
     }
   },
   "permissionless_by_design": {
-    "_README": [
-      "Rationales are QUOTED from the function's own NatSpec with a file:line",
-      "cite -- nothing here is inferred. A function whose code and NatSpec do not",
-      "themselves make the justification evident belongs in",
-      "`_pending_classification` instead, where it stays RED until a human",
-      "judges it. Adding an invented rationale here is how the gate starts lying."
-    ],
     "Auction.buySuppliedMBRN(uint256,address,uint256)": {
       "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): caller pays CDT to buy MBRN at the current discount (SCA-L5).",
       "preconditions": "caller-funded (CDT pulled from msg.sender), contracts/Auction.sol:757; ungated in the Rust source too"
@@ -215,6 +208,10 @@
     "Auction.fulfillBadDebt(bytes32,uint256)": {
       "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): buyer sends CDT to settle bad debt at the auction price (SCA-L5).",
       "preconditions": "caller-funded (CDT pulled from msg.sender), contracts/Auction.sol:668; ungated in the Rust source too"
+    },
+    "Auction.settleBlacklistAuction(uint256,uint256)": {
+      "rationale": "permissionless purchase of an issuer-frozen lot — the keeper surface the freeze design depends on. SCA-L6 CLOSED by owner ruling 2026-09-19: the lot is now the FROZEN entries only (healthy custodied collateral is evacuated back to the position before the container is handed over), so a solvent borrower's healthy collateral can no longer be force-sold.",
+      "preconditions": "auction exists and is unexpired; the lot must be priceable (an unpriceable lot reverts rather than being sold at a degraded valuation); the charge is the discounted oracle face of the lot ACTUALLY delivered; and the caller's own `maxPrice` bounds it, so consent is stated rather than inferred."
     },
     "Auction.swapForFee(bytes32,uint256)": {
       "rationale": "Self-keyed auction purchase mirroring Rust `auction/src/contracts.rs` (ungated there too): buyer pays the quoted CDT fee (SCA-L5).",
@@ -460,9 +457,17 @@
       "rationale": "NatSpec: \"Permissionless crank: recompute the deposit-weighted cap for\" (contracts/DiscoCapVoting.sol:210)",
       "preconditions": "stated in the cited NatSpec block, contracts/DiscoCapVoting.sol:210-219"
     },
+    "DiscoCapVoting.castVote(bytes32,uint256)": {
+      "rationale": "Self-keyed: casts or overwrites the caller's own supply-cap proposal. The sender checks moved into the internal helpers `_requireCapAndWeight` and `_castVote` (R61, Q93), so the gate no longer sees them in this body.",
+      "preconditions": "cap in (0, MAX_VOTE_PROPOSAL]; committedWeight(msg.sender, asset) > 0; the vote may not take the asset's counted deposits above MAX_COUNTED_DEPOSITS (contracts/DiscoCapVoting.sol `_requireCapAndWeight`, `_castVote`)"
+    },
     "DiscoCapVoting.clearVote(bytes32)": {
       "rationale": "Self-keyed: withdraws the caller's own live proposal for `asset` (SCA-T8).",
       "preconditions": "operates on the caller's own vote, contracts/DiscoCapVoting.sol:205"
+    },
+    "DiscoCapVoting.pruneVoter(bytes32,address)": {
+      "rationale": "NatSpec: \"R61 — remove a voter whose counted weight is zero ... Permissionless.\" A permissionless prune is what keeps a voter without stake from holding a place in the bounded voter set.",
+      "preconditions": "the voter is in the asset's voter set and its counted committed weight is zero, else reverts NotAVoter / VoterStillLive (contracts/DiscoCapVoting.sol `pruneVoter`)"
     },
     "DiscoVault.applyCuratorFee()": {
       "rationale": "NatSpec: \"Finalize a matured curator-fee increase. Permissionless.\" (contracts/vaults/AlignedVaultBase.sol:286)",
@@ -503,10 +508,6 @@
     "ExpirySeriesAdapter.poke()": {
       "rationale": "NatSpec: \"Permissionless heartbeat. Re-anchors `lastAcceptedRate` to the\" (contracts/oracle/Adapter4626Base.sol:202)",
       "preconditions": "stated in the cited NatSpec block, contracts/oracle/Adapter4626Base.sol:202-206"
-    },
-    "Governance.executeConfigChange(bytes32)": {
-      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
-      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
     },
     "LiqQueue.claimLiquidations(bytes32,uint256[])": {
       "rationale": "self-keyed: claimable balance and per-bid payout are both keyed to `msg.sender`; each bid is checked against its recorded owner before payout.",
@@ -614,7 +615,11 @@
     },
     "LtvDisco.proposeRoute(bytes32,(address[],uint24[],bool[],uint8))": {
       "rationale": "Self-keyed Rust ltv_disco entrypoint: proposes a route, gated on hop count and (when enabled) route-health checks — no funds or votes move (SCA-T5).",
-      "preconditions": "assetBootstrapped + hop-count checks, contracts/LtvDisco.sol:2381-2394"
+      "preconditions": "assetBootstrapped + hop-count checks, and at most MAX_LIVE_ROUTES live routes (R60), contracts/LtvDisco.sol `proposeRoute`, `_requireProposable`"
+    },
+    "LtvDisco.proposeRouteAndVote(bytes32,(address[],uint24[],bool[],uint8),uint256)": {
+      "rationale": "Self-keyed: proposes a route and casts `weight` votes from `msg.sender` on it, capped by the caller's own stake like `voteRoute` (R60, Q93). In a full live set it replaces the weakest live route only with strictly more votes.",
+      "preconditions": "assetBootstrapped + hop-count + (when enabled) route-health checks; weight > 0; caller's total vote weight over live routes <= its stake; weight > votes of the weakest live route when MAX_LIVE_ROUTES are live (contracts/LtvDisco.sol `proposeRouteAndVote`, `_voteRoute`)"
     },
     "LtvDisco.pruneExpiredLTVIntents(uint256[])": {
       "rationale": "NatSpec: \"PruneExpiredLTVIntents — permissionless GC of lower-LTV\" (contracts/LtvDisco.sol:2109)",
@@ -715,14 +720,6 @@
     "RuleVaultFactory.createLqBidderVault((address,address,bytes32,bool,address,address,address,uint256,uint256,uint256,string,string,uint256[],uint256[]),bytes32)": {
       "rationale": "NatSpec: \"Permissionless — the template code is audited and immutable.\" (contracts/vaults/rulevaults/RuleVaultFactory.sol:78)",
       "preconditions": "stated in the cited NatSpec block, contracts/vaults/rulevaults/RuleVaultFactory.sol:75-78"
-    },
-    "Staking.executeConfigChange(bytes32)": {
-      "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
-      "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
-    },
-    "Staking.refreshLock(address)": {
-      "rationale": "NatSpec: \"Permissionless lock refresh. Quint cite: organs/staking.qnt:518-556.\" (contracts/Staking.sol:459)",
-      "preconditions": "stated in the cited NatSpec block, contracts/Staking.sol:459-460"
     },
     "SystemDiscounts.clearDiscountPeriod()": {
       "rationale": "NatSpec: \"may call (gas-payer permissionless), but the period must be\" (contracts/SystemDiscounts.sol:118)",
@@ -852,65 +849,18 @@
       "rationale": "Permissionless crank (batch form of `observe`): value read from Oracle, rate-limited by MIN_SAMPLE_INTERVAL_S with a 1% floor (SCA-I5).",
       "preconditions": "MIN_SAMPLE_INTERVAL_S rate limit + 1% floor, contracts/VolatilityTracker.sol:255,286"
     },
-    "Auction.settleBlacklistAuction(uint256,uint256)": {
-      "rationale": "permissionless purchase of an issuer-frozen lot — the keeper surface the freeze design depends on. SCA-L6 CLOSED by owner ruling 2026-09-19: the lot is now the FROZEN entries only (healthy custodied collateral is evacuated back to the position before the container is handed over), so a solvent borrower's healthy collateral can no longer be force-sold.",
-      "preconditions": "auction exists and is unexpired; the lot must be priceable (an unpriceable lot reverts rather than being sold at a degraded valuation); the charge is the discounted oracle face of the lot ACTUALLY delivered; and the caller's own `maxPrice` bounds it, so consent is stated rather than inferred."
-    }
+    "_README": [
+      "Rationales are QUOTED from the function's own NatSpec with a file:line",
+      "cite -- nothing here is inferred. A function whose code and NatSpec do not",
+      "themselves make the justification evident belongs in",
+      "`_pending_classification` instead, where it stays RED until a human",
+      "judges it. Adding an invented rationale here is how the gate starts lying."
+    ]
   },
   "waivers": {
     "_README": [
       "ACCEPTED-RED BASELINE / DEFECT REGISTER. Empty is the goal state."
     ],
-    "Governance.endProposal(uint256,uint256)": {
-      "why_tolerated": "N7: Governance holds no authority over any organ in DeployFullSystem — no deployed organ's `governance` field is wired to `address(s.governance)` (script/DeployFullSystem.s.sol:387 uses the raw `gov` var, not the deployed Governance contract), so voting-power-caller-supplied tallying has null blast radius today",
-      "closes": "wire an organ's authority to the deployed Governance contract, or add a caller/voting-power gate before that wiring lands",
-      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
-    },
-    "Governance.executeProposal(uint256)": {
-      "why_tolerated": "extends SCA-I6's reasoning (verified by re-reading the code; the doc's SCA-I6 row does not name this function): execution is state-gated (`p.status == Passed`, Governance.sol:480) not caller-gated, and the same null-blast-radius fact holds — no organ's governance authority is wired to `address(s.governance)` (DeployFullSystem.s.sol:387 uses the raw `gov` var)",
-      "closes": "same as SCA-I6: wire a real organ's authority to Governance, or add a gate before that wiring lands",
-      "ref": "SCA-I6 (extended — doc gap, see report), docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
-    },
-    "Governance.removeCompletedProposal(uint256)": {
-      "why_tolerated": "N7: same null-blast-radius as endProposal/submitProposal — GC of a finished proposal, no organ recognizes Governance's authority today",
-      "closes": "same as SCA-I6",
-      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
-    },
-    "Governance.submitProposal((string,string,string,(address,bytes)[],uint256,uint256,bool))": {
-      "why_tolerated": "N7: caller supplies its own voting power + total stake; no organ recognizes Governance's authority today so a forged proposal cannot execute anything",
-      "closes": "same as SCA-I6",
-      "ref": "SCA-I6, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.3"
-    },
-    "Staking.claimRewards(address,address)": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
-    "Staking.lock((uint64,uint64,uint64,bool))": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
-    "Staking.restake()": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
-    "Staking.stake(address,uint256,(uint64,uint64,uint64,bool))": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
-    "Staking.unstake(uint256,bool)": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
-    "Staking.withdrawMatured()": {
-      "why_tolerated": "dead surface, owner ruling 2026-07-06 — Staking is not wired as an authority source for any deployed organ",
-      "closes": "delete Staking from the deployed set, or wire+gate it if it is ever activated",
-      "ref": "SCA-I7, docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md §2.4"
-    },
     "Auction.startBlacklistAuction(uint256)": {
       "why_tolerated": "reported, awaiting owner ruling — the only gate is the frozen verdict; NO solvency gate, so a SOLVENT position's whole custody clone (frozen AND non-frozen custodied entries) can be auctioned by anyone while Cdp.liquidate refuses the same position (Cdp.sol:2042-2058). Live exposure low: DeployFullSystem registers no custodied denom. Code-traced, no PoC yet.",
       "closes": "owner ruling: require insolvent(frozen@0) in startBlacklistAuction, or restrict the lot to frozen entries, or rule it intended (then move to permissionless_by_design)",

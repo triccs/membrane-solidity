@@ -141,17 +141,47 @@ contract DiscoCapVoting {
     ///         is < 2^232 and ~2^24 voters can be summed before wrapping.
     uint256 public constant MAX_VOTE_PROPOSAL = MembraneConstants.SUPPLY_CAP_SANITY_BOUND * 10;
 
+    /// @notice R61 — the most LtvDisco deposits one asset's vote may count,
+    ///         summed over its voters. It bounds the work of `applyCap`.
+    /// @dev    A GAS-SAFETY bound, not an economic one. `applyCap` reads every
+    ///         voter and every deposit that voter's vote counts. With this
+    ///         bound the worst case stays far under the per-transaction gas
+    ///         cap (EIP-7825, 16,777,216), whoever votes: measured by
+    ///         `test_R61_applyCap_worstCaseGas_staysUnderTheTxGasCap`.
+    ///         Before it, the voter list only grew, a past voter was read for
+    ///         ever, and one aged minimum deposit passed from address to
+    ///         address made any number of dead voters: 3,860 of them put
+    ///         `applyCap` over the cap and froze the asset's supply cap
+    ///         (board R61, run 2026-11-13).
+    ///         A voter holds as much of the bound as it has deposits when it
+    ///         votes (at most `LtvDisco.MAX_USER_DEPOSITS_PER_ASSET`). When the
+    ///         bound is reached, a voter with MORE committed weight takes the
+    ///         place of one with less (`castVoteEvicting`), and anyone removes
+    ///         a voter whose weight is zero (`pruneVoter`). So a place cannot
+    ///         be held without stake, and the largest stakes always fit.
+    uint256 public constant MAX_COUNTED_DEPOSITS = 512;
+
     // -----------------------------------------------------------------
     // Vote ledger
     // -----------------------------------------------------------------
 
     /// @notice asset ⇒ voter ⇒ proposed cap (0 ⇒ no live proposal).
     mapping(bytes32 => mapping(address => uint256)) public proposedCap;
-    /// @notice asset ⇒ append-only distinct voter set (LtvDisco exposes no
+    /// @notice asset ⇒ the voters with a live proposal (LtvDisco exposes no
     ///         on-chain depositor enumeration, so the voter set is tracked
-    ///         here; zero-weight / cleared voters are skipped at aggregation).
+    ///         here). R61: a real set — `clearVote`, `pruneVoter` and
+    ///         `castVoteEvicting` remove from it — bounded through
+    ///         `MAX_COUNTED_DEPOSITS`.
     mapping(bytes32 => address[]) internal _voters;
-    mapping(bytes32 => mapping(address => bool)) internal _seen;
+    /// @dev asset ⇒ voter ⇒ index in `_voters[asset]` plus one (0 ⇒ absent).
+    mapping(bytes32 => mapping(address => uint256)) internal _voterSlot;
+    /// @notice asset ⇒ voter ⇒ how many of the voter's deposits its vote
+    ///         counts: the deposits it held when it last voted. Deposits
+    ///         added later count after the voter votes again.
+    mapping(bytes32 => mapping(address => uint256)) public countedDeposits;
+    /// @notice asset ⇒ Σ `countedDeposits` over its voters. At most
+    ///         `MAX_COUNTED_DEPOSITS`.
+    mapping(bytes32 => uint256) public countedDepositsTotal;
 
     /// @notice asset ⇒ timestamp of the last cap MOVE. This is the glide
     ///         ACCRUAL ANCHOR, not an epoch anchor: allowance accrues from it
@@ -169,9 +199,19 @@ contract DiscoCapVoting {
     error ProposalTooLarge(uint256 cap, uint256 max);
     error NoCommittedStake(address voter, bytes32 asset);
     error NoLiveVotes(bytes32 asset);
+    /// @notice R61 — the asset's vote already counts `MAX_COUNTED_DEPOSITS`
+    ///         deposits. Use `castVoteEvicting`, or `pruneVoter` a dead voter.
+    error VoterSetFull(bytes32 asset, uint256 wouldCount, uint256 max);
+    /// @notice R61 — `voter` has no vote on `asset`.
+    error NotAVoter(bytes32 asset, address voter);
+    /// @notice R61 — a voter may only take the place of one with LESS weight.
+    error EvictWeightNotLower(address voter, uint256 itsWeight, uint256 callerWeight);
+    /// @notice R61 — `pruneVoter` on a voter that still has weight.
+    error VoterStillLive(address voter, uint256 weight);
 
     event CapVoted(bytes32 indexed asset, address indexed voter, uint256 proposedCap);
     event VoteCleared(bytes32 indexed asset, address indexed voter);
+    event VoterRemoved(bytes32 indexed asset, address indexed voter, address indexed by);
     event CapApplied(bytes32 indexed asset, uint256 applied, uint256 weightedAverage, uint256 priorCap);
 
     // -----------------------------------------------------------------
@@ -191,24 +231,91 @@ contract DiscoCapVoting {
     /// @notice Cast (or overwrite) a supply-cap proposal for `asset`. Requires
     ///         the caller to hold committed weight (guardrail a) — a just-
     ///         deposited or exiting voter is rejected.
+    /// @dev    R61: reverts `VoterSetFull` when the vote would count more than
+    ///         `MAX_COUNTED_DEPOSITS` deposits. Then use `castVoteEvicting`.
     function castVote(bytes32 asset, uint256 cap) external {
+        _requireCapAndWeight(asset, cap);
+        _castVote(asset, cap);
+    }
+
+    /// @notice R61 — `castVote`, after removing the named voters. Each must
+    ///         have strictly LESS committed weight than the caller. A voter
+    ///         whose stake has left has weight zero, so any staker removes it.
+    /// @dev    The caller names whom to remove, so the cost is the caller's
+    ///         own and does not grow with the size of the set.
+    function castVoteEvicting(bytes32 asset, uint256 cap, address[] calldata evict) external {
+        uint256 mine = _requireCapAndWeight(asset, cap);
+        for (uint256 i = 0; i < evict.length; ++i) {
+            address v = evict[i];
+            if (v == msg.sender) continue;
+            if (_voterSlot[asset][v] == 0) revert NotAVoter(asset, v);
+            uint256 w = _countedWeight(v, asset);
+            if (w >= mine) revert EvictWeightNotLower(v, w, mine);
+            _removeVoter(asset, v);
+        }
+        _castVote(asset, cap);
+    }
+
+    /// @dev The checks `castVote` always made, in the order it made them.
+    function _requireCapAndWeight(bytes32 asset, uint256 cap) internal view returns (uint256 w) {
         if (cap == 0) revert ZeroCap();
         if (cap > MAX_VOTE_PROPOSAL) revert ProposalTooLarge(cap, MAX_VOTE_PROPOSAL);
-        if (committedWeight(msg.sender, asset) == 0) revert NoCommittedStake(msg.sender, asset);
+        w = committedWeight(msg.sender, asset);
+        if (w == 0) revert NoCommittedStake(msg.sender, asset);
+    }
 
-        if (!_seen[asset][msg.sender]) {
-            _seen[asset][msg.sender] = true;
+    function _castVote(bytes32 asset, uint256 cap) internal {
+        // The vote counts the deposits the voter holds NOW.
+        uint256 n = disco.userDepositKeysLength(msg.sender, asset);
+        uint256 total = countedDepositsTotal[asset] - countedDeposits[asset][msg.sender] + n;
+        if (total > MAX_COUNTED_DEPOSITS) revert VoterSetFull(asset, total, MAX_COUNTED_DEPOSITS);
+        countedDepositsTotal[asset] = total;
+        countedDeposits[asset][msg.sender] = n;
+
+        if (_voterSlot[asset][msg.sender] == 0) {
             _voters[asset].push(msg.sender);
+            _voterSlot[asset][msg.sender] = _voters[asset].length;
         }
         proposedCap[asset][msg.sender] = cap;
 
         emit CapVoted(asset, msg.sender, cap);
     }
 
-    /// @notice Withdraw the caller's live proposal for `asset`.
+    /// @notice Withdraw the caller's live proposal for `asset`. R61: this
+    ///         also takes the caller out of the voter set.
     function clearVote(bytes32 asset) external {
+        if (_voterSlot[asset][msg.sender] != 0) _removeVoter(asset, msg.sender);
         proposedCap[asset][msg.sender] = 0;
         emit VoteCleared(asset, msg.sender);
+    }
+
+    /// @notice R61 — remove a voter whose counted weight is zero (its stake
+    ///         left, moved to another address, or is on its way out).
+    ///         Permissionless. A voter with weight cannot be removed this way.
+    function pruneVoter(bytes32 asset, address voter) external {
+        if (_voterSlot[asset][voter] == 0) revert NotAVoter(asset, voter);
+        uint256 w = _countedWeight(voter, asset);
+        if (w != 0) revert VoterStillLive(voter, w);
+        _removeVoter(asset, voter);
+    }
+
+    /// @dev Swap-and-pop. Clears the proposal and returns the voter's part of
+    ///      the deposit bound.
+    function _removeVoter(bytes32 asset, address voter) internal {
+        address[] storage vs = _voters[asset];
+        uint256 idx = _voterSlot[asset][voter] - 1;
+        uint256 last = vs.length - 1;
+        if (idx != last) {
+            address moved = vs[last];
+            vs[idx] = moved;
+            _voterSlot[asset][moved] = idx + 1;
+        }
+        vs.pop();
+        delete _voterSlot[asset][voter];
+        countedDepositsTotal[asset] -= countedDeposits[asset][voter];
+        delete countedDeposits[asset][voter];
+        delete proposedCap[asset][voter];
+        emit VoterRemoved(asset, voter, msg.sender);
     }
 
     /// @notice Permissionless crank: recompute the deposit-weighted cap for
@@ -257,7 +364,23 @@ contract DiscoCapVoting {
     ///         each slot — and vault tokens minted in a heavily slashed slot
     ///         would be cheap weight. Effective MBRN is the stake at risk.
     function committedWeight(address voter, bytes32 asset) public view returns (uint256 w) {
+        return _weightOver(voter, asset, type(uint256).max);
+    }
+
+    /// @notice R61 — the weight a voter's VOTE carries: the committed weight
+    ///         of the deposits its vote counts (`countedDeposits`).
+    function countedWeight(address voter, bytes32 asset) external view returns (uint256) {
+        return _countedWeight(voter, asset);
+    }
+
+    function _countedWeight(address voter, bytes32 asset) internal view returns (uint256) {
+        return _weightOver(voter, asset, countedDeposits[asset][voter]);
+    }
+
+    /// @dev Committed weight over the voter's first `maxDeposits` deposits.
+    function _weightOver(address voter, bytes32 asset, uint256 maxDeposits) internal view returns (uint256 w) {
         uint256 n = disco.userDepositKeysLength(voter, asset);
+        if (n > maxDeposits) n = maxDeposits;
         for (uint256 i = 0; i < n; ++i) {
             bytes32 key = disco.userDepositKeysAt(voter, asset, i);
             (,,,,, uint256 startTime, bool exists) = disco.backingDeposits(key);
@@ -320,7 +443,8 @@ contract DiscoCapVoting {
             address v = vs[i];
             uint256 c = proposedCap[asset][v];
             if (c == 0) continue;
-            uint256 wght = committedWeight(v, asset);
+            // R61: the deposits the vote counts, bounded over the set.
+            uint256 wght = _countedWeight(v, asset);
             if (wght == 0) continue;
             num += wght * c;
             den += wght;

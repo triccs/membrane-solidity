@@ -226,7 +226,7 @@ abstract contract RealWiringFixture is Test {
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;
         cp.baseInterestRate = 1e17;
-        cp.maxAdaptiveRate = 2e18;
+        cp.maxAdaptiveRate = 1e18; // R65: the constructor rejects a rate above the hard cap
         cdp = new Cdp(cp);
         require(address(cdp) == predictedCdp, "RW: cdp prediction");
 

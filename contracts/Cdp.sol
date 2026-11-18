@@ -468,6 +468,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Per-position affiliations.
     mapping(uint256 => AffiliateData[]) internal _affiliations;
 
+    /// @notice R77 — the time a position's affiliates were last paid out of
+    ///         an interest payment. The next payment pays each affiliate for
+    ///         the part of `[this, now]` in which it was the newest one.
+    mapping(uint256 => uint64) public affiliatePaidAt;
+
     // PROPOSAL D2 (gas): `LiquidationPropagation public repayPropagation`
     // removed. It was WRITE-ONLY: set at the top of `liquidate()` and cleared
     // at the end, five storage slots per liquidation, and no contract, lens,
@@ -936,6 +941,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error LiquidationGraceActive(uint256 nowTs, uint256 graceEnds);
     error SupplyCapExceeded(bytes32 asset, uint256 current, uint256 cap);
     error WrongBorrowAsset(bytes32 expected, bytes32 supplied);
+    /// @notice R73 — a borrow named an asset the position holds none of.
+    error BorrowAssetNotHeld(uint256 positionId, bytes32 borrowAsset);
     error DuplicateAsset(bytes32 asset);
     /// @notice REMEDIATION (Phase O Stream 4 / Invariant B): a state-mutating
     ///         operation left a position under-collateralized when measured
@@ -1199,6 +1206,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         debtMinimum = p.debtMinimum == 0 ? MembraneDeploymentDefaults.DEBT_MINIMUM : p.debtMinimum;
         liquidationStatLimit = p.liquidationStatLimit;
         currentPositionId = 1;
+
+        // R65: the constructor enforces the same hard cap as the timelocked
+        // path (`_applyConfigChange`, `cdp.base_interest_rate` and
+        // `cdp.max_adaptive_rate`), with the same error. Before this a deploy
+        // script could seed a maximum rate that no later change could set.
+        if (p.baseInterestRate > MembraneConstants.MAX_INTEREST_RATE_BPS) {
+            revert AffiliateFeeAboveCap(p.baseInterestRate, MembraneConstants.MAX_INTEREST_RATE_BPS);
+        }
+        if (p.maxAdaptiveRate > MembraneConstants.MAX_INTEREST_RATE_BPS) {
+            revert AffiliateFeeAboveCap(p.maxAdaptiveRate, MembraneConstants.MAX_INTEREST_RATE_BPS);
+        }
 
         // [Class D] Seed the rate-engine config. The constructor params
         // give sensible defaults; runtime tuning runs through the
@@ -1581,11 +1599,28 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit VotedSupplyCapApplied(denom, cap);
     }
 
-    /// @dev Upsert a supply cap for `denom` — new caps start with zeroed
-    ///      `current`/`debt_total`; existing caps update only the `cap` field.
+    /// @dev Upsert a supply cap for `denom`. An existing cap updates only the
+    ///      `cap` field.
+    ///      R64: a NEW entry starts from what is already there. An asset
+    ///      onboarded after launch has no entry until its first Disco cap vote
+    ///      lands, and collateral and debt can be booked before that. Both are
+    ///      tracked for every asset with or without an entry:
+    ///      `collateralRateAssurance[denom]` is written beside `current` at
+    ///      every site, and `totalBorrowedAgainstAsset[denom]` beside
+    ///      `debt_total`, each with the same amount. Starting a new entry at
+    ///      zero left everything booked before the vote out of the count for
+    ///      ever. For an asset with nothing booked yet both read zero, so the
+    ///      launch path (`registerSupplyCap` before any deposit) is unchanged.
     function _writeSupplyCap(bytes32 denom, uint256 cap) internal {
         if (supplyCapIndex[denom] == 0) {
-            supplyCaps.push(SupplyCap({asset_denom: denom, cap: cap, current: 0, debt_total: 0}));
+            supplyCaps.push(
+                SupplyCap({
+                    asset_denom: denom,
+                    cap: cap,
+                    current: collateralRateAssurance[denom],
+                    debt_total: totalBorrowedAgainstAsset[denom]
+                })
+            );
             supplyCapIndex[denom] = supplyCaps.length;
         } else {
             supplyCaps[supplyCapIndex[denom] - 1].cap = cap;
@@ -2357,6 +2392,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         } else if (p.borrowAsset != borrowAsset) {
             revert WrongBorrowAsset(p.borrowAsset, borrowAsset);
         }
+        // R73 (Q82): the name must be collateral this position holds. The
+        // STEP 3 cap and the per-asset ledgers in STEP 8 follow the name, so
+        // a name the position does not hold put debt on a stranger's ledger
+        // and skipped the cap of the collateral that backs it.
+        {
+            uint256 heldIdx = _findStoredCassetIdx(p, borrowAsset);
+            if (heldIdx == type(uint256).max || p.collateral_assets[heldIdx].asset_amount == 0) {
+                revert BorrowAssetNotHeld(positionId, borrowAsset);
+            }
+        }
         // [/STEP 2]
 
         // [STEP 3: §3 borrow cap during onboarding window]
@@ -2485,7 +2530,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         7. Enforce `debtMinimum` post-decrement (audit M-5).
     ///
     /// @dev    Parity C-2 — `notFrozen` was missing previously.
-    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)
+    /// @dev    R73: the fourth argument (a borrow-asset name) is kept for ABI
+    ///         stability and is NOT read. The ledgers follow the position's
+    ///         stored borrow asset (STEP 4).
+    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 /* borrowAsset */ )
         external
         nonReentrant
         notFrozen
@@ -2634,12 +2682,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 3.5]
 
         // [STEP 4: cross-organ bookkeeping]
-        _retireDebt(principalPaid);
-        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
-        if (supplyCapIndex[borrowAsset] != 0) {
-            SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
-            sc.debt_total = CdpInternal.satSub(sc.debt_total, principalPaid);
-        }
+        // R73 (Q82): the ledgers follow the position's STORED borrow asset,
+        // the key `_increaseDebt` booked the debt under and every liquidation
+        // path already reduces (`_reduceDebtLedgers(p.borrowAsset, ..)`). The
+        // `borrowAsset` argument is not read: a caller-named key let a
+        // repayment leave the debt on its real ledger and reduce another.
+        _reduceDebtLedgers(p.borrowAsset, principalPaid);
         // [/STEP 4]
 
         // [STEP 5: debtMinimum post-decrement (audit M-5)]
@@ -3446,7 +3494,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 }
                 list[i].fee = fee;
                 list[i].label = label;
-                list[i].timeAffiliated = uint64(block.timestamp);
+                // R77: `timeAffiliated` is NOT rewritten. It is when this row
+                // became the position's affiliate, and the list must stay in
+                // time order for the split in `forwardInterestRevenue`.
                 emit AffiliateAdded(positionId, affiliate, fee);
                 return;
             }
@@ -4889,13 +4939,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // PAID + POINTED; the port had left `_affiliations` as dead
         // bookkeeping while Rust paid on repay out of the revenue slice —
         // `credit_burn_rev_msg` → `split_affiliate_fee`,
-        // positions.rs:3694-3849). Each registered row takes its own fee
-        // rate of the interest slice; the TOTAL is clamped to
-        // `affiliateFeeMax` in registration order (PORT SIMPLIFICATION of
-        // Rust's time-vintage split, matching LtvDisco's equal-split
-        // precedent). Runs inside this self-call's try/catch, so a failure
-        // rolls the whole forward back to the burn path — liveness
-        // unchanged. Points are best-effort per the house pattern.
+        // positions.rs:3694-3849).
+        // R77: each row takes its own fee rate of the interest slice FOR THE
+        // TIME IT WAS THE NEWEST AFFILIATE in the period since the last
+        // payout (Rust `split_affiliate_fee`, positions.rs:3822-3849, and
+        // `update_affiliates`, :3646-3676, which wipes the time of every row
+        // but the newest after a payment). The port paid every row its full
+        // rate on every payment, for ever, clamped in registration order.
+        // The period is `[max(first row's time, last payout), now]`. Row i
+        // is paid for the part between its own time and the next row's. Rows
+        // are in time order (`setAffiliate` appends and never rewrites a
+        // time). A period of zero length pays the NEWEST row. The TOTAL stays
+        // clamped to `affiliateFeeMax`. Runs inside this self-call's
+        // try/catch, so a failure rolls the whole forward back to the burn
+        // path — liveness unchanged. Points are best-effort per the house
+        // pattern.
         uint256 residual = amount;
         {
             AffiliateData[] storage affs = _affiliations[positionId];
@@ -4904,10 +4962,26 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 uint256 capLeft =
                     MembraneMath.mulRatio(amount, affiliateFeeMax, MembraneConstants.DECIMAL_FRACTIONAL);
                 address ps = pointsSystem;
+                uint256 start = affiliatePaidAt[positionId];
+                if (affs[0].timeAffiliated > start) start = affs[0].timeAffiliated;
+                uint256 span = block.timestamp - start;
+                affiliatePaidAt[positionId] = uint64(block.timestamp);
                 for (uint256 i = 0; i < n && capLeft > 0; ++i) {
                     uint256 cut = MembraneMath.mulRatio(
                         amount, affs[i].fee, MembraneConstants.DECIMAL_FRACTIONAL
                     );
+                    if (span == 0) {
+                        if (i + 1 != n) cut = 0;
+                    } else {
+                        uint256 from = affs[i].timeAffiliated;
+                        if (from < start) from = start;
+                        uint256 to = block.timestamp;
+                        if (i + 1 < n) {
+                            to = affs[i + 1].timeAffiliated;
+                            if (to < start) to = start;
+                        }
+                        cut = to > from ? MembraneMath.mulRatio(cut, to - from, span) : 0;
+                    }
                     if (cut > capLeft) cut = capLeft;
                     if (cut == 0) continue;
                     capLeft -= cut;

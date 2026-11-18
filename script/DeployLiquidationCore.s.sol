@@ -50,7 +50,7 @@ contract DeployLiquidationCore is Script {
     uint256 internal constant BASE_INTEREST_RATE = 3e16; // 3%
     uint256 internal constant DEBT_CAP = 1_000_000_000e18;
     uint256 internal constant AFFILIATE_FEE_MAX = 1e16; // 1%
-    uint256 internal constant MAX_ADAPTIVE_RATE = 2e18; // 200%
+    uint256 internal constant MAX_ADAPTIVE_RATE = 1e18; // 100 %, the code hard cap (R65)
     uint256 internal constant BORROW_LIMIT_PCT = 1e17; // daily mint quota = 10% of minted
 
     // Liquidation (engine + queue) (osmosis_deploy.sh:615-647, 713-745, 1649-1709)

@@ -230,11 +230,30 @@ mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256))
     intentBudget
 ```
 
-The `intentBudget` ledger is the T-4 / P-2 fix. `executeSwitch`
-credits `intentBudget[user][kind][asset][junior] += vt_amount`;
-`exitVault` debits the corresponding entry by the consumed amount in
-`_requireIntentCovered` (`:L2091`). Quint predicate is
-`tranche_entry_covered`.
+The `intentBudget` ledger is the T-4 / P-2 fix. `exitVault` debits the
+corresponding entry by the consumed amount in `_requireIntentCovered`.
+Quint predicate is `tranche_entry_covered`.
+
+[R25, Q93 2026-11-18 — owner 2026-11-15: "Every unstake/exit intent
+expires after 2 days. The Transmuter exit budget with no expiry is a
+defect."] `executeSwitch` used to ADD the requested amount, the budget
+never expired and `requestSwitch` checked no balance. It is now bound by
+`exitRights[user][asset][junior]` (`struct ExitRight {cap, expireTime,
+intentId}`), one record per seat:
+
+1. **One live right.** `requestSwitch` reverts `ExitRightAlreadyLive`
+   while an earlier request is pending or an executed budget is unexpired.
+2. **It expires.** `executeSwitch` SETS the budget and stores the
+   request's `expire_time` (`unlock_time + switching_execution_window`,
+   2 days at deploy). `_requireIntentCovered` refuses a spend after it.
+3. **Tied to the shares.** A request above the caller's share balance
+   reverts `InsufficientShares`. `_clampExitRight` lowers the right to the
+   new balance at every site that lowers `userTranches` (`_burnShares`,
+   `redeemTrancheShares`, `drawForLiquidation`, `repayUserDebt`,
+   `transferDepositOwnership`). Shares that arrive later never raise it.
+
+NOT changed: junior revenue during the notice (the other half of R25,
+owner decision pending).
 
 **Senior-haircut ledger** (BAD_DEBT_WATERFALL §5, `:L246-L289`):
 
@@ -1082,14 +1101,18 @@ cancelSwitch(id)
 pruneExpiredIntent(id)             — idempotent missing per T-11
 ```
 
-`executeSwitch` credits `intentBudget[user][kind][asset][side] += vt_amount`
-per `_decodeIntentPayload`:
+`executeSwitch` SETS `intentBudget[user][kind][asset][side]` to what the
+seat's `ExitRight` still covers (R25, see 2.1.x "intentBudget" above), per
+`_decodeIntentPayload`:
 
 | Kind                  | Payload `(asset, vt_amount, [recipient])` | Side |
 |-----------------------|-------------------------------------------|------|
 | `JuniorExit`          | `(asset, vt_amount, recipient)`           | `true`  |
-| `JuniorToSenior`      | `(asset, vt_amount)`                      | `true`  (charged on exit) |
 | `SeniorOnboardingExit`| `(asset, vt_amount, recipient)`           | `false` |
+
+[R25, Q93] `requestSwitch` accepts ONLY these two kinds. `JuniorToSenior`
+and `RemoveAsset` revert `UnknownIntentKind`: nothing ever read the budget
+they credited. `cancelSwitch` and `pruneExpiredIntent` free the seat.
 | `RemoveAsset`         | `(asset, recipient)`; `vt_amount=0` (port narrow) | `false` |
 
 #### 2.1.17 Admin (`:L1866-L1957`)
@@ -1330,9 +1353,23 @@ Mirrors `quint/solidity_lift/onboarding_oracle_voting.qnt`. Spec ref:
 `specs/AUTONOMOUS_COLLATERAL.md §7`.
 
 - **`proposeRoute(bytes32 asset, V3PoolSelector.Route route) nonReentrant`**
-  (`:L2208`). Permissionless. Validates `route.length ∈ {1, 2}` (2-hop
-  max). Appends to `routes[asset]`. No automatic vote — the proposer
-  must vote separately.
+  Permissionless. Validates `route.length ∈ {1, 2}` (2-hop
+  max). Appends to `routes[asset]` and to the LIVE set. No automatic
+  vote — the proposer must vote separately.
+  [R60, Q93 2026-11-18, PORT-ONLY bound — owner 2026-11-15: "make it O(1)
+  or cap it"] At most `MAX_LIVE_ROUTES = 16` routes of an asset are live.
+  `_routes[asset]` is append-only (an index is an id and is never reused).
+  `_liveRoutes[asset]` holds the live ids, and `_voterTotalWeight`,
+  `_syncVotesToStake`, `_clearVoterVotes` and `_recomputeActiveSet` run
+  over it only. Before this they ran over every route ever proposed, and
+  7,100 free proposals put `requestUnstake` over the per-transaction gas
+  cap. `proposeRoute` reverts `RouteSetFull` when 16 are live.
+- **`proposeRouteAndVote(bytes32 asset, Route route, uint256 weight) nonReentrant`**
+  [R60] Proposes and votes `weight` of the caller's stake on the route in
+  one call. In a full set the route replaces the WEAKEST live route (fewest
+  votes; among equals the newest) and must bring strictly more votes
+  (`RouteVotesNotAboveWeakest`). An evicted route cannot be voted
+  (`RouteNotLive`), and its voters' weight is free at once.
 - **`voteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
   (`:L2226`). Caller's Disco stake **in the asset's slot only** must
   cover `(votes[asset][routeIdx][msg.sender] + weight) ≤ stake`. Reverts
@@ -1342,9 +1379,11 @@ Mirrors `quint/solidity_lift/onboarding_oracle_voting.qnt`. Spec ref:
   hardening to emit `OracleRouteSyncFailed` event).
 - **`unvoteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
   (`:L2246`). Inverse of `voteRoute`. Triggers `_recomputeActiveSet`.
-- **`_recomputeActiveSet(bytes32 asset) internal`** (`:L2290`).
-  Partial-sort the top-5 routes by `totalVotesByRoute` and write to
-  `activeRouteIndices[asset]`. Idempotent.
+- **`_recomputeActiveSet(bytes32 asset) internal`**
+  Partial-sort the top-5 LIVE routes by `totalVotesByRoute` (then lowest
+  id) and write to `activeRouteIndices[asset]`. Idempotent. [R60/R43] The
+  stored indices are `uint32` (were `uint8`, which named a different route
+  above id 255).
 - **`projectedStartingLtv(bytes32 asset) public view → uint256`**
   (`LtvDisco.sol:2569`). **Phase O.1.A — landed.** Peer-ranked
   algorithm; replaces the prior `MAX_STARTING_LTV`-pinned placeholder.
@@ -2934,8 +2973,14 @@ distinct from tranche stake. Tracked as P-19 follow-up.
   band changes, inactive-slot revenue exclusion, deposit top-up
   (`docs/Q83-DISCO-LTV-SLOTS-DESIGN.md` §10).
 - Compound-swap reply chain (decision #2 + LTV-Mn-03) — synchronous claim.
-- Rust time-decay affiliate-fee split — replaced by equal split
-  across `_affiliates[user]` (port-side SPEC DIVERGENCE).
+- ~~Rust time-decay affiliate-fee split — replaced by equal split
+  across `_affiliates[user]` (port-side SPEC DIVERGENCE).~~ CLOSED by R77
+  (Q93, 2026-11-18): `_claimRevenueInternal` STEP 2 pays each affiliate for
+  the part of `[max(first affiliate's time, affiliatePaidAt[user][asset]),
+  now]` between its own `timeAffiliated` and the next affiliate's. A
+  replaced affiliate earns nothing in later periods. `removeAffiliate`
+  keeps the list in time order. Two readings of the Rust are recorded in
+  `SPEC_MAP.md` (`Q93.fix.affiliate_time_split`).
 
 ### 10.7 RDP-8 lender-share off-chain ledger
 

@@ -1808,3 +1808,42 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   then continues toward a full close); the repay target and the fee cap do not include the premium; and a
   promotion inside `liquidate` can shift a fill to a lower slot than the engine previewed, in which case the
   bidders receive the previewed (higher) collateral. → Source: membrane-board RESULT Q68.
+
+## Q93 fix batch 1 — bounds and deploy set (PORT-ONLY; board Q93; owner rulings 2026-11-13 and 2026-11-15)
+
+- **At most 16 oracle routes of an asset are live; a 17th must out-vote the weakest.** Looks like a
+  limit on a permissionless action. Intentional (register R60, owner 2026-11-15: "make it O(1) or cap
+  it"): every loop a Disco exit runs over routes is over the live set, so free proposals cannot make
+  `requestUnstake` / `completeUnstake` exceed the per-transaction gas cap. While there is room a
+  proposal is still free and needs no stake. Do NOT flag `RouteSetFull`, `RouteNotLive` or the
+  eviction in `proposeRouteAndVote`. DO flag any new loop over `_routes[asset]` (the append-only id
+  list) on a path a staker needs to leave.
+  → Source: SPEC_MAP `Q93.port.route_live_set`; `test/regression/R60RoutesCannotLockDiscoExits.t.sol`.
+- **A cap vote counts the deposits the voter held when it LAST VOTED.** Looks like stale vote weight:
+  a deposit added after the vote is not counted until the next `castVote`. Intentional (register R61,
+  owner 2026-11-15: "bound the voter set"): the counted deposits of an asset's voters sum to at most
+  512, which bounds `applyCap`. Stake that LEAVES still drops out at once (weight is read live per
+  counted deposit). `castVoteEvicting` and the permissionless `pruneVoter` are the ways into a full
+  set. → Source: SPEC_MAP `Q93.port.cap_vote_counted_deposits`.
+- **A Transmuter exit request expires 2 days after its notice and follows the shares.** Looks like a
+  user can lose a right they waited 14 days for. Intentional (register R25 / section 16, owner
+  2026-11-15: "Every unstake/exit intent expires after 2 days. The Transmuter exit budget with no
+  expiry is a defect."). `requestSwitch` accepts `JuniorExit` and `SeniorOnboardingExit` only; the two
+  other kinds credited a budget nothing read. What a junior EARNS during the notice is NOT changed
+  and is still an open owner decision. → Source: SPEC_MAP `Q93.port.exit_right_expires`.
+- **`Cdp.repay` ignores the `asset` argument for the debt ledgers.** Looks like a dropped parameter.
+  Intentional (register R73): the ledgers of the position's stored `borrowAsset` are reduced, so a
+  caller (or `Transmuter.repayUserDebt`, which names the tranche asset) cannot leave phantom debt on
+  one asset and remove real debt from another. The argument stays in the ABI.
+  OPEN, not by design: a position that holds asset A and dust of asset B can name B on a draw and
+  skip A's onboarding cap. → Source: SPEC_MAP `Q93.port.borrow_asset_held`.
+- **A phi vault's AUM is capped by BOTH the CDT registry bond and its paired escrow.** Looks like a
+  double charge. Intentional (register R59, owner 2026-11-15: "the same bond for every vault").
+- **A second failure while `owedPhi > 0` takes no new charge.** Looks like a free incident.
+  Intentional (register section 13 decision 9): one open incident at a time, so a vault owes at most
+  one bond. The rank, the forced declaration and the lock still apply.
+- **Staking and Governance are not deployed (register R76, owner 2026-11-15).** `contracts/Staking.sol`
+  and `contracts/Governance.sol` stay in the repo and in unit tests. `DeployFullSystem` creates
+  neither, grants neither a mint role, and the deploy gate requires `auction.stakingContract == 0`.
+  MBRN minters at deploy are Points and Vesting only (register R62). Do NOT flag "Staking has no
+  deployed instance" as a wiring gap.

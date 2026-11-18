@@ -733,7 +733,8 @@ on first Disco deposit for unknown asset:
     Collateral.maybeOnboard(asset, route, startingLtv, windowEnd)
 
 post-bootstrap, anyone can:
-  proposeRoute(asset, route)             // 2-hop max
+  proposeRoute(asset, route)             // 2-hop max; at most 16 LIVE routes (R60)
+  proposeRouteAndVote(asset, route, w)   // R60: enters a full set with more votes than the weakest
   voteRoute(asset, routeIdx, weight)     // weight ≤ Disco stake in asset's slot
   unvoteRoute(asset, routeIdx, weight)
 
@@ -747,7 +748,8 @@ price = Oracle.getMedianRoutePrice(asset) = median TWAP across 5 routes
 |---|---|---|
 | Vote weight | Disco stake in asset's slot only | `LtvDisco.voteRoute:L2226` |
 | Top-N | 5 | `LtvDisco.activeRouteIndices: uint256[5]` |
-| Recompute trigger | Every vote / unvote / propose | `_recomputeActiveSet:L2290` |
+| Recompute trigger | Every vote / unvote / propose | `_recomputeActiveSet` |
+| Live routes per asset | 16 (`MAX_LIVE_ROUTES`, R60 Q93 2026-11-18). Every loop over routes is over the live set | `LtvDisco._liveRoutes` |
 | Hops | 2 max | `proposeRoute:L2208` |
 | Min TWAP | 1 hour | `Oracle.MIN_TWAP_SECS = 3600` |
 | Starting-LTV cap | 40 % | `MembraneConstants.MAX_STARTING_LTV = 4e17` |
@@ -2279,7 +2281,11 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   ordinary-bond transfers without bridge consumption or a vault recap callback.
   The Registry/facet writes the declaration and redemption-only `phiRankRate` to
   the avoidance snapshot, opens the twelve-hour decrease lock, records any
-  shortfall as `owedPhi`, and accepts permissionless exact repayment. Owed φ
+  shortfall as `owedPhi`, and accepts permissionless exact repayment. [Q93,
+  2026-11-18, owner rulings 2026-11-13 and 2026-11-15] While `owedPhi > 0`
+  a new incident takes NO new charge (one open incident at a time, so the
+  most a vault owes is one bond); the rank, the forced declaration and the
+  lock still apply, and a failure after `repayPhi` charges again. Owed φ
   blocks new Transmuter draws and ordinary-bond withdrawal while lender
   redemption remains live. Paid value uses the paired-only RevenueDistributor
   path, with end-to-end balance checks and atomic rollback. When the incident
@@ -2345,7 +2351,7 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
 | facet → registry + PointsSystem | exact `slashAmountOnLoss`; `reportCuratorLoss` for curator and affiliate; curator/affiliate fee awards | listed primary-factory CuratorVault, activated automatically on permissionless listing | `contracts/vaults/CuratorIncentiveFacet.sol` |
 | any caller → vault | `retryCuratorLoss`; `withdrawBufferedFees` mature release | permissionless cranks; funds route to the historical beneficiaries stored with the liabilities | `contracts/vaults/CuratorVault.sol:1132-1159` |
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
-| allocator → registry → bond escrow | `creditAum` validates the factory-bound escrow and calls `enforceCoverage(nextAum, redemptionExposure[vault])`: ordinary bond uses proposed AUM, bridge uses current live exposure | allocator only; applies to incentive-enabled redemption-exposed vaults; zero/code-less escrow fails closed | `contracts/CuratorRegistry.sol:826-842`; `contracts/vaults/CuratorBondEscrow.sol:367-385` |
+| allocator → registry → bond escrow | `creditAum` first checks `nextAum ≤ aumCap(vault)` (the CDT registry bond schedule) for EVERY vault (R59, Q93 2026-11-18: a paired vault used to skip it), then validates the factory-bound escrow and calls `enforceCoverage(nextAum, redemptionExposure[vault])`: ordinary bond uses proposed AUM, bridge uses current live exposure | allocator only; applies to incentive-enabled redemption-exposed vaults; zero/code-less escrow fails closed | `contracts/CuratorRegistry.sol:826-842`; `contracts/vaults/CuratorBondEscrow.sol:367-385` |
 | paired CuratorVault → Transmuter → bond escrow | `drawForVault` rounds to the exactly representable paired-native draw, computes cumulative post-draw exposure, then calls centralized `enforceCoverage(trackedAum, postDrawExposure)` before token movement | listed redemption-exposed vault; zero, code-less, or underfunded escrow fails closed | `contracts/Transmuter.sol:2220-2247,2488-2506` |
 | engine → registry | `nextRedemptionBucket` / `redemptionBucketSlice` / `redemptionBucketAum` walk | — (view) | HP-38c |
 | registry → revdist | `safeTransfer` + `recordRevenue("CDT", slashed)` | must be on `revenueSources` allowlist (R-1) | HP-8 |

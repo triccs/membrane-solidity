@@ -137,7 +137,8 @@ contract CuratorPhiFacet {
     }
 
     /// @notice Charge and latch one actually under-served positive assignment
-    ///         while the vault was below avoidance.
+    ///         while the vault was below avoidance. No charge is taken while
+    ///         an earlier one is unpaid (`owedPhi > 0`).
     /// @dev The Registry authenticates the RedemptionEngine, which invokes this
     ///      only after observing actual service below the positive assignment.
     ///      Ordinary bond insufficiency is represented by `owedPhi`; malformed
@@ -174,7 +175,14 @@ contract CuratorPhiFacet {
             abi.encode(PHI_INCIDENT_DOMAIN, vault, state.declarationVersion[vault], incidentNonce, avoidanceRate)
         );
         ICuratorBondEscrow bondEscrow = ICuratorBondEscrow(escrow);
-        charge = bondEscrow.requiredBondForAum(currentAum);
+        // One open incident at a time (owner, 2026-11-13 and 2026-11-15: cap
+        // the unpaid failed-recall charge; "do not charge a curator for
+        // something it cannot learn to avoid"). While an earlier charge is
+        // unpaid, a new failure brings NO new charge, so the most a vault can
+        // owe is one bond. The rank, the forced declaration and the 12-hour
+        // lock below still apply: rank is information and costs nothing.
+        // `repay` clears `owedPhi`, and the next failure charges again.
+        if (state.owedPhi[vault] == 0) charge = bondEscrow.requiredBondForAum(currentAum);
 
         if (charge != 0) {
             IERC20 paired = bondEscrow.pairedAsset();

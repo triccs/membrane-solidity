@@ -28,7 +28,7 @@ CapControllerInvariants	57
 CarryLens	15033
 CarryStage5ProvenanceManifest	12128
 CarryWithdrawalWindow	57
-Cdp	63417
+Cdp	64430
 CdpInternal	57
 CdpInvariants	57
 CdpRouter	9501
@@ -40,13 +40,13 @@ Create2	57
 CuratorAllocator	10842
 CuratorBondEscrow	15429
 CuratorCarryLedger	16600
-CuratorIncentiveFacet	20318
+CuratorIncentiveFacet	20916
 CuratorIncentiveStorage	57
-CuratorPhiFacet	6745
+CuratorPhiFacet	6773
 CuratorPhiStorage	57
 CuratorRateIndex	13669
 CuratorRedemptionFacet	8638
-CuratorRegistry	24557
+CuratorRegistry	24513
 CuratorRegistryInvariants	57
 CuratorRegistryRateFacet	2067
 CuratorSupplyFacet	9237
@@ -66,7 +66,7 @@ DeploymentVaultYearnV2	22413
 DirectVenueFamilyBinding	2258
 DirectVenueFamilyBindingHash	57
 DirectVenueFamilyFactory	5466
-DiscoCapVoting	3554
+DiscoCapVoting	5783
 DiscoVault	19888
 DiscoVaultFactory	22772
 E2E_Disco	118
@@ -84,7 +84,7 @@ Errors	57
 ExpirySeriesAdapter	4679
 FloorGuarantorInvariants	57
 FounderRevenue	1136
-FrontendLens	8072
+FrontendLens	8940
 GasAuditAggregator	357
 GasAuditControls	181
 GasBurnerCallVenue	423
@@ -101,7 +101,7 @@ KeeperCarrySourceReceipt	57
 KeeperExecutionReserveLedger	6705
 KeeperWorkRootLedger	5578
 LenderYieldAllocationLedger	9485
-LiqQueue	25770
+LiqQueue	24130
 LiqQueueEagerReference	22983
 LiqQueueInvariants	57
 LiquidationEngine	22488
@@ -114,7 +114,7 @@ LqBidderDeployer	21688
 LqBidderVault	17377
 LqProfileRegistry	22213
 LqProfileRegistryHarness	2491
-LtvDisco	54045
+LtvDisco	55014
 LtvDiscoInvariants	57
 LyingVenue	675
 Math	57
@@ -219,7 +219,7 @@ TrancheShareHistory	2337
 TrancheVault	18951
 TrancheVaultFactory	23016
 TransientSlot	57
-Transmuter	55499
+Transmuter	56989
 TransmuterInvariants	57
 TwalOracle	5515
 UniswapV3Adapter	6300

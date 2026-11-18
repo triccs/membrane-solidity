@@ -206,6 +206,19 @@ contract CuratorBondEscrowTest is Test {
         escrow.contributeBridge(amount);
     }
 
+    /// @dev R59 (Q93): the CDT registry bond caps the AUM of a paired vault as
+    ///      well. Post the bond the curve needs at ramp 0 (20 % of the AUM above
+    ///      the bond-free base) so `creditAum(aum)` is admitted. The paired
+    ///      escrow under test is not touched.
+    function _postCdtRegistryBondFor(uint256 aum) internal {
+        uint256 bond = (aum - registry.BASE_CAP()) * registry.BOND_CURVE_START_WAD() / 1e18;
+        cdt.mint(DONOR, bond);
+        vm.startPrank(DONOR);
+        cdt.approve(address(registry), bond);
+        registry.postBond(address(vault), bond);
+        vm.stopPrank();
+    }
+
     function _succeed() internal {
         vm.prank(CURATOR_A);
         vault.setCurator(CURATOR_B);
@@ -221,6 +234,7 @@ contract CuratorBondEscrowTest is Test {
         // 0.05% of 1,200,000 canonical units leaves 400 paired units of
         // vault-wide excess. Each historical owner may request 300, but the
         // requests deliberately do not reserve that shared excess.
+        _postCdtRegistryBondFor(1_200_000e18);
         allocator.credit(registry, address(vault), 1_200_000e18);
         assertEq(escrow.requiredBond(), 600e6);
         assertEq(escrow.excessBond(), 400e6);
@@ -412,6 +426,7 @@ contract CuratorBondEscrowTest is Test {
         // The requests opened with no floor. Raising the floor during the
         // cooldown leaves only 100 of executable excess; neither request owns
         // or reserves that excess before execution.
+        _postCdtRegistryBondFor(1_800_000e18);
         allocator.credit(registry, address(vault), 1_800_000e18);
         assertEq(escrow.requiredBond(), 900e6);
         vm.warp(unlockTime);

@@ -590,6 +590,203 @@ contract DiscoCapVotingTest is Test {
         assertEq(cdp.capOf(ATOM), 1000e18);
     }
 
+    // -----------------------------------------------------------------
+    // R61 — the voter set is bounded and a dead voter can be removed.
+    // -----------------------------------------------------------------
+
+    /// @dev The per-transaction gas cap (EIP-7825).
+    uint256 internal constant TX_GAS_CAP = 16_777_216;
+
+    /// @notice INSTANCE REGRESSION for board defect R61 (run 2026-11-13). One
+    ///         aged minimum deposit is passed from address to address, and
+    ///         each address votes. Every address but the last then has no
+    ///         stake, and before the fix every one stayed in the voter list
+    ///         for ever: 3,860 of them put `applyCap` over the gas cap and the
+    ///         asset's supply cap could never move again.
+    /// @dev    Uses only the ABI that existed before the fix, so the same
+    ///         test runs red on the old code. REAL LtvDisco.
+    ///         N10 direction: the attacker wants the list LONG. A bound that
+    ///         also shut out an honest staker would be the opposite failure:
+    ///         see `test_R61_strongerVoterTakesAPlace_weakerCannot`.
+    function test_R61_cycledDeposit_cannotGrowTheVoterSet_applyStaysUnderTheTxGasCap() public {
+        // An honest staker votes first.
+        _deposit(ALICE, ATOM, 1_000e18);
+        // The attacker's one deposit: the LtvDisco minimum, 1 MBRN.
+        bytes32 key = _deposit(BOB, ATOM, 1e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000_000e18);
+
+        address holder = BOB;
+        uint256 accepted;
+        for (uint256 i = 0; i < 4_000; ++i) {
+            vm.prank(holder);
+            try voting.castVote(ATOM, 1e18) {
+                ++accepted;
+            } catch {
+                break; // the set is full: the attacker cannot add another
+            }
+            address next = address(uint160(0x100000 + i));
+            vm.prank(holder);
+            disco.updateDeposit(key, next, address(0), false);
+            holder = next;
+        }
+        assertLt(accepted, 4_000, "the attacker was stopped before 4,000 voters");
+        assertLe(voting.voterCount(ATOM), 513, "the voter set is bounded");
+
+        uint256 g = gasleft();
+        voting.applyCap(ATOM);
+        uint256 used = g - gasleft();
+        emit log_named_uint("applyCap gas with the set full of dead voters", used);
+        assertLt(used, TX_GAS_CAP, "applyCap fits in one transaction");
+        (, uint256 cap,,) = cdp.supplyCaps(cdp.supplyCapIndex(ATOM) - 1);
+        assertGt(cap, 0, "the cap moved");
+    }
+
+    /// @notice Anyone removes a voter whose stake has left. A voter that still
+    ///         has weight cannot be removed that way.
+    function test_R61_pruneVoter_removesOnlyADeadVoter() public {
+        _deposit(ALICE, ATOM, 1_000e18);
+        bytes32 key = _deposit(BOB, ATOM, 1e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 500e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 100e18);
+        assertEq(voting.voterCount(ATOM), 2);
+
+        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.VoterStillLive.selector, BOB, 1e18));
+        voting.pruneVoter(ATOM, BOB);
+
+        // BOB's stake moves to CARL. BOB is now a dead voter.
+        vm.prank(BOB);
+        disco.updateDeposit(key, CARL, address(0), false);
+        vm.prank(CARL); // any caller
+        voting.pruneVoter(ATOM, BOB);
+        assertEq(voting.voterCount(ATOM), 1, "the dead voter is gone");
+        assertEq(voting.proposedCap(ATOM, BOB), 0, "and its proposal with it");
+        assertEq(voting.countedDepositsTotal(ATOM), 1, "its part of the bound is free");
+        assertEq(voting.weightedAverage(ATOM), 500e18, "only ALICE's vote counts");
+
+        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.NotAVoter.selector, ATOM, BOB));
+        voting.pruneVoter(ATOM, BOB);
+    }
+
+    /// @notice `clearVote` takes the caller out of the set.
+    function test_R61_clearVote_leavesTheSet() public {
+        _deposit(ALICE, ATOM, 1_000e18);
+        _deposit(BOB, ATOM, 3_000e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 100e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 500e18);
+        assertEq(voting.weightedAverage(ATOM), 400e18, "(1000 x 100 + 3000 x 500) / 4000");
+
+        vm.prank(BOB);
+        voting.clearVote(ATOM);
+        assertEq(voting.voterCount(ATOM), 1);
+        assertEq(voting.countedDepositsTotal(ATOM), 1);
+        assertEq(voting.weightedAverage(ATOM), 100e18, "only ALICE's vote counts");
+    }
+
+    /// @dev Fill the whole deposit bound with voters that hold real,
+    ///      committed stake of `each` MBRN in one deposit.
+    function _fillSet(uint256 each) internal {
+        uint256 n = voting.MAX_COUNTED_DEPOSITS();
+        for (uint256 i = 0; i < n; ++i) {
+            address v = address(uint160(0x200000 + i));
+            vm.prank(OWNER);
+            mbrn.mint(v, each);
+            vm.startPrank(v);
+            mbrn.approve(address(disco), each);
+            disco.submitDeposit(ATOM, 90, each, address(0), address(0));
+            vm.stopPrank();
+        }
+        _commit();
+        for (uint256 i = 0; i < n; ++i) {
+            vm.prank(address(uint160(0x200000 + i)));
+            voting.castVote(ATOM, 100e18);
+        }
+    }
+
+    /// @notice When the bound is reached a voter with MORE committed weight
+    ///         takes the place of one with less. One with less cannot.
+    function test_R61_strongerVoterTakesAPlace_weakerCannot() public {
+        _deposit(ALICE, ATOM, 50e18); // stronger than every 10-MBRN voter
+        _deposit(BOB, ATOM, 5e18); // weaker than every 10-MBRN voter
+        _fillSet(10e18);
+        uint256 max = voting.MAX_COUNTED_DEPOSITS();
+        assertEq(voting.countedDepositsTotal(ATOM), max, "the bound is reached");
+        address victim = address(uint160(0x200000));
+
+        // No room without an eviction.
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.VoterSetFull.selector, ATOM, max + 1, max));
+        voting.castVote(ATOM, 900e18);
+
+        // The weaker voter cannot take a place.
+        address[] memory evict = new address[](1);
+        evict[0] = victim;
+        vm.prank(BOB);
+        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.EvictWeightNotLower.selector, victim, 10e18, 5e18));
+        voting.castVoteEvicting(ATOM, 900e18, evict);
+        assertEq(voting.proposedCap(ATOM, victim), 100e18, "the victim's vote stands");
+
+        // The stronger voter can.
+        uint256 avgBefore = voting.weightedAverage(ATOM);
+        assertEq(avgBefore, 100e18, "every voter proposed 100");
+        vm.prank(ALICE);
+        voting.castVoteEvicting(ATOM, 900e18, evict);
+        assertEq(voting.proposedCap(ATOM, victim), 0, "the weaker voter's proposal is gone");
+        assertEq(voting.countedDepositsTotal(ATOM), max, "the bound still holds");
+        assertEq(voting.voterCount(ATOM), max, "one out, one in");
+        // (511 x 10 x 100 + 50 x 900) / (5110 + 50)
+        assertEq(voting.weightedAverage(ATOM), (uint256(5110e18) * 100e18 + uint256(50e18) * 900e18) / 5160e18);
+    }
+
+    /// @notice Worst case of `applyCap`: the bound is full of LIVE voters.
+    ///         Two shapes: one deposit per voter (most voters), and the most
+    ///         deposits per voter (most deposits read per voter).
+    function test_R61_applyCap_worstCaseGas_staysUnderTheTxGasCap() public {
+        _fillSet(10e18);
+        uint256 g = gasleft();
+        voting.applyCap(ATOM);
+        uint256 manyVoters = g - gasleft();
+        emit log_named_uint("applyCap gas, 512 voters x 1 deposit", manyVoters);
+        assertLt(manyVoters, TX_GAS_CAP / 2, "half the per-transaction cap is left");
+
+        // OSMO: voters with 100 deposits each (LtvDisco's per-user maximum).
+        uint256 per = disco.MAX_USER_DEPOSITS_PER_ASSET();
+        uint256 voters = voting.MAX_COUNTED_DEPOSITS() / per;
+        for (uint256 i = 0; i < voters + 1; ++i) {
+            address v = address(uint160(0x300000 + i));
+            vm.prank(OWNER);
+            mbrn.mint(v, per * 1e18);
+            vm.startPrank(v);
+            mbrn.approve(address(disco), per * 1e18);
+            for (uint256 k = 0; k < per; ++k) {
+                disco.submitDeposit(OSMO, 90, 1e18, address(0), address(0));
+            }
+            vm.stopPrank();
+        }
+        _commit();
+        for (uint256 i = 0; i < voters; ++i) {
+            vm.prank(address(uint160(0x300000 + i)));
+            voting.castVote(OSMO, 100e18);
+        }
+        // One more 100-deposit voter does not fit.
+        vm.prank(address(uint160(0x300000 + voters)));
+        vm.expectRevert();
+        voting.castVote(OSMO, 100e18);
+
+        g = gasleft();
+        voting.applyCap(OSMO);
+        uint256 manyDeposits = g - gasleft();
+        emit log_named_uint("applyCap gas, 5 voters x 100 deposits", manyDeposits);
+        assertLt(manyDeposits, TX_GAS_CAP / 2, "half the per-transaction cap is left");
+    }
+
     function test_apply_revertsWithNoLiveVotes() public {
         vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.NoLiveVotes.selector, ATOM));
         voting.applyCap(ATOM);

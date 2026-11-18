@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {Script, console2} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {MembraneToken, IMintableBurnableERC20} from "../contracts/lib/Tokenfactory.sol";
+import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {FounderRevenue} from "../contracts/FounderRevenue.sol";
 import {Oracle} from "../contracts/Oracle.sol";
@@ -24,8 +24,6 @@ import {SystemDiscounts} from "../contracts/SystemDiscounts.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
 import {VolatilityTracker, IVolPriceSource} from "../contracts/VolatilityTracker.sol";
 import {Vesting} from "../contracts/Vesting.sol";
-import {Staking} from "../contracts/Staking.sol";
-import {Governance} from "../contracts/Governance.sol";
 import {LtvDisco} from "../contracts/LtvDisco.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
@@ -67,8 +65,15 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 /// @title  DeployFullSystem
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
 ///         (`DeployLiquidationCore`) PLUS the tranche / governance / auxiliary
-///         layer (Transmuter, LtvDisco, CapController, Staking, Vesting,
-///         Governance, PointsSystem, SystemDiscounts, Acquisition, TwalOracle).
+///         layer (Transmuter, LtvDisco, CapController, Vesting,
+///         PointsSystem, SystemDiscounts, TwalOracle).
+///
+///         NOT DEPLOYED (R76): `Staking` and `Governance`. Both contracts stay
+///         in `contracts/`. Staking is ruled not in use (2026-07-06). The
+///         Governance contract is an interim stand-in whose `castVote` takes
+///         voting power from the caller, so a deployed instance is a vote
+///         anyone can win. Do not add either back without wiring real stake
+///         reads first.
 ///
 /// @dev    DEPLOY ORDERING — prediction-free except the existing Debt→CDP
 ///         adjacency. The contracts are deployed in dependency order so every
@@ -76,7 +81,7 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 ///
 ///         tokens → Oracle/TwalOracle → Collateral → RevenueDistributor →
 ///         SystemDiscounts → Debt → CDP → Auction → LiqQueue → Engine →
-///         (SellWall) → PointsSystem → Vesting → Staking → Governance →
+///         (SellWall) → PointsSystem → Vesting →
 ///         LtvDisco → Acquisition → Transmuter → CapController.
 ///
 ///         CYCLES are broken by post-deploy wiring, NOT predicted addresses:
@@ -87,8 +92,9 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 ///         - Transmuter ↔ CapController: Transmuter is deployed first;
 ///           CapController's constructor takes it; then
 ///           `transmuter.initialize(ltvDisco, capController)` wires back.
-///         - Auction ↔ Staking: kept asymmetric (`sendToStakers=false`,
-///           `Auction.stakingContract=0`) exactly as the core, so no cycle.
+///         - Auction → Staking: none. `sendToStakers=false` and
+///           `Auction.stakingContract=0`, as in the core. Staking is not
+///           deployed (R76).
 ///
 ///         Config VALUES mirror `DeployLiquidationCore` for the core slice and
 ///         use launch-sane, validation-passing values for the new organs.
@@ -148,10 +154,10 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 //          abi.encodePacked(token, fee, /*[mid, fee,]*/ address(cdt)));  // onlyOwner
 //    Review maxSlippage (default 90%) per-asset against liquidity depth.
 //
-// E. AUCTION → STAKING — kept deferred (sendToStakers=false, stakingContract=0)
-//    to avoid the Auction↔Staking constructor cycle. If staker fee revenue is
-//    wanted, redeploy Auction with stakingContract set (predict Staking's
-//    address) and sendToStakers=true; document the address-prediction.
+// E. STAKING AND GOVERNANCE — NOT DEPLOYED (R76). Auction keeps
+//    sendToStakers=false and stakingContract=0. Staking is ruled not in use,
+//    and the Governance contract takes voting power from the caller. Neither
+//    may be deployed until real stake reads are wired and the owner rules it.
 //
 // F. OWNERSHIP RENOUNCE — call `renounceOwnership()` on every organ, and revoke
 //    the deployer's token MINTER/BURNER admin once the protocol roles above are
@@ -192,6 +198,12 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 // J. RE-RUN THE GATE — after any wiring change, re-run the deploy sim; the
 //    _assertConformance() block + CI `Deploy conformance (sim)` step must stay
 //    green.
+//
+// K. PROTOCOL TREASURY — set PROTOCOL_TREASURY env to the account that receives
+//    an unsold frozen custody clone (`Cdp.routeFrozenToBadDebt`). It can claim
+//    the clone's tokens if the issuer lifts the freeze. The script default is a
+//    placeholder. The slot cannot be changed after the owner renounces (R75).
+//    On chain id 1 the gate refuses the placeholder, and the FOUNDER placeholder.
 // ===========================================================================
 contract DeployFullSystem is Script {
     uint256 internal constant DECIMAL = 1e18;
@@ -201,7 +213,9 @@ contract DeployFullSystem is Script {
     uint256 internal constant BASE_INTEREST_RATE = 3e16;
     uint256 internal constant DEBT_CAP = 1_000_000_000e18;
     uint256 internal constant AFFILIATE_FEE_MAX = 1e16;
-    uint256 internal constant MAX_ADAPTIVE_RATE = 2e18;
+    /// @dev R65: 100 % a year, the code hard cap (`MAX_INTEREST_RATE_BPS`).
+    ///      Owner, 2026-11-15: "Maximum rate 100 %." It was 2e18.
+    uint256 internal constant MAX_ADAPTIVE_RATE = 1e18;
     uint256 internal constant BORROW_LIMIT_PCT = 1e17;
     uint256 internal constant LIQUIDATION_DELAY_S = 8 hours;
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
@@ -334,8 +348,6 @@ contract DeployFullSystem is Script {
         PointsSystem points;
         VolatilityTracker volTracker;
         Vesting vesting;
-        Staking staking;
-        Governance governance;
         LtvDisco disco;
         Transmuter transmuter;
         SacrificeLedger sacrificeLedger;
@@ -426,7 +438,7 @@ contract DeployFullSystem is Script {
         // Expiry = now + 4y; Vesting (deployed below, same tx batch ⇒ same
         // block.timestamp) stamps the identical founderVestStart, asserted
         // in _assertConformance.
-        s.founderRevenue = new FounderRevenue(vm.envOr("FOUNDER", address(0xF04D)));
+        s.founderRevenue = new FounderRevenue(vm.envOr("FOUNDER", SIM_FOUNDER));
         s.revdist = new RevenueDistributor(
             owner,
             gov,
@@ -531,32 +543,9 @@ contract DeployFullSystem is Script {
         // the sim exercises the founder paths. Set the REAL founder wallet
         // before mainnet.
         s.vesting =
-            new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18, vm.envOr("FOUNDER", address(0xF04D)));
+            new Vesting(owner, gov, IERC20(address(s.mbrn)), 10_000_000e18, vm.envOr("FOUNDER", SIM_FOUNDER));
 
-        Staking.Config memory stcfg = Staking.Config({
-            unstakingPeriodS: 14 days,
-            lockDurationCeilingS: 365 days,
-            maxCommissionRate: 1e17,
-            vestingRevMultiplier: 1,
-            positionsContract: address(s.cdp),
-            auctionContract: address(s.auction),
-            vestingContract: address(s.vesting)
-        });
-        s.staking = new Staking(owner, gov, IMintableBurnableERC20(address(s.mbrn)), stcfg);
-
-        Governance.Config memory gcfg = Governance.Config({
-            minimum_total_stake: 1e18,
-            vesting_voting_power_multiplier: 1,
-            proposal_voting_period: 7 days,
-            expedited_proposal_voting_period: 1 days,
-            proposal_effective_delay: 1 days,
-            proposal_expiration_period: 14 days,
-            proposal_required_stake: 1_000_000_000,
-            proposal_required_quorum: 33e16,
-            proposal_required_threshold: 51e16,
-            quadratic_voting: false
-        });
-        s.governance = new Governance(owner, gov, gcfg);
+        // R76: Staking and Governance are NOT deployed (see the header).
 
         LtvDisco.Config memory dcfg = LtvDisco.Config({
             // Defense-in-depth vs the LTV-M-03 dust-saturation attack: block
@@ -667,11 +656,16 @@ contract DeployFullSystem is Script {
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqEscrow));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
-        // MBRN: auction sells it, staking pays rewards. Acquisition is no
-        // longer deployed, so it is NOT granted MINTER_ROLE — a non-deployed
-        // organ holding mint rights is the worst of both worlds.
-        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
-        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
+        // MBRN mint rights go ONLY to the organs that call `Tokenfactory.mint`
+        // on it. Acquisition is no longer deployed, so it is NOT granted
+        // MINTER_ROLE — a non-deployed organ holding mint rights is the worst
+        // of both worlds.
+        // R62: Vesting mints in three functions (`withdrawUnlocked`,
+        // `withdrawVestedUnlocked`, `withdrawFounderUnlocked`) and held no
+        // role, so every vesting and founder withdrawal reverted. Auction
+        // sells MBRN that Disco already holds and has no mint call, so it
+        // holds no role any more.
+        s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.vesting));
         // PointsSystem mints the 100k/month emissions on claim; the epoch
         // pie is the supply cap (claim formula bounds each class's mint).
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.points));
@@ -843,11 +837,9 @@ contract DeployFullSystem is Script {
         _onboardLaunchAsset(s, SCRVUSD, SCRVUSD_MAX_LTV, SCRVUSD_SUPPLY_CAP, SCRVUSD_LTV_CAP,
             vm.envOr("SCRVUSD_TOKEN", address(0)));
 
-        // Staking / Vesting / Governance one-shot wiring.
-        s.staking.initialize(address(s.revdist));
+        // Vesting one-shot wiring. (Staking and Governance are not deployed, R76.)
         // Vesting's only wiring arg is the neutron proxy (unset on this chain).
         s.vesting.initialize(address(0));
-        s.governance.initialize(address(s.staking));
 
         // LtvDisco core peers are required for collateral registration and
         // route voting. The V3 route source is REQUIRED on mainnet (see the
@@ -1066,6 +1058,19 @@ contract DeployFullSystem is Script {
         // also makes `routeFrozenToBadDebt` (onlyAuction) unreachable — so a
         // frozen position would have no write-off path at all.
         s.auction.setCdpBlacklistExtraction(address(s.cdp));
+
+        // R75 — the recipient of an unsold frozen custody clone.
+        // `Cdp.routeFrozenToBadDebt` detaches the clone to `protocolTreasury`,
+        // or to `owner` when that is unset. After the owner renounces, `owner`
+        // is zero and `PositionCustody.detach` reverts on zero, so a frozen
+        // position that no auction sold could never be written off. The
+        // setter is `onlyOwner`, so it must be called HERE.
+        // The recipient claims the clone's tokens with `PositionCustody.claim`
+        // if the issuer ever lifts the freeze, so it must be an account that
+        // can send a transaction. PROTOCOL_TREASURY selects it. The default is
+        // a representative non-zero address for the simulation, like FOUNDER.
+        // Set the REAL address before mainnet (checklist item K).
+        s.cdp.setProtocolTreasury(vm.envOr("PROTOCOL_TREASURY", SIM_TREASURY));
 
         // NOTE — no per-denom custody call here, and none is needed any more.
         // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
@@ -1524,6 +1529,22 @@ contract DeployFullSystem is Script {
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
     ///      deploy SIM instead of mainnet (bug-to-hardening). Each unit/integration
     ///      test wires its own stack, so only this gate sees the real graph.
+    /// @dev Simulation defaults of the FOUNDER and PROTOCOL_TREASURY env values.
+    address internal constant SIM_FOUNDER = address(0xF04D);
+    address internal constant SIM_TREASURY = address(0x7EA5);
+
+    /// @notice R75 class detector. On chain id 1 the founder (1 % revenue skim,
+    ///         9 % vest) and the protocol treasury (frozen custody clones) must
+    ///         not be the simulation defaults. Both are permanent after the
+    ///         owner renounces. Other chains (anvil, the CI sim) keep the defaults.
+    function _requireRealRecipients(uint256 chainId, address founder, address treasury) internal pure {
+        if (chainId != 1) return;
+        require(founder != SIM_FOUNDER, "DEPLOY: FOUNDER env unset -- founder is the simulation placeholder");
+        require(
+            treasury != SIM_TREASURY, "DEPLOY: PROTOCOL_TREASURY env unset -- treasury is the simulation placeholder"
+        );
+    }
+
     function _assertConformance(Sys memory s) internal {
         // Liquidation core (from DeployLiquidationCore).
         (address queuePositions,,,,,) = s.liqQueue.config();
@@ -1560,6 +1581,11 @@ contract DeployFullSystem is Script {
         require(
             s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
             "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
+        );
+        // R75 — unset, the frozen write-off path reverts after renounce.
+        require(
+            s.cdp.protocolTreasury() != address(0),
+            "DEPLOY: cdp.protocolTreasury unset -- routeFrozenToBadDebt reverts ZeroAddress after renounce"
         );
         // The clone factory/recycler on Collateral. Unwired, the CDP silently
         // falls back to local minting and never recycles, so every closed or
@@ -1751,6 +1777,16 @@ contract DeployFullSystem is Script {
             address(s.cdp.transmuterForPeg()) == address(s.transmuter),
             "DEPLOY: cdp.transmuterForPeg != transmuter -- every peg-debt borrow reverts TransmuterNotWired"
         );
+        // R65 — the seeded rate ceiling is inside the code hard cap. The Cdp
+        // constructor rejects a higher value; this pins the script constant
+        // so a later edit of it fails HERE with a readable reason.
+        {
+            (, uint256 maxAdaptiveRate,,) = s.cdp.ratesConfig();
+            require(
+                maxAdaptiveRate <= MembraneConstants.MAX_INTEREST_RATE_BPS,
+                "DEPLOY: cdp max adaptive rate above the 100% hard cap"
+            );
+        }
         (, address tmCdp,,,,,,,,,,,,) = s.transmuter.config();
         require(
             tmCdp == address(s.cdp),
@@ -1760,8 +1796,15 @@ contract DeployFullSystem is Script {
         // Transmuter ↔ CapController back-wire.
         require(s.capController.transmuter() == address(s.transmuter), "DEPLOY: capController.transmuter");
 
-        // Governance ↔ Staking, Staking ↔ RevDist.
-        require(address(s.governance.stakingVotingPower()) == address(s.staking), "DEPLOY: governance.staking");
+        // R76 — Staking and Governance are not deployed, so the former
+        // `governance.stakingVotingPower == staking` check is gone with them.
+        // What must hold in their place: no organ still points at a Staking
+        // contract. Auction is the only organ with such a pointer.
+        {
+            (,,,, address auctionStaking,,,,, bool sendToStakers,) = s.auction.config();
+            require(auctionStaking == address(0), "DEPLOY: auction.stakingContract must be zero (Staking not deployed)");
+            require(!sendToStakers, "DEPLOY: auction.sendToStakers must be false (Staking not deployed)");
+        }
 
         // CDT burn authority for the runtime burners (the latent gap the core
         // script left open). bytes32 role from the token.
@@ -1769,6 +1812,16 @@ contract DeployFullSystem is Script {
         require(s.cdt.hasRole(burner, address(s.liqQueue)), "DEPLOY: liqQueue needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.liqEscrow)), "DEPLOY: liqEscrow needs CDT BURNER_ROLE");
         require(s.cdt.hasRole(burner, address(s.revdist)), "DEPLOY: revdist needs CDT BURNER_ROLE");
+
+        // R62 — MBRN mint authority. Vesting mints on every vesting and
+        // founder withdrawal; without the role those calls revert inside the
+        // token. Auction never mints, so a role on it is a spare mint right.
+        {
+            bytes32 mbrnMinter = s.mbrn.MINTER_ROLE();
+            require(s.mbrn.hasRole(mbrnMinter, address(s.vesting)), "DEPLOY: vesting needs MBRN MINTER_ROLE");
+            require(s.mbrn.hasRole(mbrnMinter, address(s.points)), "DEPLOY: points needs MBRN MINTER_ROLE");
+            require(!s.mbrn.hasRole(mbrnMinter, address(s.auction)), "DEPLOY: auction must not hold MBRN MINTER_ROLE");
+        }
 
         // N4 — LiqQueue <-> LiquidationEscrow conformance. Both directions must
         // be non-zero AND mutually pointing, or the queue is a logic contract
@@ -1792,6 +1845,9 @@ contract DeployFullSystem is Script {
         );
         require(s.vesting.founder() != address(0), "DEPLOY: vesting.founder unset");
         require(s.founderRevenue.owner() == s.vesting.founder(), "DEPLOY: founderRevenue.owner != founder");
+        // R75 class: neither recipient can be changed once the owner renounces,
+        // and both have a simulation default. A mainnet deploy must name both.
+        _requireRealRecipients(block.chainid, s.vesting.founder(), s.cdp.protocolTreasury());
 
         // Curator layer (PORT-ONLY, W2): the registry must be initialized with
         // the factory + revdist wiring, and allowlisted as a RevenueDistributor
@@ -2040,8 +2096,6 @@ contract DeployFullSystem is Script {
         console2.log("LiquidationEngine", address(s.engine));
         console2.log("PointsSystem", address(s.points));
         console2.log("Vesting", address(s.vesting));
-        console2.log("Staking", address(s.staking));
-        console2.log("Governance", address(s.governance));
         console2.log("LtvDisco", address(s.disco));
         console2.log("Transmuter", address(s.transmuter));
         console2.log("CapController", address(s.capController));
