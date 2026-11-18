@@ -2714,8 +2714,35 @@ contract LtvDisco is
     ///         ~12s/block (and bounded above by the V3 max of 65_535).
     uint16 public constant MIN_OBS_CARDINALITY = 3600;
 
-    /// @notice Per-asset registry of proposed routes.
+    /// @notice Per-asset registry of proposed routes. APPEND-ONLY: a route's
+    ///         index is its id for ever and is never reused, so a vote sent
+    ///         for an index can never land on a different route.
     mapping(bytes32 => V3PoolSelector.Route[]) internal _routes;
+
+    /// @notice R60 — the most routes of one asset that can be LIVE (votable
+    ///         and eligible for the active set) at one time.
+    /// @dev    Every stake change of a voter — deposit, unstake request,
+    ///         unstake, restake, deposit hand-over — reads that voter's votes
+    ///         on each route and may re-rank the active set. Those loops ran
+    ///         over EVERY route ever proposed, and a proposal is free, so
+    ///         6,865 proposals put `requestUnstake` over the per-transaction
+    ///         gas cap and locked the asset's Disco stake in (board R60, run
+    ///         2026-11-13). Owner, 2026-11-15: "make it O(1) or cap it".
+    ///         The loops now run over the live routes only, at most this
+    ///         many, whatever was ever proposed. The active set is still the
+    ///         top 5 by votes, so 16 leaves 11 challengers.
+    ///         WHO CAN PROPOSE is unchanged while there is room. When the
+    ///         set is full, a route enters only with MORE votes than the
+    ///         weakest live route has (`proposeRouteAndVote`), and takes its
+    ///         place. So a place cannot be held without stake votes, and a
+    ///         staker with more weight than the weakest route always gets a
+    ///         route in.
+    uint256 public constant MAX_LIVE_ROUTES = 16;
+
+    /// @dev asset ⇒ ids (indices into `_routes[asset]`) of the live routes.
+    mapping(bytes32 => uint256[]) internal _liveRoutes;
+    /// @dev asset ⇒ route id ⇒ position in `_liveRoutes[asset]` plus one.
+    mapping(bytes32 => mapping(uint256 => uint256)) internal _livePos;
 
     /// @notice Per-(asset, routeIdx, voter) → vote weight.
     mapping(bytes32 => mapping(uint256 => mapping(address => uint256))) public votes;
@@ -2724,7 +2751,10 @@ contract LtvDisco is
     mapping(bytes32 => mapping(uint256 => uint256)) public totalVotesByRoute;
 
     /// @notice Per-asset → current active top-5 route indices.
-    mapping(bytes32 => uint8[5]) internal _activeRouteIndices;
+    /// @dev R60/R43: `uint32`, was `uint8`. Route ids are never reused, so
+    ///      they pass 255 on an asset with many proposals, and a `uint8`
+    ///      silently named a different route (R43).
+    mapping(bytes32 => uint32[5]) internal _activeRouteIndices;
     mapping(bytes32 => uint8) internal _activeRouteCount;
 
     /// @notice Per-asset → flag set when the asset has been bootstrapped.
@@ -2859,6 +2889,8 @@ contract LtvDisco is
     event Stream1QuoteTokensUpdated(uint256 count);
 
     event RouteProposed(bytes32 indexed asset, uint256 routeIdx);
+    /// @notice R60 — a live route lost its place to `byRouteIdx`.
+    event RouteEvicted(bytes32 indexed asset, uint256 routeIdx, uint256 byRouteIdx);
     event RouteVoted(bytes32 indexed asset, uint256 routeIdx, address indexed voter, uint256 weight);
     event RouteUnvoted(bytes32 indexed asset, uint256 routeIdx, address indexed voter, uint256 weight);
     event AssetBootstrapped(bytes32 indexed asset, uint256 startingLtv, uint8 decimalsCached);
@@ -2898,6 +2930,14 @@ contract LtvDisco is
     error AssetNotBootstrapped(bytes32 asset);
     error RouteHopCountOutOfRange(uint8 length);
     error RouteIndexOutOfRange(uint256 idx);
+    /// @notice R60 — `MAX_LIVE_ROUTES` routes are live. Use
+    ///         `proposeRouteAndVote` with more votes than the weakest has.
+    error RouteSetFull(bytes32 asset);
+    /// @notice R60 — the route was evicted (or never entered the live set).
+    error RouteNotLive(bytes32 asset, uint256 idx);
+    /// @notice R60 — a new route must bring MORE votes than the weakest live
+    ///         route has to take its place.
+    error RouteVotesNotAboveWeakest(uint256 offered, uint256 weakest);
     /// @notice §8 propose-time pre-check: route is non-canonical or lacks the
     ///         minimum observation history. Only raised when the route-health
     ///         gate is enabled.
@@ -2928,11 +2968,59 @@ contract LtvDisco is
     ///         or 2 (`hop_count_ok` in the Quint module).
     /// @dev    Mirrors qnt action `ProposeRoute`.
     ///         REENTRANCY: nonReentrant — public mutator.
+    ///         R60: reverts `RouteSetFull` when `MAX_LIVE_ROUTES` routes are
+    ///         live. A staker then uses `proposeRouteAndVote`.
     function proposeRoute(bytes32 asset, V3PoolSelector.Route calldata route)
         external
         nonReentrant
         returns (uint256 routeIdx)
     {
+        _requireProposable(asset, route);
+        if (_liveRoutes[asset].length >= MAX_LIVE_ROUTES) revert RouteSetFull(asset);
+        routeIdx = _pushLiveRoute(asset, route);
+        emit RouteProposed(asset, routeIdx);
+    }
+
+    /// @notice R60 — propose a route and vote `weight` on it in one call. If
+    ///         the live set is full, the route takes the place of the WEAKEST
+    ///         live route (fewest votes; among equals, the newest), and
+    ///         `weight` must be strictly more than that route's votes.
+    /// @dev    The votes are real: `weight` counts against the caller's stake
+    ///         like any `voteRoute`. An evicted route keeps its index, cannot
+    ///         be voted and is not read by any loop. Its voters' weight is
+    ///         free again at once (their totals are summed over live routes).
+    ///         The same route can be proposed again, as a new index.
+    function proposeRouteAndVote(bytes32 asset, V3PoolSelector.Route calldata route, uint256 weight)
+        external
+        nonReentrant
+        returns (uint256 routeIdx)
+    {
+        _requireProposable(asset, route);
+        if (weight == 0) revert ZeroAmount();
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 n = live.length;
+        uint256 evicted = type(uint256).max;
+        if (n >= MAX_LIVE_ROUTES) {
+            // The weakest live route. Bounded by MAX_LIVE_ROUTES.
+            uint256 weakest = type(uint256).max;
+            for (uint256 k = 0; k < n; ++k) {
+                uint256 id = live[k];
+                uint256 t = totalVotesByRoute[asset][id];
+                if (t < weakest || (t == weakest && id > evicted)) {
+                    weakest = t;
+                    evicted = id;
+                }
+            }
+            if (weight <= weakest) revert RouteVotesNotAboveWeakest(weight, weakest);
+            _dropLiveRoute(asset, evicted);
+        }
+        routeIdx = _pushLiveRoute(asset, route);
+        emit RouteProposed(asset, routeIdx);
+        if (evicted != type(uint256).max) emit RouteEvicted(asset, evicted, routeIdx);
+        _voteRoute(asset, routeIdx, weight);
+    }
+
+    function _requireProposable(bytes32 asset, V3PoolSelector.Route calldata route) internal view {
         if (!assetBootstrapped[asset]) revert AssetNotBootstrapped(asset);
         if (route.length == 0 || route.length > 2) revert RouteHopCountOutOfRange(route.length);
         // §8 propose-time pre-check (UX fail-fast): reject routes that can never
@@ -2947,9 +3035,29 @@ contract LtvDisco is
                 revert RouteUnhealthyAtPropose(asset);
             }
         }
+    }
+
+    /// @dev Append a route and make it live. The id is the array index.
+    function _pushLiveRoute(bytes32 asset, V3PoolSelector.Route memory route) internal returns (uint256 routeIdx) {
         _routes[asset].push(route);
         routeIdx = _routes[asset].length - 1;
-        emit RouteProposed(asset, routeIdx);
+        if (routeIdx > type(uint32).max) revert RouteIndexOutOfRange(routeIdx);
+        _liveRoutes[asset].push(routeIdx);
+        _livePos[asset][routeIdx] = _liveRoutes[asset].length;
+    }
+
+    /// @dev Take a route out of the live set (swap-and-pop).
+    function _dropLiveRoute(bytes32 asset, uint256 routeIdx) internal {
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 pos = _livePos[asset][routeIdx] - 1;
+        uint256 last = live.length - 1;
+        if (pos != last) {
+            uint256 moved = live[last];
+            live[pos] = moved;
+            _livePos[asset][moved] = pos + 1;
+        }
+        live.pop();
+        delete _livePos[asset][routeIdx];
     }
 
     /// @notice Cast `weight` votes from `msg.sender` on `routeIdx` for
@@ -2961,8 +3069,12 @@ contract LtvDisco is
     function voteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) external nonReentrant {
         if (!assetBootstrapped[asset]) revert AssetNotBootstrapped(asset);
         if (routeIdx >= _routes[asset].length) revert RouteIndexOutOfRange(routeIdx);
+        if (_livePos[asset][routeIdx] == 0) revert RouteNotLive(asset, routeIdx);
         if (weight == 0) revert ZeroAmount();
+        _voteRoute(asset, routeIdx, weight);
+    }
 
+    function _voteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) internal {
         uint256 newRouteVote = votes[asset][routeIdx][msg.sender] + weight;
         uint256 voterTotalAfter = _voterTotalWeight(asset, msg.sender) + weight;
         uint256 stake = _voterStake(asset, msg.sender);
@@ -2981,6 +3093,7 @@ contract LtvDisco is
     function unvoteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) external nonReentrant {
         if (!assetBootstrapped[asset]) revert AssetNotBootstrapped(asset);
         if (routeIdx >= _routes[asset].length) revert RouteIndexOutOfRange(routeIdx);
+        if (_livePos[asset][routeIdx] == 0) revert RouteNotLive(asset, routeIdx);
         if (weight == 0) revert ZeroAmount();
 
         uint256 prev = votes[asset][routeIdx][msg.sender];
@@ -2998,8 +3111,10 @@ contract LtvDisco is
     ///         that withdrawn stake can no longer steer route selection. Bounded
     ///         by the route count (same loop as `_voterTotalWeight`).
     function _clearVoterVotes(bytes32 asset, address voter) internal {
-        uint256 n = _routes[asset].length;
-        for (uint256 i = 0; i < n; i++) {
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 n = live.length; // R60: live routes only, at most MAX_LIVE_ROUTES
+        for (uint256 k = 0; k < n; k++) {
+            uint256 i = live[k];
             uint256 v = votes[asset][i][voter];
             if (v > 0) {
                 votes[asset][i][voter] = 0;
@@ -3034,9 +3149,11 @@ contract LtvDisco is
     ///         compose consistently. Recomputes the active set if anything moved.
     function _syncVotesToStake(bytes32 asset, address voter, uint256 oldEff, uint256 newEff) internal {
         if (oldEff == newEff || oldEff == 0) return;
-        uint256 n = _routes[asset].length;
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 n = live.length; // R60: live routes only, at most MAX_LIVE_ROUTES
         bool changed;
-        for (uint256 i = 0; i < n; ++i) {
+        for (uint256 k = 0; k < n; ++k) {
+            uint256 i = live[k];
             uint256 v = votes[asset][i][voter];
             if (v == 0) continue;
             uint256 nv = MembraneMath.mulRatio(v, newEff, oldEff);
@@ -3048,9 +3165,10 @@ contract LtvDisco is
     }
 
     function _voterTotalWeight(bytes32 asset, address voter) internal view returns (uint256 tot) {
-        uint256 n = _routes[asset].length;
-        for (uint256 i = 0; i < n; i++) {
-            tot += votes[asset][i][voter];
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 n = live.length; // R60: live routes only, at most MAX_LIVE_ROUTES
+        for (uint256 k = 0; k < n; k++) {
+            tot += votes[asset][live[k]][voter];
         }
     }
 
@@ -3066,7 +3184,8 @@ contract LtvDisco is
     ///         all run with nonReentrant). We do NOT nonReentrant here
     ///         because we ARE the callsite of the lock.
     function _recomputeActiveSet(bytes32 asset) internal {
-        uint256 n = _routes[asset].length;
+        uint256[] storage live = _liveRoutes[asset];
+        uint256 n = live.length; // R60: at most MAX_LIVE_ROUTES
         if (n == 0) {
             _activeRouteCount[asset] = 0;
             // Clear the Oracle side too — no active routes ⇒ no price.
@@ -3078,27 +3197,32 @@ contract LtvDisco is
         }
 
         // [STEP RA-1: partial selection-sort to find the top-5.]
-        // WHY: small N (typical routes <= 20). O(N*5) is fine — and we
-        // avoid an unbounded allocation of route indices.
-        uint8[5] memory top;
+        // WHY: O(N*5) over the LIVE routes, N <= MAX_LIVE_ROUTES (R60). The
+        // order is votes descending, then route id ascending — the order the
+        // scan over every index gave before. The live list is not kept in id
+        // order (an eviction swaps), so the id is compared explicitly.
+        uint32[5] memory top;
         uint8 picked = 0;
         bool[] memory used = new bool[](n);
 
         uint256 K = n < 5 ? n : 5;
         for (uint256 k = 0; k < K; k++) {
-            int256 bestIdx = -1;
+            uint256 bestPos = type(uint256).max;
+            uint256 bestId = 0;
             uint256 bestScore = 0;
-            for (uint256 i = 0; i < n; i++) {
-                if (used[i]) continue;
-                uint256 score = totalVotesByRoute[asset][i];
-                if (bestIdx == -1 || score > bestScore) {
-                    bestIdx = int256(i);
+            for (uint256 j = 0; j < n; j++) {
+                if (used[j]) continue;
+                uint256 id = live[j];
+                uint256 score = totalVotesByRoute[asset][id];
+                if (bestPos == type(uint256).max || score > bestScore || (score == bestScore && id < bestId)) {
+                    bestPos = j;
+                    bestId = id;
                     bestScore = score;
                 }
             }
-            if (bestIdx < 0) break;
-            used[uint256(bestIdx)] = true;
-            top[picked++] = uint8(uint256(bestIdx));
+            if (bestPos == type(uint256).max) break;
+            used[bestPos] = true;
+            top[picked++] = uint32(bestId);
         }
         // [/STEP RA-1]
 
@@ -3109,7 +3233,7 @@ contract LtvDisco is
         // NOTE: filtering is applied to the picked top-5 only — an unhealthy
         // route in a top-5 slot is dropped but a healthy route ranked #6 is
         // NOT promoted (bounded gas; documented in §13).]
-        uint8[5] memory finalTop;
+        uint32[5] memory finalTop;
         uint8 finalCount = 0;
         for (uint8 i = 0; i < picked; i++) {
             if (!routeHealthGateEnabled) {
@@ -3359,7 +3483,7 @@ contract LtvDisco is
         uint8 count = _activeRouteCount[asset];
         V3PoolSelector.Route[] memory active = new V3PoolSelector.Route[](count);
         for (uint8 i = 0; i < count; i++) {
-            uint8 routeIdx = _activeRouteIndices[asset][i];
+            uint32 routeIdx = _activeRouteIndices[asset][i];
             active[i] = _routes[asset][routeIdx];
         }
         _pushActiveRoutesToOracle(asset, active, count);
@@ -3369,12 +3493,29 @@ contract LtvDisco is
         return _activeRouteCount[asset];
     }
 
-    function activeRouteIndexAt(bytes32 asset, uint8 i) external view returns (uint8) {
+    /// @dev R60/R43: returns `uint32` (was `uint8`). Route ids pass 255.
+    function activeRouteIndexAt(bytes32 asset, uint8 i) external view returns (uint32) {
         return _activeRouteIndices[asset][i];
     }
 
+    /// @notice Every route ever proposed for `asset` (ids `0 .. count - 1`).
     function routeCountFor(bytes32 asset) external view returns (uint256) {
         return _routes[asset].length;
+    }
+
+    /// @notice R60 — how many routes are live (votable). At most `MAX_LIVE_ROUTES`.
+    function liveRouteCountFor(bytes32 asset) external view returns (uint256) {
+        return _liveRoutes[asset].length;
+    }
+
+    /// @notice R60 — the route id at position `i` of the live set (no order).
+    function liveRouteAt(bytes32 asset, uint256 i) external view returns (uint256) {
+        return _liveRoutes[asset][i];
+    }
+
+    /// @notice R60 — whether route `idx` is live.
+    function isRouteLive(bytes32 asset, uint256 idx) external view returns (bool) {
+        return _livePos[asset][idx] != 0;
     }
 
     function routeAt(bytes32 asset, uint256 idx) external view returns (V3PoolSelector.Route memory) {
@@ -3668,7 +3809,7 @@ contract LtvDisco is
 
         // [STEP BA-6: seed the route registry + push to Oracle.]
         if (pickedRoute.length > 0) {
-            _routes[asset].push(pickedRoute);
+            _pushLiveRoute(asset, pickedRoute); // id 0, live
             _activeRouteIndices[asset][0] = 0;
             _activeRouteCount[asset] = 1;
             // §14.2: seed the asset's allowed-quote set with the bootstrap
