@@ -164,4 +164,38 @@ contract DeployQ93ConformanceTest is Test {
         assertEq(s.cdp.owner(), address(0), "owner renounced");
         assertEq(s.cdp.protocolTreasury(), treasury, "treasury survives the renounce");
     }
+
+    // -----------------------------------------------------------------
+    // R76 — Staking and Governance are not in use
+    // -----------------------------------------------------------------
+
+    /// @dev The whole set of MBRN minters, read from the token's own
+    ///      `RoleGranted` events during the deploy. A mint right on any
+    ///      other contract fails this, whatever the contract is.
+    function test_R76_DeployGrantsMbrnMintRole_ToPointsAndVestingOnly() public view {
+        assertEq(mbrnMinters.length, 2, "exactly two MBRN minters");
+        bool points;
+        bool vesting;
+        for (uint256 i = 0; i < mbrnMinters.length; ++i) {
+            if (mbrnMinters[i] == address(s.points)) points = true;
+            if (mbrnMinters[i] == address(s.vesting)) vesting = true;
+        }
+        assertTrue(points && vesting, "the two minters are PointsSystem and Vesting");
+    }
+
+    /// @dev No created contract answers the getter that only `Governance`
+    ///      (`stakingVotingPower()`) or only `Staking` (`stakingTotals()`)
+    ///      has. `Governance.castVote` takes voting power from the caller, so
+    ///      a deployed instance is a vote anyone can win.
+    function test_R76_DeployCreatesNoStakingAndNoGovernanceContract() public view {
+        assertGt(created.length, 20, "the deploy created the organs from the sender");
+        for (uint256 i = 0; i < created.length; ++i) {
+            address a = created[i];
+            if (a.code.length == 0) continue;
+            (bool okG, bytes memory retG) = a.staticcall(abi.encodeWithSignature("stakingVotingPower()"));
+            assertFalse(okG && retG.length == 32, "a Governance contract was deployed");
+            (bool okS, bytes memory retS) = a.staticcall(abi.encodeWithSignature("stakingTotals()"));
+            assertFalse(okS && retS.length >= 32, "a Staking contract was deployed");
+        }
+    }
 }
