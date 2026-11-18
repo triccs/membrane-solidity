@@ -113,7 +113,7 @@ contract Bug06_ClearFreezeRedundantDiscoPbdDrain is Test {
         vm.prank(ALICE);
         mbrn.approve(address(disco), type(uint256).max);
         vm.prank(ALICE);
-        disco.submitDeposit(ATOM, 0, 200e18, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 200e18, address(0), address(0));
 
         // Open an auction.
         vm.prank(address(cdpSink));

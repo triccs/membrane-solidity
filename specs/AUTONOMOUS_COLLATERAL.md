@@ -77,10 +77,26 @@ struct CollateralAsset {
 
 **Rule:** for any asset whose `onboarding_window_end == 0` (genesis) OR whose
 window has passed, `currentMaxLTV(asset)` is computed dynamically from
-LTV Disco, **not** from a stored config field. Disco's
-`comparativeSupply(asset)` and the lending pool's comparative ratio drive
-the value (averaged per §5). The CDP reads this on every action that needs
-the LTV (deposit, withdraw, increase debt, liquidate).
+LTV Disco, **not** from a stored config field. The CDP reads this on every
+action that needs the LTV (deposit, withdraw, increase debt, liquidate).
+
+**What the Disco reading is (Q83 / defect R57, owner ruling 2026-11-13).**
+Each Disco deposit names an LTV **slot** (whole percent, 1–90). The reading
+is the **stake-weighted mean of the slots**: Σ(slot × MBRN in slot) ÷ Σ(MBRN)
+(Rust `query_average_ltvs`, `contracts/ltv_disco/src/query.rs:613-647`). The
+stakers in the highest slot are slashed first when the asset's bad debt
+reaches Disco (`BAD_DEBT_WATERFALL.md` §2.2), so the people who vote an LTV
+up carry the first loss for it. A move to a higher slot is immediate; a move
+to a lower slot waits `ltvSwitchingPeriod` (14 d) and the stake stays liable
+in the old slot until then. The reading is **rate-limited to 5 pp per 14 d**
+in both directions, and an asset's first reading starts at the value
+Collateral already reported (`temp_ltv`), so no stake can move an asset's LTV
+in one block. Inside the 90-day onboarding window Collateral ignores Disco,
+so the reading is **held at `temp_ltv` until the window ends** and starts to
+move only then; the hand-off at day 90 has no step. Until 2026-11-13 the code returned `assetTotalMbrn /
+assetTotalVT` capped at 90 % — 90 % for every covered asset — and stored no
+slot. The §4 averaging with a lending-pool ratio is NOT built (no such ratio
+exists in the code). Design memo: `docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`.
 
 **Why:** dynamic, market-driven LTV cannot be manipulated by governance
 toggle. The autonomous collateral path eliminates the need for an admin to
@@ -88,8 +104,12 @@ set/update an LTV per asset — Disco maintains it continuously.
 
 **Implementation:**
 - `Collateral.currentMaxLTV(asset)` is a public view; CDP consumes it.
-- Disco exposes `queueAverageLTV(asset)` and `comparativeSupply(asset)`.
-- The averaging happens in Collateral (or a thin shim), not in Disco.
+- Disco exposes `queryAverageLTV(asset)` (the rate-limited reading),
+  `targetAverageLTV(asset)` (the instantaneous stake-weighted vote) and
+  `comparativeSupply(asset)`.
+- The slot averaging and its rate limit happen in Disco. (On `master` the
+  owner-ruled 5 pp / 14 d glide lives in `Collateral`; this line does not
+  have it — memo §7.)
 
 **Bootstrap:** during the 90-day window, Disco doesn't have enough data to
 produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
@@ -138,10 +158,9 @@ it is one-shot + onlyOwner and the owner renounces, so a null oracle is
 unfixable post-launch. `DeployFullSystem._assertConformance` asserts
 `collateral.discoOracle() == disco`.
 
-**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** a fresh
-(unslashed) Disco pool reports `assetTotalMbrn / assetTotalVT == 1e18`, which
-`queryAverageLTV` caps at `MAX_LTV_HARD_CAP` (90%). Without a floor, a 1-wei
-MBRN deposit into a post-window asset would peg it to 90% LTV. `queryAverageLTV`
+**Supply floor (dust-saturation guard, LTV-M-03 / LTVP-M-09):** without a
+floor, a 1-wei MBRN deposit in slot 90 of a post-window asset would be the
+whole vote and would walk the asset to 90% LTV. `queryAverageLTV`
 therefore returns 0 (→ Collateral falls back to `temp_ltv`) while the backing
 supply is below `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. The
 `MIN_DISCO_LTV_SUPPLY` **code constant** (1,000 MBRN, `Constants.sol`) is the
@@ -648,26 +667,28 @@ Both methods are **gas-metered** and **fault-tolerant** on the caller
 side. A buggy or actively malicious venue can halt at most ONE
 liquidation per ban-window before it is globally banned (see §11.4).
 
-### 11.3 Registration
+### 11.3 Allocator-authenticated binding
 
-`Cdp.registerDeploymentVenue(positionId, venue, deployedAmount)`.
-Owner-only. Rejects:
+Borrowers have no manual venue-registration or deregistration surface. A
+position-aware `CuratorAllocator.allocate(positionId, vault, amount)` call
+atomically deposits and calls `Cdp.bindCuratorAllocation`. Cdp accepts that
+callback only from its set-once allocator, requires positive
+`CuratorAllocator.principalOf(user, vault)`, enforces the three-pointer bound,
+the per-user/per-vault single-position binding, and the active venue-address
+ban. `CuratorAllocator` validates the factory template provenance and the
+vault's immutable wiring before allocation; factory listing identifies the
+template and is not a permissioned per-vault approval.
 
-- `TooManyDeploymentVenues(3)` — list at cap.
-- `VenueAlreadyRegistered(venue)` — duplicate.
-- `VenueGloballyBanned(venue, until)` — banned.
-- `VenueHasNoFunds(venue)` — the immediate probe of
-  `retrievableCdt(msg.sender)` returned zero or reverted. This
-  prevents bogus pointers (or unimplemented contracts) from bloating
-  `deployedTo[]` and forcing the LE to burn gas on dead addresses
-  during liquidation.
-
-`deregisterDeploymentVenue(positionId, venue)` is the owner's swap-and-
-pop removal path.
+Allocator-authenticated burns call `Cdp.syncCuratorPrincipal`. Partial burns
+refresh the informational `deployedAmount`; the final principal burn releases
+the binding and removes the bounded `deployedTo` recall pointer.
 
 ### 11.4 The recall flow (LiquidationEngine Step 1.5)
 
 Inserted between Step 1 (debt accrue) and Step 2 (collateral assess).
+The state-changing engine entrypoints accept calls only from the wired
+`Cdp`, which owns the freeze/grace, solvency, and price-safety gates. This
+prevents a direct caller from persisting recall against a solvent borrower.
 For each non-banned venue in `position.deployedTo`:
 
 1. **Gas reserve check** — break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
@@ -677,22 +698,27 @@ For each non-banned venue in `position.deployedTo`:
    empty).
 3. **Cap** — `sendAmount = min(retrievable, outstandingDebt)`.
 4. **Gas reserve check** — break if `gasleft() < VENUE_CALL_GAS_LIMIT +
-   VENUE_LIQ_MIN_RESERVE_GAS` (500k + 300k).
+   VENUE_LIQ_MIN_RESERVE_GAS` (1.2m + 300k).
 5. **Balance-delta accounting** —
    `pre = cdt.balanceOf(engine);
-    venue.repayUserDebt{gas: 500_000}(owner, sendAmount);
+    venue.repayUserDebt{gas: 1_200_000}(owner, sendAmount);
     delta = cdt.balanceOf(engine) - pre;`
    Revert → mark venue failed + global ban. Zero delta → mark venue
    failed + global ban (silent failure is indistinguishable from
    theft). Otherwise: `cdt.safeTransfer(cdp, delta);
    cdp.applyVenueRecall(positionId, venue, min(delta, outstanding));`
+   The callback burns the same CDT amount atomically with debt retirement;
+   a missing burner role, token shortfall, or failed burn reverts the whole
+   recall, including the venue withdrawal and borrower-share burn.
 6. Break when the position is fully repaid.
 
-### 11.5 The 1-day global ban
+### 11.5 The 12-hour global ban
 
 When a venue fails (revert in either call, or silent zero-delta),
-`globalVenueBannedUntil[venue] = block.timestamp + 1 days`. The ban
-is **protocol-wide**, not per-position. Reasoning:
+`globalVenueBannedUntil[venue] = block.timestamp + 12 hours`. The ban is
+**protocol-wide**, not per-position, and operational only: it pauses recall and
+new/increased allocations while retaining the existing pointer, binding, and
+allocator-measured principal as carry coverage. Reasoning:
 
 - A venue that misbehaves for one user is overwhelmingly likely buggy
   or actively malicious for ALL users (shared code path, drained
@@ -700,11 +726,9 @@ is **protocol-wide**, not per-position. Reasoning:
 - Per-position bans would let a malicious venue grief every fresh
   position indefinitely. Global bans cap griefing at **one wasted
   liquidation per ban-window, protocol-wide**.
-- 1 day is long enough for users to deregister buggy venues and for
-  off-chain monitoring to flag the failure; short enough that a
-  transient venue outage doesn't permanently exile a benign vault.
-  After the ban window the venue is auto-rehabilitated and can be
-  re-registered.
+- 12 hours caps repeated recall grief without retroactively charging interest
+  on principal that remains deployed. After the window the venue is
+  automatically eligible for recall and allocation again.
 
 ### 11.6 Why balance-delta (not venue-reported amounts)
 
@@ -734,10 +758,9 @@ the venue's contractual responsibility to disclose to the user.
   - struct `DeploymentVenue`.
   - field `StoredPosition.deployedTo`.
   - mapping `globalVenueBannedUntil`.
-  - externals `registerDeploymentVenue`,
-    `deregisterDeploymentVenue`, `applyVenueRecall` (engine-only),
-    `markVenueLiquidationFailed` (engine-only), `getDeployedTo`,
-    `deployedToLength`.
+  - allocator callbacks `bindCuratorAllocation`, `syncCuratorPrincipal`;
+    engine-only `applyVenueRecall`, `markVenueLiquidationFailed`; and views
+    `getDeployedTo`, `deployedToLength`, `positionCoverage`.
 - `contracts/LiquidationEngine.sol`:
   - interface `ICdpDeploymentVenueView`.
   - storage `cdtToken` + setter `setCdtToken`.
@@ -837,8 +860,9 @@ ban, never a cascade deadlock). Best-effort, revert-free:
 5. `_checkInvariants()`; return `sent`.
 
 **No DEX swaps in this path, ever.** The only conversion is the Transmuter.
-Gas gate: per-venue fork benchmark must show worst-case recall inside the
-500k envelope, else the venue ships documented as buffer-only-recall.
+Gas gate: the bounded ten-leaf CuratorVault benchmark must show worst-case
+recall inside the 1.2m envelope, else the venue ships documented as
+buffer-only-recall.
 
 #### 11.8.4 Buffer (variable, refilled on withdrawals)
 
@@ -846,7 +870,7 @@ Gas gate: per-venue fork benchmark must show worst-case recall inside the
 sized to the venue's liquidity profile — cooldown-prone venues higher).
 USDC vaults hold `bufferCdtBps` of the buffer **pre-transmuted as CDT**:
 the latency hedge against venue AND transmuter illiquidity, and the gas
-hedge for the 500k envelope. Refill: every user withdrawal that leaves
+hedge for the 1.2m envelope. Refill: every user withdrawal that leaves
 `idle < target` pulls `withdrawn + shortfall` from the venue (capped by
 `_venueLiquid()`); deposits top the buffer before deploying excess;
 cranks refill opportunistically.

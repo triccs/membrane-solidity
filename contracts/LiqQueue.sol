@@ -89,6 +89,18 @@ interface ILqVirtualDepth {
         view
         returns (uint256 vDepth, uint256 pDepth);
 
+    /// @notice Q68 — the leg depth `legConsume` would believe at ONE slot under
+    ///         a work allowance, the work it costs, and whether a leg is left out.
+    function legPlan(bytes32 asset, uint256 premium, uint256 potBudget, uint256 phyBudget, uint256 work)
+        external
+        view
+        returns (uint256 vDepth, uint256 pDepth, uint256 used, bool more);
+
+    /// @notice Q68 — the slots of `asset` that hold a VIRT or PHY leg bid
+    ///         (bit p = premium slot p). Exact: set on seat, cleared on the
+    ///         last removal.
+    function legMask(bytes32 asset) external view returns (uint256);
+
     /// @notice A principal's live leg: its registry-local bid id and remaining
     ///         believed depth. `(0, 0)` ⇒ no such leg.
     function legBidOf(address depositor, bytes32 trancheAsset, bool junior, bool phy, bytes32 asset, uint256 premium)
@@ -115,8 +127,19 @@ interface ILqVirtualDepth {
         uint256 escrowedTotal,
         uint256 cdtBudget,
         uint256 potBudget,
-        uint256 phyBudget
-    ) external returns (uint256 consume, uint256 nPart, uint256 vFilled, uint256 pFilled, uint256 vRequested);
+        uint256 phyBudget,
+        uint256 work
+    )
+        external
+        returns (
+            uint256 consume,
+            uint256 nPart,
+            uint256 vFilled,
+            uint256 pFilled,
+            uint256 vRequested,
+            uint256 used,
+            bool more
+        );
 
     /// @notice Attribute a filled slot's collateral back to the depositors that
     ///         funded it, at the same collateral-per-CDT rate the escrowed bids
@@ -250,10 +273,28 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     // Constants — qnt:32-35
     // =================================================================
 
-    /// @notice qnt:32 — `MIN_PREMIUM = 1`.
+    // -----------------------------------------------------------------
+    // Q68 — THE PREMIUM GRID (PORT-ONLY; the Rust queue has 1 % steps).
+    // A "premium" argument, field or event value in this contract is a SLOT
+    // INDEX, not a percent. The rate of a slot is `premiumOf(slot)`:
+    //   slots 0..9   ->  0, 10, 20, .. 90 bp   (10 bp steps below 1 %)
+    //   slot  10+k   ->  (1 + k) %              (1 % steps from 1 %)
+    // so 30 % is slot 39 and the 50 % ceiling is slot 59. Fine steps stop at
+    // 1 % because above it standing bids fragment over more slots and the
+    // extra keeper gas exceeds the borrower saving (membrane-board Q62, Q68).
+    // -----------------------------------------------------------------
+    /// @notice Slots below 1 % (10 bp apart).
+    uint256 public constant FINE_SLOTS = 10;
+    /// @notice qnt:32 — lowest allowed `maxPremium` (a slot index).
     uint256 public constant MIN_PREMIUM = 1;
-    /// @notice qnt:33 — `MAX_PREMIUM = 50`.
-    uint256 public constant MAX_PREMIUM = 50;
+    /// @notice qnt:33 — highest allowed `maxPremium`: slot 59 = 50 %
+    ///         (Rust `MAX_PREMIUM = 50`, in the grid's slot units).
+    uint256 public constant MAX_PREMIUM = 59;
+
+    /// @notice The premium of slot `slot` as a WAD fraction (1e16 = 1 %).
+    function premiumOf(uint256 slot) public pure returns (uint256) {
+        return slot < FINE_SLOTS ? slot * 1e15 : (slot - (FINE_SLOTS - 1)) * 1e16;
+    }
     /// @notice qnt:34 — `MIN_BID_THRESHOLD = 1_000_000`.
     /// @dev    PORT NOTE (LQ-D-06): inherited from Quint's unitless
     ///         integer model. At 18-decimal CDT this floor is
@@ -455,6 +496,11 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///         depositor and is claimed through `claimLiquidations`.
     struct _VirtualWalk {
         bool active;
+        // H6: the collateral sent for this call, the fill's value at the
+        // oracle price (CDT), and the collateral allocated so far.
+        uint256 sent;
+        uint256 gross;
+        uint256 allocated;
         uint256 potBudget;
         uint256[] drawn;
         /// @notice HP-50 — the same, for the DIRECT-DEPOSITOR (PHY) leg, whose
@@ -491,6 +537,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         uint256 pFilled; // PHY share actually honoured
         uint256 slotTotal; // escrowed depth at entry (drain-vs-partial test)
         uint256 vRequested; // VIRT share asked for before shortfalls
+        uint256 work; // Q68: work points the two legs cost
+        bool more; // Q68: a leg bid of this slot did not fit the allowance
     }
 
     // =================================================================
@@ -752,6 +800,56 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
 
     /// @notice PORT-ONLY (R1) tier-occupancy index over the WAITING bid lists.
     mapping(bytes32 => uint256) internal waitingTierMask;
+
+    // -----------------------------------------------------------------
+    // Q68 (R55) — THE WORK CAP OF ONE `liquidate` CALL.
+    //
+    // On the curator line one call could be made to cost more than the
+    // EIP-7825 per-transaction gas cap (16,777,216): 31 slots of minimum bids
+    // cost 16.1M, 201 dust bids in ONE slot cost 12.6M, and one slot at the
+    // leg caps cost 32.8M. PR #37 answered with a WORK budget for the walk.
+    // One work point is about 1,000 gas.
+    //
+    // Q89 merge (2026-11-15) — what the budget counts on the merged queue.
+    // `master`'s PROPOSAL D15 (deferred settlement) removed the loop over
+    // bid records from every draw, so an escrowed slot now costs the same
+    // whatever it holds. The budget therefore counts:
+    //   * a consumed slot with escrowed depth: `W_SLOT`, flat (no per-bid
+    //     term, no 1-wei hold-back; see `_slotPlan`);
+    //   * leg bids: what `LqProfileRegistry` charges for them (the leg book
+    //     still fills leg by leg);
+    //   * at most `PROMOTE_MAX` waiting bids are promoted per call (outside
+    //     the budget, so the preview stays exact).
+    //
+    // When the next slot does not fit, the walk STOPS (it never skips to a
+    // worse premium). Nothing is stored: consumed depth is gone, so the next
+    // call resumes at the lowest slot that still holds depth.
+    // `liquidationReach` runs the same plan as a view, and the engine sizes
+    // its seizure and its fee from it.
+    // -----------------------------------------------------------------
+    /// @notice Work points one `liquidate` call may spend.
+    uint256 public constant WALK_WORK_BUDGET = 5700;
+    uint256 internal constant W_SLOT = 90;
+    uint256 internal constant PROMOTE_MAX = 2;
+
+    /// @notice Q68 — NON-EMPTY-SLOT BITMAP. Bit `p` is set while slot `p` holds
+    ///         escrowed state: an active bid record or residual depth, or a
+    ///         waiting bid.
+    /// @dev    Q89 merge: PR #37 stored this as its own `slotMask` mapping.
+    ///         `master` already keeps the same information exactly, as two
+    ///         fuzz-checked indexes (R1: `activeTierMask`, `waitingTierMask`),
+    ///         so the stored copy is not carried over and this getter returns
+    ///         their union. The ABI (`slotMask(bytes32)`) is unchanged.
+    function slotMask(bytes32 asset) public view returns (uint256) {
+        return activeTierMask[asset] | waitingTierMask[asset];
+    }
+
+    /// @dev Index of the lowest set bit. `m` must be non-zero.
+    function _lsb(uint256 m) internal pure returns (uint256) {
+        unchecked {
+            return OZMath.log2(m & (~m + 1));
+        }
+    }
 
 
     // =================================================================
@@ -1238,7 +1336,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             // qnt:275 — productSnapshot init at DECIMAL_ONE.
             s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
             // qnt:273 — liq_premium == Decimal::percent(p).
-            s.liqPremium = p * 1e16;
+            s.liqPremium = premiumOf(p);
             s.lastTotal = uint64(block.timestamp);
         }
 
@@ -1310,7 +1408,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
                     PremiumSlot storage s = slots[bidFor][p];
                     if (s.productSnapshot != 0) continue; // live tier — leave it alone
                     s.productSnapshot = MembraneConstants.DECIMAL_FRACTIONAL;
-                    s.liqPremium = p * 1e16;
+                    s.liqPremium = premiumOf(p);
                     s.lastTotal = uint64(block.timestamp);
                 }
             }
@@ -1617,11 +1715,14 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         //          contract, so neither can run between here and STEP 4 while
         //          `liquidate`'s own guard is held — the value is invariant
         //          across both loops and every `_rangeMask` argument.
+        //          Q68: at most PROMOTE_MAX promotions per call, lowest slot
+        //          first. The rest stay waiting for a later call.
         uint256 mp = q.maxPremium;
-        uint256 wm = waitingTierMask[asset] & _rangeMask(mp);
-        for (uint256 p = 0; p <= mp; ++p) {
-            if ((wm >> p) & 1 == 0) continue;
-            _processWaitingBids(asset, p);
+        {
+            uint256 promo = PROMOTE_MAX;
+            for (uint256 m = waitingTierMask[asset] & _rangeMask(mp); m != 0 && promo != 0; m &= m - 1) {
+                promo = _processWaitingBids(asset, _lsb(m), promo);
+            }
         }
         // [/STEP 3]
 
@@ -1647,8 +1748,25 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         // [/STEP 3b]
 
         // [STEP 4: walk slots ascending.]
-        uint256 supply = _totalBidSupply(asset, mp) + _legSupply(asset, mp, vw);
-        uint256 wantTotal = maxAmount < supply ? maxAmount : supply;
+        // Q68: the slots that hold a leg bid. Only those cost a registry call.
+        uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
+        // H6: plan the walk first. `wantTotal` is the CDT this call consumes
+        // (depth- and work-bounded) and `gross` is that fill valued at each
+        // slot's own price, `consumed / (1 - premium)`. The sent collateral is
+        // then split over the slots by their share of `gross`, so a bid at a
+        // higher premium receives more collateral per CDT — the premium now
+        // SETS the price (it was written and never read).
+        uint256 wantTotal;
+        uint256 gross;
+        {
+            _VirtualWalk memory plan;
+            plan.active = vw.active;
+            plan.potBudget = vw.potBudget;
+            plan.phyBudget = vw.phyBudget;
+            (wantTotal, gross,,) = _reach(asset, maxAmount, type(uint256).max, WALK_WORK_BUDGET, plan);
+        }
+        vw.sent = sentAmount;
+        vw.gross = gross;
         // N4: the "nothing to consume" case no longer has its OWN refund +
         // early return. It falls through with `collateralAllocated == 0`, so
         // STEP 6's residue refund (`sentAmount - 0`) IS that refund, byte for
@@ -1677,62 +1795,33 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         //     registry VIRT / PHY legs (`slotDepth = escrowedTotal + vDepth +
         //     pDepth`), so the walk MUST stay full. `type(uint256).max` keeps
         //     every iteration, matching today's behaviour byte for byte.
-        uint256 am = vw.active ? type(uint256).max : (activeTierMask[asset] & _rangeMask(mp));
+        // Q89 merge: `master` walked EVERY tier while the registry was wired
+        // (`am = type(uint256).max`), because a tier with no escrowed bid can
+        // still carry leg depth. PR #37's `legMask` gives that set exactly, so
+        // the walk below visits `activeTierMask | legMask` only.
 
         // qnt:236-252 — walk_consume: ascending walk over slot indices.
-        for (uint256 p = 0; p <= mp && cdtBudget > 0; ++p) {
-            if ((am >> p) & 1 == 0) continue;
-            // [W6 Stage 3 + HP-50: split the slot's consumption PRO-RATA across
-            //  the THREE peers at this premium (escrowed / VIRT / PHY) and fill
-            //  the two shadow legs BEFORE the collateral split, so a pot drained
-            //  since `potUsable()` was read (or a depositor who has since exited)
-            //  deflates this slot's consumption (partial fill) instead of minting
-            //  a phantom one.]
-            _SlotFill memory f = _consumeSlotLegs(asset, p, cdtBudget, vw);
-            if (f.consume == 0) continue;
-
-            // Pro-rata collateral allocation: `sentAmount * consume / wantTotal`,
-            // floored (OZ mulDiv default-floor; matches qnt:170).
-            // OG_LIQUITY_REF: Liquity StabilityPool `_computeLiquidationGains`
-            //                 pro-rates the offered collateral over the
-            //                 consumed deposit principal.
-            uint256 slotCollateral = OZMath.mulDiv(sentAmount, f.consume, wantTotal);
-
-            // [The slot's collateral splits at the SAME rate the CDT did —
-            //  collateral-per-CDT is identical for all three capital sources in
-            //  the slot. The escrowed remainder then flows through the UNCHANGED
-            //  Liquity P/S attribution below.]
-            uint256 vColl = f.vFilled == 0 ? 0 : OZMath.mulDiv(slotCollateral, f.vFilled, f.consume);
-            uint256 pColl = f.pFilled == 0 ? 0 : OZMath.mulDiv(slotCollateral, f.pFilled, f.consume);
-            uint256 nColl = slotCollateral - vColl - pColl;
-            // [/split]
-
-            if (f.nPart > 0) {
-                // PROPOSAL D15: RECORD, do not settle. `_recordDraw` debits the
-                // tier's live `totalBidAmount` and adds (consumed, received) to its
-                // cumulative counters; the Liquity product/sum/epoch/scale fold
-                // happens once, later, on the tier's next bid-set change. A FULL
-                // drain is just `totalBidAmount` hitting 0 — no loop over the
-                // tier's bids, so the liquidation's cost no longer grows with the
-                // number of bidders in it.
-                _recordDraw(asset, p, slots[asset][p], f.nPart, nColl);
+        // Q68: the walk spends `work`. A slot that does not fit ends the walk.
+        {
+            uint256 work = WALK_WORK_BUDGET;
+            // Visit only the slots that hold escrowed depth (`master` R1 tier
+            // index) or a leg bid (Q68 `legMask`), lowest premium first.
+            for (
+                uint256 m = (activeTierMask[asset] | legM) & _rangeMask(mp);
+                m != 0 && cdtBudget > 0;
+                m &= m - 1
+            ) {
+                uint256 p = _lsb(m);
+                vw.active = ((legM >> p) & 1) != 0;
+                (uint256 consume, uint256 slotCollateral, uint256 used, bool stop) =
+                    _walkSlot(asset, p, cdtBudget, vw, work);
+                work -= used;
+                cdtConsumed += consume;
+                cdtBudget -= consume;
+                collateralAllocated += slotCollateral;
+                vw.allocated = collateralAllocated;
+                if (stop) break;
             }
-            // The winnings belong to the DEPOSITORS, split in exactly the
-            // proportion their capital funded the fill. Credited to their own
-            // leg records inside the registry → `claimLiquidations` pays THEM.
-            // ONE call covers both legs; it is skipped entirely when neither
-            // filled, so an escrowed-only slot costs no cross-contract write.
-            if (f.vFilled != 0 || f.pFilled != 0) {
-                lqRegistry.legCredit(asset, p, vColl, pColl);
-                if (f.vFilled != 0) emit LqVirtualFilled(asset, p, f.vRequested, f.vFilled, vColl);
-                if (f.pFilled != 0) emit LqPhysicalFilled(asset, p, f.pFilled, pColl);
-            }
-
-            cdtConsumed += f.consume;
-            cdtBudget -= f.consume;
-            collateralAllocated += slotCollateral;
-
-            emit SlotConsumed(asset, p, f.consume, slotCollateral);
         }
         // [/STEP 4]
 
@@ -2014,6 +2103,88 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     /// @dev The read-side twin of `liquidate` STEP 3b: one `_VirtualWalk`
     ///      carrying the two live global never-overstate budgets. Shared by
     ///      every depth view so they cannot drift from the fill path.
+    /// @notice Q68 — the CDT one `liquidate(asset, maxAmount, ..)` call consumes
+    ///         under a work allowance, the work it spends, and whether the work
+    ///         cap (not the depth) is what stopped it. The engine calls this
+    ///         BEFORE it takes fees or seizes collateral, with one allowance
+    ///         shared over a position's assets, then asks `liquidate` for
+    ///         exactly `cdt`. Waiting bids are not counted: `liquidate` may
+    ///         promote some, which only adds depth at the same work.
+    /// @dev    H6: `gross` is the collateral the fill costs, in CDT at the
+    ///         oracle price: Σ over slots of `consumed / (1 - premiumOf(slot))`.
+    ///         A bid at premium π buys collateral at `oracle × (1 - π)` (Rust
+    ///         `bid.rs:607-608`). `maxGross` is the collateral the position can
+    ///         give, in the same unit; the fill stops when it is used up.
+    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work)
+        external
+        view
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
+    {
+        if (!queues[asset].exists) revert UnknownQueue(asset);
+        return _reach(asset, maxAmount, maxGross, work, _walk());
+    }
+
+    /// @dev The plan `liquidate` executes: same slots, same order, same work.
+    ///      `vw` is consumed (its budgets are spent down) — pass a copy.
+    function _reach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work, _VirtualWalk memory vw)
+        internal
+        view
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped)
+    {
+        uint256 legM = vw.active ? lqRegistry.legMask(asset) : 0;
+        for (
+            uint256 m = (activeTierMask[asset] | legM) & _rangeMask(queues[asset].maxPremium);
+            m != 0 && cdt < maxAmount && gross < maxGross;
+            m &= m - 1
+        ) {
+            uint256 p = _lsb(m);
+            vw.active = ((legM >> p) & 1) != 0;
+            (uint256 c, uint256 g, uint256 w, uint8 stop) =
+                _reachSlot(asset, p, maxAmount - cdt, maxGross - gross, work - used, vw);
+            cdt += c;
+            gross += g;
+            used += w;
+            if (stop == 2) return (cdt, gross, used, true);
+            if (stop == 1) return (cdt, gross, used, cdt < maxAmount && gross < maxGross);
+        }
+    }
+
+    /// @dev ONE slot of the plan. `stop`: 0 go on, 1 a leg of this slot did not
+    ///      fit the work allowance, 2 the slot itself did not fit.
+    function _reachSlot(bytes32 asset, uint256 p, uint256 capCdt, uint256 capGross, uint256 left, _VirtualWalk memory vw)
+        internal
+        view
+        returns (uint256 c, uint256 g, uint256 w, uint8 stop)
+    {
+        uint256 d;
+        (d, w) = _slotPlan(slots[asset][p]);
+        if (w > left) return (0, 0, 0, 2);
+        uint256 v;
+        uint256 ph;
+        if (vw.active) {
+            uint256 wl;
+            bool more;
+            (v, ph, wl, more) = lqRegistry.legPlan(asset, p, vw.potBudget, vw.phyBudget, left - w);
+            w += wl;
+            if (more) stop = 1;
+        }
+        uint256 all = d + v + ph;
+        if (all == 0) return (0, 0, w, stop);
+        c = all < capCdt ? all : capCdt;
+        // H6: this slot's bids pay `1 - premium` per unit of collateral value.
+        uint256 k = 1e18 - premiumOf(p);
+        g = OZMath.mulDiv(c, 1e18, k);
+        if (g > capGross) {
+            // The position's collateral runs out inside this slot.
+            g = capGross;
+            c = OZMath.mulDiv(g, k, 1e18);
+            stop = 0;
+        }
+        // The two global budgets fall by each leg's pro-rata share.
+        vw.potBudget -= OZMath.mulDiv(c, v, all);
+        vw.phyBudget -= OZMath.mulDiv(c, ph, all);
+    }
+
     function _walk() internal view returns (_VirtualWalk memory vw) {
         if (address(lqRegistry) == address(0)) return vw;
         vw.active = true;
@@ -2519,7 +2690,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///      either (a) the bid's `waitEnd` has passed OR (b) the slot's
     ///      `totalBidAmount` is below the queue's `bidThreshold`. Called
     ///      at the head of every per-premium liquidate walk.
-    function _processWaitingBids(bytes32 asset, uint256 premium) internal {
+    /// @dev Q68: promotes at most `promo` bids and returns what is left of it.
+    function _processWaitingBids(bytes32 asset, uint256 premium, uint256 promo) internal returns (uint256) {
         Queue storage q = queues[asset];
         PremiumSlot storage s = slots[asset][premium];
         uint256 i = 0;
@@ -2533,7 +2705,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
         // We use a while-loop because waiting-list size shrinks during
         // promotions and the iterator must NOT advance when an in-place
         // swap-and-pop just moved a tail element into position `i`.
-        while (i < s.waitingBids.length) {
+        while (i < s.waitingBids.length && promo != 0) {
             Bid storage w = s.waitingBids[i];
             bool waitElapsed = w.waitEnd <= block.timestamp;
             bool capacityAvailable = s.totalBidAmount <= q.bidThreshold;
@@ -2579,6 +2751,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
                 // R1: and the active list is now certainly non-empty.
                 _setTierBit(asset, premium, false);
                 emit WaitingBidActivated(asset, bidId, premium);
+                --promo;
                 // Do NOT advance i — the new occupant of slot i was just
                 // swapped in from the tail.
             } else {
@@ -2587,6 +2760,7 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
                 }
             }
         }
+        return promo;
     }
 
     // =================================================================
@@ -2676,6 +2850,25 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     ///          KEEPS the bit and is still summed here.
     ///      Fuzz-guarded by LQ.inv_escrowed_supply_matches_naive_sum (equality
     ///      with the naive Σ over ALL p) and LQ.inv_active_mask_matches_bids.
+    /// @dev Q68 — the escrowed depth one slot offers to a walk and the work it
+    ///      costs.
+    ///      Q89 merge (2026-11-15): on the curator line a full drain walked
+    ///      every bid record of the slot, so PR #37 charged `W_BID` per record
+    ///      and held 1 wei back in a slot over `DRAIN_MAX` records to rule the
+    ///      full drain out. `master`'s PROPOSAL D15 (deferred settlement) makes
+    ///      EVERY draw O(1) in the number of bids — `_recordDraw` writes the
+    ///      slot's product/sum and never touches a bid record. The per-record
+    ///      charge and the 1-wei hold-back are therefore gone: a slot costs
+    ///      the same `W_SLOT` whatever it holds, and it can be drained in full.
+    ///      Depth exists only while the slot has a LIVE bid (D15 leaves
+    ///      settled-out records in `bids[]` until their owner next acts).
+    function _slotPlan(PremiumSlot storage s) internal view returns (uint256 esc, uint256 w) {
+        if (s.liveBids == 0) return (0, 0);
+        esc = s.totalBidAmount;
+        if (esc == 0) return (0, 0);
+        w = W_SLOT;
+    }
+
     function _totalBidSupply(bytes32 asset, uint256 maxPremium_) internal view returns (uint256 total) {
         uint256 m = activeTierMask[asset] & _rangeMask(maxPremium_);
         for (uint256 p = 0; m != 0; ++p) {
@@ -2702,21 +2895,89 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
     // `adjustSeed`, and the two beliefs had to be kept in lockstep by hand).
     // -----------------------------------------------------------------
 
+    /// @dev ONE slot of the STEP 4 walk (qnt:236-252). Returns the CDT it
+    ///      consumed, the collateral it was allocated, the work it spent, and
+    ///      `stop` when the work cap ends the walk at this slot (Q68).
+    function _walkSlot(
+        bytes32 asset,
+        uint256 p,
+        uint256 cdtBudget,
+        _VirtualWalk memory vw,
+        uint256 work
+    ) internal returns (uint256 consume, uint256 slotCollateral, uint256 used, bool stop) {
+        PremiumSlot storage s = slots[asset][p];
+        (uint256 esc, uint256 wE) = _slotPlan(s);
+        if (wE > work) return (0, 0, 0, true);
+        // [W6 Stage 3 + HP-50: split the slot's consumption PRO-RATA across
+        //  the THREE peers at this premium (escrowed / VIRT / PHY) and fill
+        //  the two shadow legs BEFORE the collateral split, so a pot drained
+        //  since `potUsable()` was read (or a depositor who has since exited)
+        //  deflates this slot's consumption (partial fill) instead of minting
+        //  a phantom one.]
+        _SlotFill memory f = _consumeSlotLegs(asset, p, esc, cdtBudget, vw, work - wE);
+        used = wE + f.work;
+        stop = f.more;
+        consume = f.consume;
+        if (consume == 0) return (0, 0, used, stop);
+
+        // H6 — the slot's PRICE. The engine sent `vw.sent` collateral for a
+        // fill worth `vw.gross` CDT at the oracle price. A bid at premium π
+        // buys at `oracle × (1 - π)` (Rust `bid.rs:607-608`), so this slot's
+        // fill is worth `consume / (1 - premiumOf(p))` and receives that share
+        // of what was sent — floored (pro-protocol), and never more than is
+        // left. Within the slot the P/S attribution below is unchanged: every
+        // capital source in a slot gets the same price.
+        slotCollateral =
+            OZMath.mulDiv(vw.sent, OZMath.mulDiv(consume, 1e18, 1e18 - premiumOf(p)), vw.gross);
+        if (slotCollateral > vw.sent - vw.allocated) slotCollateral = vw.sent - vw.allocated;
+
+        // [The slot's collateral splits at the SAME rate the CDT did —
+        //  collateral-per-CDT is identical for all three capital sources in
+        //  the slot. The escrowed remainder then flows through the UNCHANGED
+        //  Liquity P/S attribution below.]
+        uint256 vColl = f.vFilled == 0 ? 0 : OZMath.mulDiv(slotCollateral, f.vFilled, consume);
+        uint256 pColl = f.pFilled == 0 ? 0 : OZMath.mulDiv(slotCollateral, f.pFilled, consume);
+        // [/split]
+
+        if (f.nPart > 0) {
+            // Q89 merge: `master`'s PROPOSAL D15 `_recordDraw` serves BOTH the
+            // partial draw and the full drain in O(1): it advances the slot's
+            // product/sum (bumping the epoch on a full drain) and never walks
+            // a bid record. The curator line's `_drainSlot` loop over the
+            // slot's bids, which PR #37 had to cap, does not exist here.
+            _recordDraw(asset, p, s, f.nPart, slotCollateral - vColl - pColl);
+        }
+        // The winnings belong to the DEPOSITORS, split in exactly the
+        // proportion their capital funded the fill. Credited to their own
+        // leg records inside the registry → `claimLiquidations` pays THEM.
+        // ONE call covers both legs; it is skipped entirely when neither
+        // filled, so an escrowed-only slot costs no cross-contract write.
+        if (f.vFilled != 0 || f.pFilled != 0) {
+            lqRegistry.legCredit(asset, p, vColl, pColl);
+            if (f.vFilled != 0) emit LqVirtualFilled(asset, p, f.vRequested, f.vFilled, vColl);
+            if (f.pFilled != 0) emit LqPhysicalFilled(asset, p, f.pFilled, pColl);
+        }
+
+        emit SlotConsumed(asset, p, consume, slotCollateral);
+    }
+
     /// @dev HP-50 — split ONE premium slot's consumption across the three
     ///      capital sources sharing it and fill the two legs. Strictly pro-rata
     ///      by depth: there is NO priority between an escrowed bid, a
     ///      transmuter-backed leg and a direct-depositor leg, and no
     ///      junior/senior ordering (owner: "from the user perspective its all
     ///      prorata").
-    function _consumeSlotLegs(bytes32 asset, uint256 p, uint256 cdtBudget, _VirtualWalk memory vw)
-        internal
-        returns (_SlotFill memory f)
-    {
-        PremiumSlot storage s = slots[asset][p];
-        // ESCROWED native depth (CDT physically pulled at `submitBid`).
-        // PROPOSAL D15: gate on LIVE bids, not on the raw array length — see
-        // `PremiumSlot.liveBids`. Pre-D15 these were the same number.
-        f.slotTotal = s.liveBids == 0 ? 0 : s.totalBidAmount;
+    function _consumeSlotLegs(
+        bytes32 asset,
+        uint256 p,
+        uint256 esc,
+        uint256 cdtBudget,
+        _VirtualWalk memory vw,
+        uint256 work
+    ) internal returns (_SlotFill memory f) {
+        // ESCROWED native depth (CDT physically pulled at `submitBid`), as
+        // `_slotPlan` offers it.
+        f.slotTotal = esc;
         if (!vw.active) {
             // Registry unwired ⇒ there are no legs of EITHER kind (the PHY
             // principal ledger lives there too), so the queue is escrowed-only
@@ -2725,8 +2986,8 @@ contract LiqQueue is MembraneAccessControl, ReentrancyGuardTransient, ILiqQueueL
             f.nPart = f.consume;
             return f;
         }
-        (f.consume, f.nPart, f.vFilled, f.pFilled, f.vRequested) =
-            lqRegistry.legConsume(asset, p, f.slotTotal, cdtBudget, vw.potBudget, vw.phyBudget);
+        (f.consume, f.nPart, f.vFilled, f.pFilled, f.vRequested, f.work, f.more) =
+            lqRegistry.legConsume(asset, p, f.slotTotal, cdtBudget, vw.potBudget, vw.phyBudget, work);
         // `filled <= granted <= depth <= that leg's global budget`, so neither
         // subtraction can underflow.
         vw.potBudget -= f.vFilled;

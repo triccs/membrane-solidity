@@ -117,7 +117,8 @@ interface ICdpDeploymentVenueView {
 ///         `pullFee` to release the engine-requested fee tokens into the
 ///         engine's balance for forwarding.
 ///
-/// @dev    `recipient` is the destination address (caller or protocol).
+/// @dev    `recipient` is the destination address (the liquidation caller,
+///         or the LiqQueue / sell wall for seized collateral; Q58: no protocol fee leg).
 ///         Settable; default address(0) ⇒ fee transfers are skipped (Phase C
 ///         wiring, used by current unit tests). The CDP-cluster wiring is
 ///         expected to land alongside `Cdp.handleAuthorizedTransfer` in
@@ -162,6 +163,21 @@ interface ICollateralFeeExtractor {
 ///         engine kicks off a debt auction.
 interface IDebtAuctionStarter {
     function startMBRNSale(bytes32 asset, uint256 amount) external;
+}
+
+/// @title  ILiqQueueReach
+/// @notice Q68 (R55) — the queue's work-capped preview. `cdt` is what one
+///         `liquidate(asset, maxAmount, ..)` call consumes under `work` points,
+///         `used` is the work it spends, and `capped` is true when the work
+///         cap, not the depth, stopped it. Implemented by `LiqQueue`.
+///         H6: `gross` is the collateral that fill costs, valued in CDT at the
+///         oracle price (each slot sells at `oracle × (1 - premium)`), and
+///         `maxGross` is the collateral the position can give, same unit.
+interface ILiqQueueReach {
+    function liquidationReach(bytes32 asset, uint256 maxAmount, uint256 maxGross, uint256 work)
+        external
+        view
+        returns (uint256 cdt, uint256 gross, uint256 used, bool capped);
 }
 
 /// @title  LiquidationEngine
@@ -290,8 +306,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256[] sellWallAmounts;
         bytes32[] callerFeeDenoms;
         uint256[] callerFeeAmounts;
-        bytes32[] protocolFeeDenoms;
-        uint256[] protocolFeeAmounts;
         uint256 totalRepaid;
         uint64 timerStartedAt;
         bool timerStartedAtSet;
@@ -301,6 +315,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // the caller on the recalled amount, seize nothing else (SCI-A3).
         bool recallOnly;
         LiquidationOutcome outcome;
+        // Q68 (R55): per-asset CDT the queue can consume in THIS call under
+        // the work budget (empty when the queue has no preview), and whether
+        // the work cap stopped it short of the target.
+        uint256[] queueReach;
+        // H6: the collateral that reach costs, in CDT at the oracle price.
+        uint256[] queueGross;
+        bool queueCapped;
     }
 
     /// @notice F1 — the outcome of the most recent `liquidate()` cascade, stashed
@@ -375,6 +396,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool active;
         uint64 startTime;
         address caller;
+        // Q68 (R55): armed by a work-capped call. The NEXT call is the same
+        // liquidation, so it must not wait for a delay window again.
+        bool continuation;
     }
 
     /// @notice qnt:97-103 LiquidationEvent. The per-liquidation stat record,
@@ -409,15 +433,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         constants are the source of truth; if they change, this
     ///         file is updated in lock-step under DV-5 review).
     uint256 internal constant VENUE_VIEW_GAS_LIMIT = 150_000;
-    uint256 internal constant VENUE_CALL_GAS_LIMIT = 500_000;
+    uint256 internal constant VENUE_CALL_GAS_LIMIT = 1_200_000;
     uint256 internal constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
-
-    /// @notice The invariants library uses 5e16 (5%) as the cap for
-    ///         `inv_liq_fee_capped`. This is stricter than the protocol-wide
-    ///         `MembraneConstants.MAX_LIQ_FEE = 1e17` (10%). The engine
-    ///         enforces the stricter library cap so the runtime invariant
-    ///         is always satisfied.
-    uint256 internal constant MAX_LIQ_FEE_LE = 5e16;
 
     /// @notice qnt:148 — 1% in DECIMAL_FRACTIONAL units.
     uint256 internal constant ONE_PERCENT_RAW = 1e16;
@@ -452,6 +469,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         <= 2% of its size. This is what keeps the auction clearing
     ///         in gas crises (2026-08-12 study: crisis waterfall 74%->1.3%).
     uint256 internal constant CHUNK_GAS_MULT = 50;
+
+    /// @notice Q68 (R55) — work points ONE `liquidate` call may spend in the
+    ///         queue, shared over every collateral asset of the position. One
+    ///         point is about 1,000 gas (see `LiqQueue.WALK_WORK_BUDGET`). It
+    ///         keeps a call under half the EIP-7825 per-transaction gas cap.
+    uint256 public constant QUEUE_WORK_BUDGET = 5700;
+    /// @dev Work charged for each queue call after the first (its fixed cost).
+    uint256 internal constant QUEUE_CALL_WORK = 400;
 
     // -----------------------------------------------------------------
     // State (mirrors qnt:108-111)
@@ -504,23 +529,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     mapping(bytes32 => IERC20) public collateralToken;
     ICollateralFeeExtractor public feeExtractor;
 
-    /// @notice qnt:54 liq_fee — the backing store for the `liqFee()` getter.
-    /// @dev    GAS (N2/C6): declared here so it PACKS into `feeExtractor`'s slot
-    ///         (address 20 B + uint96 12 B = 32 B), turning the second of the two
-    ///         cold config SLOADs on the fee path into a warm one.
-    ///
-    ///         The narrowing is safe WITHOUT adding any new bound: BOTH write
-    ///         paths already hard-cap the value at `MAX_LIQ_FEE_LE` (5e16) —
-    ///         the constructor at `:607` and the timelocked
-    ///         `_applyConfigChange("le.liq_fee")`. 5e16 is ~1.6e12x smaller than
-    ///         `type(uint96).max`, so no input that is accepted today can
-    ///         truncate. The set of accepted inputs is therefore unchanged.
-    ///
-    ///         The ABI is unchanged too: `liqFee()` below is an explicit getter
-    ///         with the same name, the same `uint256` return type and the same
-    ///         `view` mutability the `public` auto-getter generated.
-    uint96 internal _liqFee;
-
     /// @notice The wired LtvDisco identity — the ONLY non-owner allowed to
     ///         `setCollateralToken` (autonomous STEP BA-7 self-wire, AAW-R3).
     ///         Owner-set, launch-window only (dies at renounce).
@@ -533,15 +541,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         tests that don't stand up a real token.
     IERC20 public cdtToken;
 
-    /// @notice REMEDIATION (LE-D-01): protocol-fee destination. Settable.
-    ///         Default address(0) ⇒ protocol fees stay in the engine
-    ///         (admin sweeps via `sweep`); production wiring will point
-    ///         this at the RevenueDistributor.
-    address public protocolFeeRecipient;
+    // Q58 (owner 2026-11-09): the PROTOCOL liquidation fee is DELETED —
+    // "The protocol itself shouldn't have a fee". The former `liqFee`
+    // (qnt:54 liq_fee), `protocolFeeRecipient`, the `le.liq_fee` timelocked
+    // field and the protocol leg of Step 9 are gone. The caller fee (Euler
+    // ramp + gas stipend) and the LiqQueue path are unchanged. PORT
+    // divergence from Rust/Quint `liq_fee`, owner-ruled (SPEC_MAP
+    // `LE.port.no_protocol_liq_fee`). The Quint config field is held at 0.
+    // Q89 merge: `master`'s PROPOSAL D14 packed `_liqFee` (uint96) into
+    // `feeExtractor`'s slot and `_liquidationDelay` into
+    // `protocolFeeRecipient`'s slot. Both fee fields are gone with Q58, so
+    // the delay now packs with `cdtToken` above instead (same slot count).
 
     /// @notice qnt:56 liquidation_delay — the backing store for the
     ///         `liquidationDelay()` getter.
-    /// @dev    PROPOSAL D14 (gas): packs into `protocolFeeRecipient`'s slot
+    /// @dev    PROPOSAL D14 (gas): packs into `cdtToken`'s slot
     ///         (address 20 B + uint64 8 B). Bounded at `type(uint64).max` on
     ///         BOTH write paths (constructor and
     ///         `_applyConfigChange("le.liquidation_delay")`); the existing
@@ -591,7 +605,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // Errors
     // -----------------------------------------------------------------
 
-    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
     /// @notice `setCollateralToken` called for an already-wired asset
     ///         (create-once — AAW-R3).
     error CollateralTokenAlreadyWired(bytes32 asset);
@@ -642,8 +655,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event FeeExtractorUpdated(address indexed previous, address indexed current);
     event CollateralTokenUpdated(bytes32 indexed asset, address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
-    event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
-    event LiqFeeUpdated(uint256 previous, uint256 current);
     event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
     event InstantLiquidationModeSet(uint256 indexed positionId, address indexed owner, bool instant);
     event ResidualDustValueUpdated(uint256 previous, uint256 current);
@@ -656,6 +667,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     );
     event LiquidationTimerStarted(uint256 indexed positionId, address indexed owner, uint64 startTime);
     event LiquidationTimerCleared(uint256 indexed positionId, address indexed owner);
+    /// @notice Q68 (R55) — the queue's work cap ended this call before the
+    ///         repay target. The position stays liquidatable; call again.
+    event LiquidationContinues(uint256 indexed positionId, address indexed owner, uint256 debtRepaid);
     event LiquidationSavedByDelay(uint256 indexed positionId, address indexed owner);
     /// @notice REMEDIATION (SC-5 / LTVP-M-02): emitted when a COMPLETED
     ///         liquidation stamps `lastLiquidationTimestampForAsset` for every
@@ -678,7 +692,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event StatsAppended(uint256 indexed positionId, address indexed owner, LiquidationOutcome outcome, uint256 debtRepaid);
     event FeeCapHit(uint256 indexed positionId, uint256 requestedCallerRate, uint256 cappedCallerRate);
     event CallerFeePaid(uint256 indexed positionId, address indexed caller, bytes32 indexed asset, uint256 amount);
-    event ProtocolFeePaid(uint256 indexed positionId, address indexed recipient, bytes32 indexed asset, uint256 amount);
     /// @notice A seizure transfer reported the asset issuer-frozen mid-cascade;
     ///         the asset was masked out of the remaining steps and reported
     ///         untouched in `remainingAmounts` (blacklist auction takes over).
@@ -690,24 +703,20 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
     /// @param owner_           access-control owner (timelock proposer)
     /// @param governance_      access-control governance (immediate-action multisig)
-    /// @param liqFee_          DECIMAL_FRACTIONAL; ≤ MAX_LIQ_FEE_LE (5e16 = 5%)
     /// @param liquidationDelay_   delay window seconds; > 0
     /// @param creditDenom_     CDT denom identifier; bytes32(0) means "use default" (qnt:706 fallback "cdt")
     constructor(
         address owner_,
         address governance_,
-        uint256 liqFee_,
         uint256 liquidationDelay_,
         bytes32 creditDenom_
     ) {
         _initAccessControl(owner_, governance_);
-        if (liqFee_ > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(liqFee_, MAX_LIQ_FEE_LE);
         if (liquidationDelay_ == 0) revert LiquidationDelayZero();
         // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
         if (liquidationDelay_ > type(uint64).max) {
             revert ConfigValueAboveCap(liquidationDelay_, type(uint64).max);
         }
-        _liqFee = uint96(liqFee_); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
         _liquidationDelay = uint64(liquidationDelay_); // cap-checked above
         creditDenom = creditDenom_;
         // F1 deploy defaults — applied at instantiation so the deployer need not
@@ -763,16 +772,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return _liquidationDelay;
     }
 
-    /// @notice qnt:54 liq_fee.
-    /// @dev    ABI-identical stand-in for the auto-getter that
-    ///         `uint256 public liqFee` used to generate (same name, same
-    ///         `uint256` return, same `view` mutability). The backing store is
-    ///         the packed `_liqFee` — see its declaration for why the narrowing
-    ///         accepts exactly the same inputs as before.
-    function liqFee() external view returns (uint256) {
-        return _liqFee;
-    }
-
     // -----------------------------------------------------------------
     // Owner-only setters for cross-organ wiring
     // -----------------------------------------------------------------
@@ -781,7 +780,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         callable exactly once. The legacy `setLiqQueue` / `setDebtAuction`
     ///         / `setBadDebtSink` / `setTransmuterAssign` / `setPositionView`
     ///         / `setFeeExtractor` / `setProtocolFeeRecipient` setters were
-    ///         deleted.
+    ///         deleted. Q58: the `protocolFeeRecipient_` argument was deleted
+    ///         with the protocol liquidation fee.
     /// @dev    Args alphabetical. All OPTIONAL — LE supports many partial
     ///         test graphs. NOTE: `setCollateralToken` (per-asset onboarding)
     ///         stays as a separate owner setter.
@@ -791,7 +791,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address feeExtractor_,
         address liqQueue_,
         address positionView_,
-        address protocolFeeRecipient_,
         address transmuterAssign_
     ) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
@@ -819,10 +818,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address prevExt = address(feeExtractor);
         feeExtractor = ICollateralFeeExtractor(feeExtractor_);
         emit FeeExtractorUpdated(prevExt, feeExtractor_);
-
-        address prevRecipient = protocolFeeRecipient;
-        protocolFeeRecipient = protocolFeeRecipient_;
-        emit ProtocolFeeRecipientUpdated(prevRecipient, protocolFeeRecipient_);
 
         _initialized = true;
         emit Initialized(msg.sender);
@@ -971,18 +966,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // -----------------------------------------------------------------
 
     /// @inheritdoc MembraneAccessControl
-    /// @dev Three timelocked fields:
-    ///      - `le.liq_fee`            (uint256, ≤ 5e16)
+    /// @dev Two timelocked fields (`le.liq_fee` deleted, Q58):
     ///      - `le.liquidation_delay`  (uint256, > 0)
     ///      - `le.credit_denom`       (bytes32)
     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
-        if (fieldId == bytes32("le.liq_fee")) {
-            uint256 v = abi.decode(newValue, (uint256));
-            if (v > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(v, MAX_LIQ_FEE_LE);
-            uint256 prev = _liqFee;
-            _liqFee = uint96(v); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
-            emit LiqFeeUpdated(prev, v);
-        } else if (fieldId == bytes32("le.liquidation_delay")) {
+        if (fieldId == bytes32("le.liquidation_delay")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v == 0) revert LiquidationDelayZero();
             // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
@@ -1008,7 +996,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         given position. Mirrors qnt:134 `timer_active`.
     function isTimerActive(uint256 positionId, address owner_) external view returns (bool) {
         LiquidationTimer memory t = _timers[_timerKey(owner_, positionId)];
-        if (!t.active) return false;
+        // Q68: a continuation timer is not a delay window.
+        if (!t.active || t.continuation) return false;
         return block.timestamp < uint256(t.startTime) + _liquidationDelay;
     }
 
@@ -1019,13 +1008,13 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // longer observable (the log's own block timestamp replaces the former).
 
     /// @notice Public view of the chosen `apply_fee_cap` (qnt:140-151)
-    ///         result for unit testing.
-    function applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+    ///         result for unit testing. Q58: caller fee only (no protocol fee).
+    function applyFeeCap(uint256 callerFee, uint256 repayValue, uint256 collateralValue)
         external
         pure
-        returns (uint256, uint256)
+        returns (uint256)
     {
-        return _applyFeeCap(callerFee, protocolFee, repayValue, collateralValue);
+        return _applyFeeCap(callerFee, repayValue, collateralValue);
     }
 
     /// @notice Public view of the qnt:129 `immediate_threshold` helper.
@@ -1079,6 +1068,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _runLiquidation(positionId, owner_, caller_);
     }
 
+    // Q89 merge note (2026-11-15): the curator line guarded this entry with
+    // `_requirePositionController()` (a try/catch handshake on
+    // `Cdp.liquidationEngine()` that PASSED while `positionView` was unwired
+    // and for a position-view double without the getter). `master`'s
+    // `onlyCdp` (N12, owner ruling 2026-09-17) covers the same defect and
+    // fails CLOSED in both cases, so it is the gate that is kept. The
+    // curator helper, its `NotPositionController` error and the 2-arg
+    // `liquidate` overload are not carried over.
+
     function _runLiquidation(uint256 positionId, address owner_, address caller_) internal {
         if (owner_ == address(0)) revert ZeroAddress();
         emit LiquidationStarted(positionId, owner_, caller_);
@@ -1131,6 +1129,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             return;
         }
 
+        // Q68 (R55): size this call to what the queue can do under the work
+        // budget BEFORE fees are taken, so a capped call pays fees on what it
+        // repays and nothing is charged twice on the next call.
+        p = _queueReach(p);
+
         p = _step9_feeTransfer(p);
         // Defence in depth: with `repayTarget <= totalRepaid` Steps 3-5 are
         // already no-ops on the recall-only lane; the skip makes it explicit.
@@ -1145,6 +1148,88 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         // F1: stash the settlement result for the calling CDP to read.
         _stashLiquidationResult(p);
+
+        // Q68 (R55): a work-capped call leaves debt above the target on
+        // purpose. Arm a CONTINUATION timer: the CDP reads `hasArmedTimer` and
+        // skips its post-op solvency revert (as on the timer lane), and the
+        // next call classifies as expired, never as a fresh delay window.
+        // H6: the queue's premium takes collateral the repay target did not
+        // plan for, so a call that MET its target through the queue can still
+        // leave the position above max LTV. That must not revert the call (a
+        // liquidation that cannot land is a stalled liquidation): the next
+        // call re-targets from the new state. Same continuation lane.
+        bool cont = p.queueCapped;
+        if (!cont && p.liqQueueRepayment != 0 && p.totalRepaid >= p.repayTarget && p.totalDebt > p.totalRepaid) {
+            cont = MembraneMath.mulRatio(p.creditPrice, p.totalDebt - p.totalRepaid, MembraneConstants.DECIMAL_FRACTIONAL)
+                > MembraneMath.mulRatio(_collateralValueTotal(p), p.avgMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL);
+        }
+        if (cont && !_lrFullyLiquidated) {
+            _timers[_timerKey(owner_, positionId)] = LiquidationTimer({
+                active: true,
+                startTime: uint64(block.timestamp),
+                caller: caller_,
+                continuation: true
+            });
+            emit LiquidationContinues(positionId, owner_, p.totalRepaid);
+        }
+    }
+
+    /// @dev Q68 (R55) — ask the queue how much CDT it can consume for each
+    ///      collateral asset under ONE shared work budget. When the cap (not
+    ///      the depth) stops it, narrow `repayTarget` to what this call will
+    ///      repay and mark the call capped: the sell wall is skipped, because
+    ///      queue depth remains for the next call. A queue without the preview
+    ///      (legacy / test doubles) leaves the as-built path untouched.
+    function _queueReach(LiquidationPropagation memory p) internal view returns (LiquidationPropagation memory) {
+        address q = address(liqQueue);
+        if (q == address(0) || address(feeExtractor) == address(0)) return p;
+        uint256 n = p.collateralAssets.length;
+        uint256[] memory reach = new uint256[](n);
+        uint256[] memory grossOf = new uint256[](n);
+        uint256 need = p.repayTarget > p.totalRepaid ? p.repayTarget - p.totalRepaid : 0;
+        uint256 work = QUEUE_WORK_BUDGET;
+        uint256 total;
+        bool capped;
+        for (uint256 i = 0; i < n && need != 0; ++i) {
+            uint256 maxAmount = p.collateralAmounts[i];
+            if (maxAmount == 0) continue;
+            if (p.creditPrice > 0 && i < p.cAssetPrices.length) {
+                maxAmount = MembraneMath.mulRatio(maxAmount, p.cAssetPrices[i], p.creditPrice);
+            }
+            // H6: the collateral this asset can give, in CDT at the oracle price.
+            uint256 maxGross = maxAmount;
+            if (maxAmount > need) maxAmount = need;
+            if (total != 0) {
+                // A further queue call has a fixed cost of its own.
+                if (work <= QUEUE_CALL_WORK) {
+                    capped = true;
+                    break;
+                }
+                work -= QUEUE_CALL_WORK;
+            }
+            try ILiqQueueReach(q).liquidationReach(p.collateralAssets[i], maxAmount, maxGross, work) returns (
+                uint256 c, uint256 g, uint256 used, bool cap_
+            ) {
+                reach[i] = c;
+                grossOf[i] = g;
+                total += c;
+                need -= c;
+                work = used >= work ? 0 : work - used;
+                if (cap_) {
+                    capped = true;
+                    break;
+                }
+            } catch {
+                return p;
+            }
+        }
+        p.queueReach = reach;
+        p.queueGross = grossOf;
+        if (capped && total != 0) {
+            p.queueCapped = true;
+            p.repayTarget = p.totalRepaid + total;
+        }
+        return p;
     }
 
     /// @notice F1 — record the post-cascade outcome for CDP settlement. Builds
@@ -1348,7 +1433,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///           of the loop — the rest of the cascade is then guaranteed
     ///           to have its full gas envelope.
     ///         - Wraps both calls in `try` with explicit gas budgets so
-    ///           a malicious venue cannot consume more than 150k / 500k
+    ///           a malicious venue cannot consume more than 150k / 1.2m
     ///           respectively.
     ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
     ///           empty for this user); we skip without banning.
@@ -1592,8 +1677,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             emit LiquidationTimerCleared(p.positionId, p.positionOwner);
             hasTimer = false;
         }
-        bool timerExpired = hasTimer && block.timestamp >= uint256(t.startTime) + _liquidationDelay;
-        bool timerActive_ = hasTimer && block.timestamp < uint256(t.startTime) + _liquidationDelay;
+        // Q68 (R55): a continuation timer is the SAME liquidation resumed after
+        // a work-capped call. It counts as expired at once.
+        bool timerExpired =
+            hasTimer && (t.continuation || block.timestamp >= uint256(t.startTime) + _liquidationDelay);
+        bool timerActive_ = hasTimer && !timerExpired;
         if (hasTimer) {
             p.timerStartedAt = t.startTime;
             p.timerStartedAtSet = true;
@@ -1716,7 +1804,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             _timers[key] = LiquidationTimer({
                 active: true,
                 startTime: uint64(block.timestamp),
-                caller: p.caller
+                caller: p.caller,
+                continuation: false
             });
             p.timerStartedAt = uint64(block.timestamp);
             p.timerStartedAtSet = true;
@@ -1767,7 +1856,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // Step 9 (qnt:562-589) — FeeTransfer
     // Reply ID:  FEE_TRANSFER_REPLY (Rust reply.rs:74)
     // Next step: Step 3 (LqQueueTransfer).
-    // Role:      compute + DELIVER caller + protocol fees.
+    // Role:      compute + DELIVER the caller fee (Q58: no protocol fee).
     // Notes:     REMEDIATION (LE-D-01, LE-D-06, LE-D-08, Finding #1):
     //            actual ERC20 transfers wired via ICollateralFeeExtractor.
     // =================================================================
@@ -1775,10 +1864,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @dev Applies the aggregate fee cap (qnt:140-151), expands per-asset
     ///      fee splits in COLLATERAL UNITS (qnt:334-350 build_fee_lists),
     ///      then PULLS the fee tokens from the position's lockbox and
-    ///      pushes them to caller / protocol.
-    /// @dev REMEDIATION (LE-D-06): `callerRate = max(0, currentLtv -
-    ///      avgMaxLtv)` per Rust `liquidations.rs:134-138`. The `protocol
-    ///      rate` remains the static `liqFee` config.
+    ///      pushes them to the caller.
+    /// @dev Q58 (owner 2026-11-09): the protocol leg (static `liqFee`) is
+    ///      DELETED. The caller fee below is the only liquidation fee.
     function _step9_feeTransfer(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
         // [STEP 1: compute aggregate values (qnt:329-330).
         //          repayValue is in (DECIMAL × debt) units;
@@ -1805,7 +1893,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
-        // [STEP 2: derive caller + protocol rates.
+        // [STEP 2: derive the caller rate (Q58: no protocol rate).
         //          PORT-ONLY (owner-ruled 2026-08-12/14; supersedes LE-D-06's
         //          Rust-parity formula `currentLtv - avgMaxLtv`, rs:134-138):
         //          the caller fee is a Dutch-auction ramp measured from the
@@ -1817,7 +1905,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //          rate of `window×maxLtv` on every BrokeWindow fire.
         //          A gas stipend (credit value, basefee-linear) rides on top
         //          as an equivalent rate so the fee-cap machinery sees the
-        //          true total. protocolRate = static liqFee.]
+        //          true total. No protocol rate (Q58).]
         uint256 refLtv = p.instantMode
             ? p.avgMaxLtv
             : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
@@ -1832,10 +1920,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (stipend != 0 && repayValue != 0) {
             callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
         }
-        uint256 protocolRate = _liqFee;
 
         uint256 requestedCallerRate = callerRate;
-        (callerRate, protocolRate) = _applyFeeCap(callerRate, protocolRate, repayValue, collateralValue);
+        callerRate = _applyFeeCap(callerRate, repayValue, collateralValue);
         if (callerRate != requestedCallerRate) {
             emit FeeCapHit(p.positionId, requestedCallerRate, callerRate);
         }
@@ -1857,79 +1944,38 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 n = p.collateralAssets.length;
         bytes32[] memory callerDenoms = new bytes32[](n);
         uint256[] memory callerAmts = new uint256[](n);
-        bytes32[] memory protoDenoms = new bytes32[](n);
-        uint256[] memory protoAmts = new uint256[](n);
         uint256 callerCount;
-        uint256 protoCount;
         ICollateralFeeExtractor ext = feeExtractor;
-        // Protocol fees → protocolFeeRecipient (falls back to this engine if
-        // unset; admin sweeps via the legacy escape hatch).
-        address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
         for (uint256 i = 0; i < n; i++) {
             uint256 callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue);
-            uint256 protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue);
 
             // SETTLEMENT. When the extractor is unset the loop is
             // accounting-only (Phase C / unit tests) — tuples and debits are
             // still recorded. Production deploys MUST wire the extractor.
-            if (address(ext) != address(0)) {
-                if (callerAmt > 0) {
-                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], callerAmt, p.caller)) {
-                        // Issuer freeze: nothing moved, nothing recorded for
-                        // this asset; mask it out of the rest of the cascade.
-                        p.frozenSkip[i] = true;
-                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
-                        continue;
-                    }
-                    emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], callerAmt);
+            if (address(ext) != address(0) && callerAmt > 0) {
+                if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], callerAmt, p.caller)) {
+                    // Issuer freeze: nothing moved, nothing recorded for
+                    // this asset; mask it out of the rest of the cascade.
+                    p.frozenSkip[i] = true;
+                    emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
+                    continue;
                 }
-                if (protoAmt > 0) {
-                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], protoAmt, dest)) {
-                        // Freeze discovered on the SECOND leg (the caller leg
-                        // above, if any, already moved — record and debit it),
-                        // then mask the asset.
-                        if (callerAmt > 0) {
-                            callerDenoms[callerCount] = p.collateralAssets[i];
-                            callerAmts[callerCount] = callerAmt;
-                            callerCount++;
-                            p.collateralAmounts[i] = callerAmt >= p.collateralAmounts[i]
-                                ? 0
-                                : p.collateralAmounts[i] - callerAmt;
-                        }
-                        p.frozenSkip[i] = true;
-                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
-                        continue;
-                    }
-                    emit ProtocolFeePaid(p.positionId, dest, p.collateralAssets[i], protoAmt);
-                }
+                emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], callerAmt);
             }
 
             if (callerAmt > 0) {
                 callerDenoms[callerCount] = p.collateralAssets[i];
                 callerAmts[callerCount] = callerAmt;
                 callerCount++;
-            }
-            if (protoAmt > 0) {
-                protoDenoms[protoCount] = p.collateralAssets[i];
-                protoAmts[protoCount] = protoAmt;
-                protoCount++;
-            }
-            // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the fees
-            // Step 9 physically pulled above. Without this, Step 4 reads the
-            // PRE-FEE `collateralAmounts[i]` and tries to pull a quantity the
-            // lockbox no longer holds → revert on every liquidation where
-            // `callerAmt + protoAmt > 0`.
-            uint256 totalFee = callerAmt + protoAmt;
-            if (totalFee > 0) {
-                // Bounded subtraction: `_feeAmountForAsset` returns 0 when
-                // a single leg would exceed `posAmount = p.collateralAmounts[i]`,
-                // but the SUM of both legs (caller + protocol) can still
-                // exceed `posAmount` even when each leg individually is
-                // below it. We clamp the SUM so Step 4 reads a
-                // non-negative remaining amount.
-                p.collateralAmounts[i] = totalFee >= p.collateralAmounts[i]
+                // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the
+                // fee Step 9 physically pulled above. Without this, Step 4
+                // reads the PRE-FEE `collateralAmounts[i]` and tries to pull a
+                // quantity the lockbox no longer holds. `_feeAmountForAsset`
+                // returns 0 when the leg would exceed `posAmount`; the clamp
+                // is kept as defense in depth.
+                p.collateralAmounts[i] = callerAmt >= p.collateralAmounts[i]
                     ? 0
-                    : p.collateralAmounts[i] - totalFee;
+                    : p.collateralAmounts[i] - callerAmt;
             }
         }
         // Trim.
@@ -1939,16 +1985,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             cd[i] = callerDenoms[i];
             ca[i] = callerAmts[i];
         }
-        bytes32[] memory pd = new bytes32[](protoCount);
-        uint256[] memory pa = new uint256[](protoCount);
-        for (uint256 i = 0; i < protoCount; i++) {
-            pd[i] = protoDenoms[i];
-            pa[i] = protoAmts[i];
-        }
         p.callerFeeDenoms = cd;
         p.callerFeeAmounts = ca;
-        p.protocolFeeDenoms = pd;
-        p.protocolFeeAmounts = pa;
         // [/STEP 3+4]
 
         return p;
@@ -2065,16 +2103,46 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     // the CDT budget, so the queue gave away 100% of the
                     // collateral for a fraction of its value. Un-seized
                     // collateral stays in the lockbox for the Step 5 sell wall.
-                    uint256 supply = q.totalBidSupply(p.collateralAssets[i]);
-                    uint256 consumeCdt = maxAmount < supply ? maxAmount : supply;
+                    // Q68 (R55): with a preview, the supply for THIS call is the
+                    // work-capped reach, so `sentColl` still equals what the
+                    // capped walk allocates.
+                    // H6: the queue's premium SETS the price. `grossCdt` is the
+                    // collateral the fill costs, in CDT at the oracle price:
+                    // each slot sells at `oracle × (1 - premium)`. The plan is
+                    // read again here, AFTER the fee legs left the position,
+                    // bounded by the collateral that is still there.
+                    uint256 consumeCdt;
+                    uint256 grossCdt;
+                    if (p.queueReach.length == n) {
+                        if (p.queueReach[i] == 0) continue; // nothing planned for this asset
+                        if (maxAmount > p.queueReach[i]) maxAmount = p.queueReach[i];
+                        uint256 maxGross = (p.creditPrice > 0 && i < p.cAssetPrices.length)
+                            ? MembraneMath.mulRatio(collAmount, p.cAssetPrices[i], p.creditPrice)
+                            : collAmount;
+                        if (maxAmount == p.queueReach[i] && maxGross >= p.queueGross[i]) {
+                            // The fee legs did not bind: the plan read before
+                            // the fees still holds. No second read.
+                            consumeCdt = maxAmount;
+                            grossCdt = p.queueGross[i];
+                        } else {
+                            (consumeCdt, grossCdt,,) = ILiqQueueReach(address(q)).liquidationReach(
+                                p.collateralAssets[i], maxAmount, maxGross, QUEUE_WORK_BUDGET
+                            );
+                        }
+                    } else {
+                        // Legacy queue without the preview: as-built sizing.
+                        uint256 supply = q.totalBidSupply(p.collateralAssets[i]);
+                        consumeCdt = maxAmount < supply ? maxAmount : supply;
+                        grossCdt = consumeCdt;
+                    }
                     if (consumeCdt == 0) continue; // no bids — leave for sell wall
                     uint256 sentColl;
                     if (p.creditPrice > 0 && i < p.cAssetPrices.length && p.cAssetPrices[i] > 0) {
-                        // Collateral worth `consumeCdt`, floored (pro-protocol).
-                        sentColl = MembraneMath.mulRatio(consumeCdt, p.creditPrice, p.cAssetPrices[i]);
+                        // Collateral worth `grossCdt`, floored (pro-protocol).
+                        sentColl = MembraneMath.mulRatio(grossCdt, p.creditPrice, p.cAssetPrices[i]);
                     } else {
                         // Price==credit fallback (parity with the maxAmount branch).
-                        sentColl = consumeCdt;
+                        sentColl = grossCdt;
                     }
                     if (sentColl > collAmount) sentColl = collAmount;
                     if (sentColl == 0) continue;
@@ -2090,6 +2158,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     }
                     (amountSold, amountReceived) =
                         q.liquidate(p.collateralAssets[i], consumeCdt, sentColl, p.positionOwner);
+                    // LEDGER = CUSTODY (Q68). `sentColl` physically LEFT the
+                    // position. The queue refunds what it did not allocate
+                    // (floor dust per slot, or a leg that under-delivered) to
+                    // THIS engine, not to the position. Debiting only
+                    // `amountSold` left the ledger above the real balance, and
+                    // a later seize-all then asked for more than the custody
+                    // held: the transfer failed and was read as an issuer
+                    // FREEZE, which masks the asset and stalls the liquidation.
+                    // Debit what left. The refund stays here for `sweep`.
+                    amountSold = sentColl;
                 } else {
                     // Accounting-only mode (no extractor wired — Phase C unit
                     // tests): no real collateral moves; preserve legacy shape.
@@ -2149,6 +2227,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///      covered totalDebt.
     function _step5_sellWall(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
         if (p.totalRepaid >= p.repayTarget) return p;
+        // Q68 (R55): a work-capped call leaves the rest to the queue on the
+        // next call. Selling it through the wall now would let dust bids
+        // push a borrower off the queue's depth.
+        if (p.queueCapped) return p;
 
         // REAL sell wall: when the collateral extractor (the CDP) is wired, swap
         // leftover collateral → CDT via the CDP's pluggable router and credit the
@@ -2556,22 +2638,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             + MembraneMath.mulRatio(avgMaxThresholdToDelay, avgMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL);
     }
 
-    /// @notice qnt:140-151 apply_fee_cap. Returns (callerRate, protocolRate)
-    ///         capped if `(callerFee + protocolFee) * repayValue > collateralValue`.
-    function _applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+    /// @notice qnt:140-151 apply_fee_cap with the protocol fee fixed at 0
+    ///         (Q58: the protocol liquidation fee is deleted). Returns the
+    ///         caller rate, capped if `callerFee * repayValue > collateralValue`.
+    function _applyFeeCap(uint256 callerFee, uint256 repayValue, uint256 collateralValue)
         internal
         pure
-        returns (uint256, uint256)
+        returns (uint256)
     {
-        uint256 totalRate = callerFee + protocolFee;
-        uint256 totalEst = MembraneMath.mulRatio(totalRate, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 totalEst = MembraneMath.mulRatio(callerFee, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
         if (totalEst > collateralValue && repayValue > 0) {
             // qnt:146 maxRate = collateralValue / repayValue (in decimal units).
             uint256 maxRate = MembraneMath.mulRatio(collateralValue, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
-            uint256 capped = ONE_PERCENT_RAW <= maxRate ? ONE_PERCENT_RAW : maxRate;
-            return (capped, 0);
+            return ONE_PERCENT_RAW <= maxRate ? ONE_PERCENT_RAW : maxRate;
         }
-        return (callerFee, protocolFee);
+        return callerFee;
     }
 
     /// @notice qnt:313-321 fee_amount_for_asset, in COLLATERAL units.
@@ -2750,8 +2831,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return keccak256(abi.encode(owner_, positionId));
     }
 
-    /// @notice Admin escape hatch — when `protocolFeeRecipient` is unset,
-    ///         protocol fees pool here; admin sweeps to RevDist/Governance.
+    /// @notice Admin escape hatch for tokens stranded on the engine. (Q58:
+    ///         the protocol liquidation fee that used to pool here is deleted.)
     function sweep(IERC20 token, address to, uint256 amount) external onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         token.safeTransfer(to, amount);

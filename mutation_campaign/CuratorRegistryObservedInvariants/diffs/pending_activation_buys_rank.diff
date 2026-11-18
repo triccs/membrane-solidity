@@ -1,0 +1,14 @@
+--- /private/tmp/membrane-registry-observed-invariants.6ErXCF/mutation-results/CuratorRegistryObservedInvariants/CuratorRegistryInvariants.original.t.sol	2026-09-21 01:31:22
++++ /private/tmp/membrane-registry-observed-invariants.6ErXCF/test/invariants/CuratorRegistryInvariants.t.sol	2026-09-21 01:35:03
+@@ -352,6 +352,11 @@
+         address v = _vault(seed);
+         bytes32 rankBefore = _rankAuthorityHash(v);
+         try reg.applyPendingRate(v) {
++            address indexAddress = reg.rateIndex();
++            uint256 live = reg.redemptionExposure(v);
++            uint256 declared = reg.declaredRate(v);
++            vm.prank(address(reg));
++            CuratorRateIndex(indexAddress).syncVault(v, live, 0, declared);
+             _checkRankNeutral(v, rankBefore);
+         } catch {}
+     }

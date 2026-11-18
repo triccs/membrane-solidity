@@ -4,14 +4,43 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {RuleVaultFactory, LqBidderDeployer} from
-    "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
+import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
 import {LqBidderVault} from "../contracts/vaults/rulevaults/LqBidderVault.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
+import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
 import {LiqQueue} from "../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../contracts/LiquidationEscrow.sol";
 import {MockToken} from "./CuratorVault.t.sol";
+import {
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorIncentiveFacet,
+    deployCuratorInitCodeStores,
+    deployCuratorVaultFactory
+} from "./mocks/MockDeploymentVaultProvenance.sol";
+
+contract RuleFactoryCdpSource {
+    address public immutable liquidationEngine = address(this);
+}
+
+contract RuleFactoryAllocatorSource {
+    address public immutable cdp;
+
+    constructor(address cdp_) {
+        cdp = cdp_;
+    }
+}
+
+contract RuleFactoryRegistrySource {
+    address public immutable curatorAllocator;
+    address public immutable transmuter;
+
+    constructor(address curatorAllocator_, address transmuter_) {
+        curatorAllocator = curatorAllocator_;
+        transmuter = transmuter_;
+    }
+}
 
 /// @title  RuleVaultFactory (W7 — factory recognition for rule vaults)
 /// @notice The factory is a BEHAVIOR-PRESERVING SUPERSET of
@@ -44,18 +73,31 @@ contract RuleVaultFactoryTest is Test {
     address internal constant DRAW = address(0xD4A9);
     address internal constant CREATOR = address(0xC7EA704);
     address internal constant SELLROUTER = address(0x5E11);
+    address internal constant CURATOR = address(0xC0FFEE);
+    address internal cdpSource;
+    RuleFactoryRegistrySource internal registrySource;
 
     bytes32 internal constant ASSET = bytes32("eth");
     uint256 internal constant PROTOCOL_RATE = 1e17; // 10%
 
-    event LqBidderVaultCreated(
-        address indexed vault, address indexed creator, bytes32 indexed salt
-    );
+    event LqBidderVaultCreated(address indexed vault, address indexed creator, bytes32 indexed salt);
 
     function setUp() public {
         cdt = new MockToken("CDT", "CDT");
         deployer = new LqBidderDeployer();
-        factory = new RuleVaultFactory(deployer);
+        (address headStore, address tailStore) = deployCuratorInitCodeStores();
+        factory = new RuleVaultFactory(
+            deployer,
+            address(new AllowAllDeploymentVaultProvenance()),
+            deployCuratorIncentiveFacet(),
+            headStore,
+            tailStore,
+            address(new CuratorCarryLedger()),
+            address(new BridgeRecoveryLedger())
+        );
+        cdpSource = address(new RuleFactoryCdpSource());
+        RuleFactoryAllocatorSource allocatorSource = new RuleFactoryAllocatorSource(cdpSource);
+        registrySource = new RuleFactoryRegistrySource(address(allocatorSource), DRAW);
 
         // Real LiqQueue so the template's constructor ladder check (rungs within
         // [1, maxPremium], queue must exist) has something to read. Ladder is
@@ -66,7 +108,7 @@ contract RuleVaultFactoryTest is Test {
             osmosisProxyContract: address(0),
             waitingPeriod: 1 days,
             bidAsset: IERC20(address(0)),
-            minimumBid: 1_000,
+            minimumBid: 1000,
             maximumWaitingBids: 4
         });
         esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
@@ -121,12 +163,24 @@ contract RuleVaultFactoryTest is Test {
             name: "Curator CDT Vault",
             symbol: "cvCDT",
             cdt: address(cdt),
-            registry: REGISTRY,
+            registry: address(registrySource),
             drawTracker: DRAW,
             revenueDistributor: REVDIST,
             timelock: 1 days,
             bufferTargetWad: 1e17
         });
+    }
+
+    function _completeCuratorVaultAdmission(address vault_) internal {
+        CuratorVault vault = CuratorVault(vault_);
+        vm.startPrank(OWNER);
+        vault.setCdpContract(cdpSource);
+        vault.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
     }
 
     // ================================================================
@@ -149,11 +203,7 @@ contract RuleVaultFactoryTest is Test {
         if (vm.envOr("COVERAGE", false)) return;
         assertLt(address(factory).code.length, 24_576, "factory exceeds EIP-170");
         assertGt(address(deployer).code.length, 0, "deployer has no code");
-        assertLt(
-            type(RuleVaultFactory).creationCode.length,
-            49_152,
-            "factory initcode exceeds EIP-3860"
-        );
+        assertLt(type(RuleVaultFactory).creationCode.length, 49_152, "factory initcode exceeds EIP-3860");
     }
 
     // ================================================================
@@ -339,7 +389,7 @@ contract RuleVaultFactoryTest is Test {
         address cv = factory.createCuratorVault(_curatorParams(), bytes32(uint256(5)));
 
         assertTrue(factory.isCuratorVault(cv));
-        assertTrue(factory.isFactoryVault(cv));
+        assertFalse(factory.isFactoryVault(cv));
         assertEq(factory.allVaultsLength(), 1);
         assertEq(factory.allVaults(0), cv);
         // Curator vaults are NOT in the LqBidder-specific enumeration.
@@ -349,31 +399,29 @@ contract RuleVaultFactoryTest is Test {
         CuratorVault v = CuratorVault(cv);
         assertEq(v.owner(), OWNER);
         assertEq(v.asset(), address(cdt));
-        assertEq(address(v.registry()), REGISTRY);
+        assertEq(address(v.registry()), address(registrySource));
         assertEq(v.revenueDistributor(), REVDIST);
         assertEq(v.timelock(), 1 days);
         assertEq(v.bufferTargetWad(), 1e17);
+
+        _completeCuratorVaultAdmission(cv);
+        assertEq(v.owner(), address(0));
+        assertTrue(factory.isFactoryVault(cv));
     }
 
     /// @dev BYTE-IDENTICAL: the superset must mint the same `CuratorVault`
     ///      runtime code as the base factory. Their CREATE2 addresses differ
     ///      because each factory is the deployer.
     function test_InheritedCuratorPath_IsByteIdenticalToTheBaseFactory() public {
-        CuratorVaultFactory base = new CuratorVaultFactory();
+        CuratorVaultFactory base = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         bytes32 salt = keccak256("same-salt");
 
         address viaBase = base.createCuratorVault(_curatorParams(), salt);
         address viaSuperset = factory.createCuratorVault(_curatorParams(), salt);
 
-        assertEq(
-            keccak256(viaSuperset.code), keccak256(viaBase.code), "template code diverged"
-        );
+        assertEq(keccak256(viaSuperset.code), keccak256(viaBase.code), "template code diverged");
         // Each factory's prediction must match its own deployment address.
-        assertEq(
-            factory.predictCuratorVault(_curatorParams(), salt),
-            viaSuperset,
-            "superset prediction diverged"
-        );
+        assertEq(factory.predictCuratorVault(_curatorParams(), salt), viaSuperset, "superset prediction diverged");
         assertEq(base.predictCuratorVault(_curatorParams(), salt), viaBase);
     }
 
@@ -390,6 +438,10 @@ contract RuleVaultFactoryTest is Test {
         assertEq(factory.allLqBidderVaultsLength(), 1);
         assertEq(factory.allLqBidderVaults(0), lq);
 
+        assertFalse(factory.isFactoryVault(cv));
+        assertFalse(factory.isFactoryVault(cv2));
+        _completeCuratorVaultAdmission(cv);
+        _completeCuratorVaultAdmission(cv2);
         assertTrue(factory.isFactoryVault(cv));
         assertTrue(factory.isFactoryVault(lq));
         assertTrue(factory.isFactoryVault(cv2));

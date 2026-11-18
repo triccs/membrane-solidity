@@ -13,10 +13,24 @@ import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 ///         shares, registry uniqueness, deposit-token gate, implementation
 ///         registry auth.
 contract DeploymentVaultFactoryTest is DVFixture {
-    function test_createVault_permissionless_ownerIsCreator() public {
-        assertEq(vaultUsdc.owner(), CREATOR);
-        assertTrue(factory.isFactoryVault(address(vaultUsdc)));
+    function test_createVault_permissionless_admissionIsOwnerlessAndFrozen() public {
         assertEq(factory.allVaultsLength(), 2); // fixture created 2
+        for (uint256 i = 0; i < factory.allVaultsLength(); ++i) {
+            DeploymentVaultBase admitted = DeploymentVaultBase(factory.allVaults(i));
+            assertTrue(factory.isFactoryVault(address(admitted)), "vault lacks provenance");
+            assertEq(admitted.owner(), address(0), "admitted vault retains owner");
+            assertTrue(admitted.upgradesRenounced(), "admitted vault remains upgradeable");
+            assertEq(admitted.pendingImplementation(), address(0), "pending upgrade retained");
+            assertEq(admitted.upgradeExecutableAt(), 0, "upgrade timer retained");
+        }
+
+        vm.prank(CREATOR);
+        vm.expectRevert();
+        vaultUsdc.announceUpgrade(address(impl4626));
+
+        vm.prank(CREATOR);
+        vm.expectRevert();
+        vaultUsdc.transferOwnership(CREATOR);
     }
 
     function test_createVault_deadSharesStayWithFactory() public {
@@ -99,13 +113,51 @@ contract DeploymentVaultFactoryTest is DVFixture {
         // the creation atomically.
         MockExternalVenue broken = new MockExternalVenue(IERC20(address(usdc)));
         broken.setDeliverBps(0);
+        bytes memory venueData = abi.encode(address(broken));
+        bytes32 venueKey = keccak256(venueData);
+        uint256 vaultCountBefore = factory.allVaultsLength();
+        uint256 creatorBefore = usdc.balanceOf(CREATOR);
+        uint256 factoryBefore = usdc.balanceOf(address(factory));
+        uint256 venueBefore = usdc.balanceOf(address(broken));
+        uint256 venueSharesBefore = broken.totalShares();
+        uint256 venueAssetsBefore = broken.bookAssets();
+
         vm.startPrank(CREATOR);
         usdc.approve(address(factory), type(uint256).max);
         vm.expectRevert();
         factory.createVault(
-            bytes32("erc4626"), address(usdc), "b", "b", abi.encode(address(broken)), 10_000e18
+            bytes32("erc4626"), address(usdc), "b", "b", venueData, 10_000e18
         );
         vm.stopPrank();
+
+        assertEq(factory.allVaultsLength(), vaultCountBefore, "failed probe enumerated vault");
+        assertEq(factory.vaultFor(address(impl4626), venueKey), address(0), "failed probe bound venue");
+        assertEq(usdc.balanceOf(CREATOR), creatorBefore, "failed probe charged creator");
+        assertEq(usdc.balanceOf(address(factory)), factoryBefore, "failed probe stranded factory funds");
+        assertEq(usdc.balanceOf(address(broken)), venueBefore, "failed probe stranded venue funds");
+        assertEq(broken.totalShares(), venueSharesBefore, "failed probe left venue shares");
+        assertEq(broken.bookAssets(), venueAssetsBefore, "failed probe left venue accounting");
+
+        broken.setDeliverBps(10_000);
+        vm.prank(CREATOR);
+        address retried = factory.createVault(
+            bytes32("erc4626"), address(usdc), "b", "b", venueData, 10_000e18
+        );
+
+        assertEq(factory.allVaultsLength(), vaultCountBefore + 1, "retry not enumerated");
+        assertEq(factory.vaultFor(address(impl4626), venueKey), retried, "retry not bound");
+        assertTrue(factory.isFactoryVault(retried), "retry lacks provenance");
+        assertEq(DeploymentVaultBase(retried).owner(), address(0), "retry retains owner");
+        assertTrue(DeploymentVaultBase(retried).upgradesRenounced(), "retry remains upgradeable");
+        assertEq(usdc.balanceOf(CREATOR), creatorBefore - 5_000e18, "retry creator delta");
+        assertEq(usdc.balanceOf(address(factory)), factoryBefore, "retry stranded factory funds");
+        uint256 retryIdle = DeploymentVaultBase(retried).idleLedger();
+        assertEq(usdc.balanceOf(retried), retryIdle, "retry idle custody");
+        assertEq(
+            usdc.balanceOf(address(broken)),
+            venueBefore + 5_000e18 - retryIdle,
+            "retry venue custody"
+        );
     }
 
     function test_registerImplementation_ownerOnly() public {

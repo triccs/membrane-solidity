@@ -315,7 +315,6 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
             address(cdp), // feeExtractor
             address(queue), // liqQueue
             address(cdp), // positionView
-            OWNER, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));
@@ -967,18 +966,13 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      `feeExtractor` that shares its slot. See
     ///      `ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT` for why this is a slot write and
     ///      not a setter call.
-    function _zeroProtocolLiqFee() internal {
-        address ext = address(engine.feeExtractor());
-        require(ext != address(0), "fee0: call after _wireEngine");
-        require(engine.liqFee() != 0, "fee0: fee already 0, scenario is not a twin");
-
-        bytes32 slot = bytes32(ENGINE_FEE_EXTRACTOR_LIQFEE_SLOT);
-        uint256 w = uint256(vm.load(address(engine), slot));
-        // Keep the low 160 bits (`feeExtractor`), clear the high 96 (`_liqFee`).
-        vm.store(address(engine), slot, bytes32(w & uint256(type(uint160).max)));
-
-        require(engine.liqFee() == 0, "fee0: liqFee slot write failed (layout drift?)");
-        require(address(engine.feeExtractor()) == ext, "fee0: slot write clobbered feeExtractor");
+    function _zeroProtocolLiqFee() internal view {
+        // Q89 merge (2026-11-15): PR #35 (Q58, owner 2026-11-09) DELETED the
+        // protocol liquidation fee, its storage and its getter. Every engine
+        // is now the fee-0 shape, so there is nothing to zero: on the merged
+        // branch the fee0 scenarios measure the same call as their twins. The
+        // helper stays so the scenario names and snapshot keys do not change.
+        require(address(engine.feeExtractor()) != address(0), "fee0: call after _wireEngine");
     }
 
     function _setupS2steadyFee0() internal returns (uint256 pid) {

@@ -78,7 +78,6 @@ contract BadDebtDenomMiskeyTest is RealWiringFixture {
             address(cdp), // feeExtractor
             address(0), // liqQueue           (no premium book — isolate the cascade)
             address(cdp), // positionView
-            address(0xFEE), // protocolFeeRecipient
             address(0) // transmuterAssign   (badDebtSink takes priority, LE:1791)
         );
         engine.setCdtToken(IERC20(address(cdt)));

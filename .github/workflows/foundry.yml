@@ -195,6 +195,16 @@ jobs:
       - name: Unguarded-mutator classification
         run: python3 scripts/check-unguarded-mutators.py --verbose
 
+      # Carry accounting ships in deliberately dormant stages. Keep the
+      # detector itself live, then reject production call sites that activate
+      # rate publication, reward observations, lender payments, or async exits
+      # before the corresponding economic/custody cutover is reviewed.
+      - name: Carry dormant-boundary conformance (self-test)
+        run: python3 scripts/check-carry-dormant-boundaries.py --self-test
+
+      - name: Carry dormant-boundary conformance
+        run: python3 scripts/check-carry-dormant-boundaries.py
+
       # try/catch non-contract-guard gate (bug-to-hardening: "the try/catch
       # does not catch it"). `IFoo(addr).bar()` emits an extcodesize(addr)
       # check BEFORE the call, and that check reverts in the CALLER'S frame —

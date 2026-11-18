@@ -229,7 +229,7 @@ contract LtvDiscoTest is Test {
 
     function test_submitDeposit_creates_deposit_and_indexes() public {
         vm.prank(ALICE);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
 
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
         assertEq(disco.assetTotalVT(ATOM), 100e18);
@@ -244,13 +244,13 @@ contract LtvDiscoTest is Test {
     function test_submitDeposit_reverts_below_minimum() public {
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.BelowMinimumDeposit.selector, 1e17, 1e18));
-        disco.submitDeposit(ATOM, 0, 1e17, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 1e17, address(0), address(0));
     }
 
     function test_submitDeposit_reverts_zero_amount() public {
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.ZeroAmount.selector);
-        disco.submitDeposit(ATOM, 0, 0, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 0, address(0), address(0));
     }
 
     function test_submitDeposit_reverts_when_asset_frozen() public {
@@ -259,12 +259,12 @@ contract LtvDiscoTest is Test {
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
     }
 
     function test_submitDeposit_user_param_owns_deposit() public {
         vm.prank(ALICE);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, BOB, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, BOB, address(0));
         // 7-tuple after the manager role was removed. Order: user,
         // depositor, revenueDestination, vaultTokens, lastClaimedAt,
         // startTime, exists.
@@ -421,7 +421,7 @@ contract LtvDiscoTest is Test {
     function test_acquisitionUnstake_bypasses_cooldown() public {
         // Acquisition deposits on behalf of ALICE.
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, ALICE, address(0));
 
         uint256 prevBal = mbrn.balanceOf(ACQ);
         vm.prank(ACQ);
@@ -431,7 +431,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_when_not_acquisition() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, ALICE, address(0));
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.NotAcquisition.selector);
         disco.acquisitionUnstake(key, 100e18);
@@ -439,7 +439,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_when_frozen() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, ALICE, address(0));
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ACQ);
@@ -449,7 +449,7 @@ contract LtvDiscoTest is Test {
 
     function test_acquisitionUnstake_reverts_zero() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, ALICE, address(0));
         vm.prank(ACQ);
         vm.expectRevert(LtvDisco.ZeroAmount.selector);
         disco.acquisitionUnstake(key, 0);
@@ -472,12 +472,12 @@ contract LtvDiscoTest is Test {
     function test_depositOnBehalf_reverts_when_not_acquisition() public {
         vm.prank(ALICE);
         vm.expectRevert(LtvDisco.NotAcquisition.selector);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
+        disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, address(0));
     }
 
     function test_depositOnBehalf_routes_through_submit() public {
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
+        uint256 id = disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, address(0));
         assertGt(id, 0);
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1);
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
@@ -488,9 +488,17 @@ contract LtvDiscoTest is Test {
     // -----------------------------------------------------------------
 
     function test_moveDeposit_higher_ltv_passes() public {
-        bytes32 key = _seed(ALICE, ATOM, 100e18);
+        bytes32 key = _seedAt(ALICE, ATOM, 50, 100e18);
         vm.prank(ALICE);
-        disco.moveDeposit(key, 5, false);
+        disco.moveDeposit(key, 60, false);
+        // Q83: the move is real — the stake left slot 50 and sits in slot 60.
+        (uint8 slot,) = disco.depositSlotOf(key);
+        assertEq(slot, 60);
+        (uint256 from,,,) = disco.slotOf(ATOM, 50);
+        (uint256 to,,,) = disco.slotOf(ATOM, 60);
+        assertEq(from, 0);
+        assertEq(to, 100e18);
+        assertEq(disco.depositBalanceOf(key), 100e18);
     }
 
     function test_moveDeposit_lower_ltv_reverts() public {
@@ -515,18 +523,21 @@ contract LtvDiscoTest is Test {
     function test_lower_ltv_intent_lifecycle() public {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
         vm.prank(ALICE);
-        uint256 id = disco.requestLowerLTVMove(key, ATOM, 0, 1, 50e18);
+        uint256 id = disco.requestLowerLTVMove(key, ATOM, 90, 40, 0);
         assertEq(disco.depositLTVIntent(key), id);
 
         vm.warp(block.timestamp + 14 days + 1);
         disco.executeLowerLTVMove(id);
         assertEq(disco.depositLTVIntent(key), 0);
+        // Q83: executing the intent moves the stake to the lower slot.
+        (uint8 slot,) = disco.depositSlotOf(key);
+        assertEq(slot, 40);
     }
 
     function test_lower_ltv_intent_cancel() public {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
         vm.prank(ALICE);
-        uint256 id = disco.requestLowerLTVMove(key, ATOM, 0, 1, 50e18);
+        uint256 id = disco.requestLowerLTVMove(key, ATOM, 90, 40, 0);
         vm.prank(ALICE);
         disco.cancelLowerLTVMove(id);
         assertEq(disco.depositLTVIntent(key), 0);
@@ -535,7 +546,7 @@ contract LtvDiscoTest is Test {
     function test_executeLowerLTVMove_reverts_before_window() public {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
         vm.prank(ALICE);
-        uint256 id = disco.requestLowerLTVMove(key, ATOM, 0, 1, 50e18);
+        uint256 id = disco.requestLowerLTVMove(key, ATOM, 90, 40, 0);
         vm.expectRevert();
         disco.executeLowerLTVMove(id);
     }
@@ -553,7 +564,7 @@ contract LtvDiscoTest is Test {
     function test_cancelLowerLTVMove_reverts_not_owner() public {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
         vm.prank(ALICE);
-        uint256 id = disco.requestLowerLTVMove(key, ATOM, 0, 1, 50e18);
+        uint256 id = disco.requestLowerLTVMove(key, ATOM, 90, 40, 0);
         vm.prank(BOB);
         vm.expectRevert(LtvDisco.NotOwnerOrManager.selector);
         disco.cancelLowerLTVMove(id);
@@ -563,12 +574,12 @@ contract LtvDiscoTest is Test {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
         vm.prank(BOB);
         vm.expectRevert(LtvDisco.NotOwnerOrManager.selector);
-        disco.requestLowerLTVMove(key, ATOM, 0, 1, 50e18);
+        disco.requestLowerLTVMove(key, ATOM, 90, 40, 0);
     }
 
     function test_requestLowerLTVMove_reverts_unknown_deposit() public {
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.DepositMissing.selector, bytes32("nope")));
-        disco.requestLowerLTVMove(bytes32("nope"), ATOM, 0, 1, 50e18);
+        disco.requestLowerLTVMove(bytes32("nope"), ATOM, 90, 40, 0);
     }
 
     // -----------------------------------------------------------------
@@ -687,7 +698,7 @@ contract LtvDiscoTest is Test {
         vm.prank(REVDIST);
         cdt.approve(address(localDisco), type(uint256).max);
         vm.prank(ALICE);
-        localDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        localDisco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         address affiliate = address(0xAFF1);
         vm.prank(ALICE);
         localDisco.setAffiliate(ALICE, affiliate, bytes32("aff"));
@@ -852,11 +863,14 @@ contract LtvDiscoTest is Test {
         disco.sendMBRNForSale(ATOM, 50e18, BUYER);
 
         assertEq(mbrn.balanceOf(BUYER), 50e18);
-        // loss_index = 50/200 = 25%.
-        assertEq(disco.depositLossIndex(ATOM), 25e16);
-        // raw asset MBRN reduced by 50.
+        // Q83: the slash is a decrement of the slot's MBRN (200 → 150);
+        // the slot's 200 vault tokens are now worth 150.
+        (uint256 slotMbrn, uint256 slotVt,,) = disco.slotOf(ATOM, 90);
+        assertEq(slotMbrn, 150e18);
+        assertEq(slotVt, 200e18);
+        // asset MBRN reduced by 50.
         assertEq(disco.assetTotalMbrn(ATOM), 150e18);
-        // ALICE's effective balance: 200 raw × (1 − 0.25) = 150.
+        // ALICE's effective balance: 200 VT × 150/200 = 150.
         assertEq(disco.userBalanceOf(ALICE, ATOM), 150e18);
     }
 
@@ -896,13 +910,18 @@ contract LtvDiscoTest is Test {
         disco.sendMBRNForSale(ATOM, 50e18, BUYER);
     }
 
-    function test_sendMBRNForSale_full_drain_saturates_index() public {
+    function test_sendMBRNForSale_full_drain_wipes_the_slot() public {
         _seed(ALICE, ATOM, 200e18);
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 200e18);
         vm.prank(address(auction));
         disco.sendMBRNForSale(ATOM, 200e18, BUYER);
-        assertEq(disco.depositLossIndex(ATOM), 1e18);
+        // Q83: a slot slashed to nothing bumps its epoch — its vault tokens
+        // are void and the slot restarts 1:1 (no permanent AssetFullySlashed).
+        (uint256 slotMbrn, uint256 slotVt,, uint64 epoch) = disco.slotOf(ATOM, 90);
+        assertEq(slotMbrn, 0);
+        assertEq(slotVt, 0);
+        assertEq(epoch, 1);
         assertEq(disco.userBalanceOf(ALICE, ATOM), 0);
     }
 
@@ -1005,7 +1024,7 @@ contract LtvDiscoTest is Test {
 
     function test_freeze_blocks_acquisitionUnstake() public {
         vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
+        bytes32 key = disco.submitDeposit(ATOM, 90, 100e18, ALICE, address(0));
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ACQ);
@@ -1019,7 +1038,7 @@ contract LtvDiscoTest is Test {
         disco.queueAuction(ATOM, 50e18);
         vm.prank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        disco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
     }
 
     function test_freeze_other_assets_remain_liquid() public {
@@ -1041,23 +1060,26 @@ contract LtvDiscoTest is Test {
     // IDiscoOracle / comparativeSupply views
     // -----------------------------------------------------------------
 
+    /// @notice Q83: a slash lowers the reading because it removes the stake
+    ///         of the HIGHEST voters — not because of an MBRN/VT ratio.
     function test_queryAverageLTV_reflects_slash() public {
-        // Pool sized above MIN_DISCO_LTV_SUPPLY (1,000 MBRN) so the supply-floor
-        // gate does not fire; the ratio math below is scale-invariant.
-        _seed(ALICE, ATOM, 4000e18);
-        // Pre-slash: rate = 4000/4000 = 1.0 → saturated at NO_DELAY_LTV_HARD_CAP = 96% (per-asset cap binds in Collateral; owner 2026-09-19).
-        uint256 ltv = disco.queryAverageLTV(ATOM);
-        assertEq(ltv, MembraneConstants.NO_DELAY_LTV_HARD_CAP);
+        // 2,000 MBRN vote 90%, 2,000 MBRN vote 50% ⇒ the vote is 70%.
+        _seedAt(ALICE, ATOM, 90, 2000e18);
+        _seedAt(BOB, ATOM, 50, 2000e18);
+        assertEq(disco.targetAverageLTV(ATOM), 70e16);
 
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 2000e18);
         vm.prank(address(auction));
         disco.sendMBRNForSale(ATOM, 2000e18, BUYER);
 
-        // Post-slash: assetTotalMbrn = 2000, totalVT = 4000, ratio = 50% (below
-        // cap; 2000 MBRN is still above the supply floor).
-        ltv = disco.queryAverageLTV(ATOM);
-        assertEq(ltv, 5e17);
+        // Slot 90 is wiped; only the 50% voters remain (2,000 MBRN, above the
+        // supply floor).
+        assertEq(disco.targetAverageLTV(ATOM), 50e16);
+        // The reading (seeded at Alice's 90) only glides: nothing in this block.
+        assertEq(disco.queryAverageLTV(ATOM), 90e16);
+        skip(365 days);
+        assertEq(disco.queryAverageLTV(ATOM), 50e16);
     }
 
     function test_queryAverageLTV_zero_when_no_deposits() public {
@@ -1253,18 +1275,15 @@ contract LtvDiscoTest is Test {
     // line it exercises.
     // -----------------------------------------------------------------
 
-    /// @notice LtvDisco.sol:884 — `queryAverageLTV` returns 0 when totalVT
-    ///         drops to zero while raw MBRN remains pinned by a saturated
-    ///         loss index. Reachable via two staged auctions whose combined
-    ///         slash saturates the index BEFORE the second auction drains
-    ///         the pool, after which all VT can be burned at zero payout
-    ///         (mulRatio(_, 0, 1e18) == 0). Without this branch test, the
-    ///         `totalVt == 0 && raw > 0` predicate is unreachable in the
-    ///         single-auction-only test suite.
-    function test_queryAverageLTV_zero_when_vt_drained_post_index_saturation() public {
+    /// @notice Q83 / board task Q4 — two staged auctions slash EXACTLY what
+    ///         was sold. Before Q83 the additive loss index saturated on the
+    ///         second auction (0.5 + 25/50 = 1.0): the staker was wiped and 25
+    ///         MBRN stayed "pinned" in the contract with no owner. This test
+    ///         used to assert that pinned state; it now asserts its absence.
+    function test_twoAuctions_noMbrnPinned_afterFullUnstake() public {
         bytes32 key = _seed(ALICE, ATOM, 100e18);
 
-        // Auction #1: snap=100, alloc=50, sell 50 ⇒ idx=50%, M=50, V=100.
+        // Auction #1: sell 50 ⇒ slot holds 50 for 100 VT.
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(address(auction));
@@ -1272,35 +1291,33 @@ contract LtvDiscoTest is Test {
         vm.prank(address(auction));
         disco.clearBadDebtFreeze(ATOM, 50e18);
 
-        // Auction #2: snap=50, alloc=25, sell 25 ⇒ delta=50%, newIdx=100%
-        //             (saturated), M=25, V=100.
+        // Auction #2: snapshot 50, sell 25 ⇒ slot holds 25 for 100 VT.
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 25e18);
         vm.prank(address(auction));
         disco.sendMBRNForSale(ATOM, 25e18, BUYER);
-        // depositLossIndex saturates at 1e18 (line 829 true branch).
-        assertEq(disco.depositLossIndex(ATOM), MembraneConstants.DECIMAL_FRACTIONAL);
         vm.prank(address(auction));
         disco.clearBadDebtFreeze(ATOM, 25e18);
+        assertEq(disco.userBalanceOf(ALICE, ATOM), 25e18, "100 - 50 - 25");
 
-        // Burn all VT. Payout is 0 because (1 - idx) == 0, so M stays at 25
-        // while V → 0.
+        // Burn all VT: the staker is paid the 25 that was never sold.
         vm.prank(ALICE);
         bytes32 reqKey = disco.requestUnstake(key, 100e18);
         skip(14 days + 1);
+        uint256 before = mbrn.balanceOf(ALICE);
         disco.completeUnstake(reqKey);
+        assertEq(mbrn.balanceOf(ALICE) - before, 25e18, "MBRN actually paid");
 
-        // After the unstake: V = 0, but M was preserved at 25 (payout was
-        // 0). queryAverageLTV must return 0 via the line-884 short-circuit.
         assertEq(disco.assetTotalVT(ATOM), 0);
-        assertGt(disco.assetTotalMbrn(ATOM), 0, "raw MBRN should remain pinned");
+        assertEq(disco.assetTotalMbrn(ATOM), 0, "no MBRN pinned");
+        assertEq(mbrn.balanceOf(address(disco)), 0, "no MBRN stranded");
         assertEq(disco.queryAverageLTV(ATOM), 0);
     }
 
-    /// @notice LtvDisco.sol:829 — `depositLossIndex` saturates AT
-    ///         DECIMAL_FRACTIONAL when a second auction's delta would push
-    ///         it past 1e18 (true branch of the cap).
-    function test_sendMBRNForSale_loss_index_saturates_across_two_auctions() public {
+    /// @notice Q83 — a second auction that sells everything left wipes the
+    ///         slot (epoch bump); the balance is 0 because nothing is left,
+    ///         not because an index saturated.
+    function test_sendMBRNForSale_second_auction_can_wipe_the_slot() public {
         _seed(ALICE, ATOM, 100e18);
 
         // Auction #1: 50% slash.
@@ -1310,16 +1327,16 @@ contract LtvDiscoTest is Test {
         disco.sendMBRNForSale(ATOM, 50e18, BUYER);
         vm.prank(address(auction));
         disco.clearBadDebtFreeze(ATOM, 50e18);
-        assertEq(disco.depositLossIndex(ATOM), 5e17);
+        assertEq(disco.userBalanceOf(ALICE, ATOM), 50e18);
 
-        // Auction #2: snapshot=50, alloc=50, fill=50 ⇒ delta=1e18; the sum
-        // (5e17 + 1e18) saturates at 1e18.
+        // Auction #2: snapshot=50, alloc=50, fill=50 ⇒ slot wiped.
         vm.prank(address(cdp));
         disco.queueAuction(ATOM, 50e18);
         vm.prank(address(auction));
         disco.sendMBRNForSale(ATOM, 50e18, BUYER);
-        assertEq(disco.depositLossIndex(ATOM), 1e18);
-        // Effective balance is 0 once the index saturates (line 946).
+        (,,, uint64 epoch) = disco.slotOf(ATOM, 90);
+        assertEq(epoch, 1);
+        assertEq(disco.assetTotalMbrn(ATOM), 0);
         assertEq(disco.userBalanceOf(ALICE, ATOM), 0);
     }
 
@@ -1437,7 +1454,7 @@ contract LtvDiscoTest is Test {
     ///         populated, mirrors the Some/Some Quint variant).
     function test_depositOnBehalf_with_recipient_and_affiliate() public {
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, BOB, address(0xCAFE));
+        uint256 id = disco.depositOnBehalf(ATOM, 90, 100e18, BOB, address(0xCAFE));
         assertEq(id, 1);
         assertEq(disco.userDepositKeysLength(BOB, ATOM), 1);
         assertEq(disco.assetTotalMbrn(ATOM), 100e18);
@@ -1456,7 +1473,7 @@ contract LtvDiscoTest is Test {
         vm.expectEmit(true, true, false, true, address(disco));
         emit LtvDisco.AffiliateSet(ALICE, AFF, bytes32(0));
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
+        disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, AFF);
 
         assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate registered for the recipient");
         LtvDisco.AffiliateData memory a = disco.affiliateAt(ALICE, 0);
@@ -1467,17 +1484,17 @@ contract LtvDiscoTest is Test {
 
     function test_depositOnBehalf_dedupes_affiliate_on_second_deposit() public {
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
+        disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, AFF);
         // Same affiliate again for the same recipient ⇒ no duplicate row.
         vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
+        disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, AFF);
         assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate not duplicated");
     }
 
     function test_depositOnBehalf_self_referral_skipped() public {
         // affiliate == recipient ⇒ silently skipped, deposit still succeeds.
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, ALICE);
+        uint256 id = disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, ALICE);
         assertGt(id, 0, "deposit succeeded");
         assertEq(disco.affiliateCountOf(ALICE), 0, "no self-referral registered");
     }
@@ -1494,7 +1511,7 @@ contract LtvDiscoTest is Test {
 
         // A new affiliate at the limit is skipped silently — no revert.
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
+        uint256 id = disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, AFF);
         assertGt(id, 0, "deposit still succeeded at the limit");
         assertEq(disco.affiliateCountOf(ALICE), limit, "count unchanged, new affiliate skipped");
     }
@@ -1503,7 +1520,7 @@ contract LtvDiscoTest is Test {
         // The deposit accounting is identical whether or not an affiliate is
         // passed (the referral is a pure side-registration).
         vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
+        uint256 id = disco.depositOnBehalf(ATOM, 90, 100e18, ALICE, AFF);
         assertEq(id, 1);
         assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1, "deposit key recorded");
         assertEq(disco.assetTotalMbrn(ATOM), 100e18, "MBRN booked in full");
@@ -1552,7 +1569,7 @@ contract LtvDiscoTest is Test {
     function test_claim_depositorHalfSacrifice_splitsResidual() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        sDisco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         pts.setSacrifice(ALICE, PointsSystem.Class.Lender, 5e17);
 
         vm.prank(REVDIST);
@@ -1574,7 +1591,7 @@ contract LtvDiscoTest is Test {
     function test_claim_affiliateHalfSacrifice() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        sDisco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         vm.prank(ALICE);
         sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
         pts.setSacrifice(AFF, PointsSystem.Class.Lender, 5e17);
@@ -1600,7 +1617,7 @@ contract LtvDiscoTest is Test {
     function test_claim_zeroSacrifice_identicalOldBehavior() public {
         _freshDiscoWithPoints();
         vm.prank(ALICE);
-        sDisco.submitDeposit(ATOM, 0, 100e18, address(0), address(0));
+        sDisco.submitDeposit(ATOM, 90, 100e18, address(0), address(0));
         vm.prank(ALICE);
         sDisco.setAffiliate(ALICE, AFF, bytes32("ref"));
 
@@ -1659,13 +1676,9 @@ contract LtvDiscoTest is Test {
     /// @notice LtvDisco.sol:888-890 — non-saturating LTV calculation falls
     ///         through the `ltv > MAX_LTV_HARD_CAP` false branch.
     function test_queryAverageLTV_below_cap_passthrough() public {
-        // Deposit 4000 (above the 1,000-MBRN supply floor) then immediately
-        // slash 50% so M/V = 0.5 (below 90%). Scale-invariant vs the floor.
-        _seed(ALICE, ATOM, 4000e18);
-        vm.prank(address(cdp));
-        disco.queueAuction(ATOM, 2000e18);
-        vm.prank(address(auction));
-        disco.sendMBRNForSale(ATOM, 2000e18, BUYER);
+        // Q83: 4,000 MBRN (above the 1,000-MBRN supply floor) voting 50% reads
+        // 50% — below the cap, with no slash needed.
+        _seedAt(ALICE, ATOM, 50, 4000e18);
 
         uint256 ltv = disco.queryAverageLTV(ATOM);
         assertEq(ltv, 5e17);
@@ -1700,9 +1713,14 @@ contract LtvDiscoTest is Test {
     ///         fresh unslashed pool), proving the gate only suppresses dust.
     function test_queryAverageLTV_at_floor_is_trusted() public {
         _seed(ALICE, ATOM, MembraneConstants.MIN_DISCO_LTV_SUPPLY);
+        // Q89 merge: with PR #40 the reading is the stake-weighted slot vote.
+        // `_seed` stakes in the top slot, and the top slot is 90
+        // (`MAX_DISCO_SLOT`), so a trusted pool reads 90 %, not `master`'s
+        // saturated 96 %. Widening the slot range for no-delay listings is the
+        // owner-ruled follow-up to PR #40 (2026-11-15: "1 to 96 or 100").
         assertEq(
             disco.queryAverageLTV(ATOM),
-            MembraneConstants.NO_DELAY_LTV_HARD_CAP,
+            MembraneConstants.MAX_LTV_HARD_CAP,
             "pool at the floor is a real backer pool and IS trusted"
         );
     }
@@ -1716,7 +1734,7 @@ contract LtvDiscoTest is Test {
         vm.prank(ALICE);
         mbrn.approve(address(d), type(uint256).max);
         vm.prank(ALICE);
-        d.submitDeposit(ATOM, 0, 1, address(0), address(0)); // 1 wei
+        d.submitDeposit(ATOM, 90, 1, address(0), address(0)); // 1 wei
         assertEq(d.assetTotalMbrn(ATOM), 1);
         assertEq(d.queryAverageLTV(ATOM), 0, "1-wei deposit must NOT peg to 90% even with minDeposit==1");
     }
@@ -1727,7 +1745,9 @@ contract LtvDiscoTest is Test {
     function test_queryAverageLTV_perAsset_floor_raises_constant() public {
         // Above the constant (1,000) so the constant alone would trust it.
         _seed(ALICE, ATOM, 2000e18);
-        assertEq(disco.queryAverageLTV(ATOM), MembraneConstants.NO_DELAY_LTV_HARD_CAP);
+        // Q89 merge: top slot is 90 % under PR #40 (see the note in
+        // `test_queryAverageLTV_at_floor_is_trusted`).
+        assertEq(disco.queryAverageLTV(ATOM), MembraneConstants.MAX_LTV_HARD_CAP);
         // Raise the per-asset floor above the current pool → suppressed.
         vm.prank(OWNER);
         disco.setAssetLtvSupplyFloor(ATOM, 5000e18);
@@ -1849,8 +1869,15 @@ contract LtvDiscoTest is Test {
         cfg.maxManagementFee = 25e16;
     }
 
+    /// @dev Q83: a deposit's slot is its LTV vote in whole percent. The
+    ///      default seed votes 90% (the hard cap), which keeps every
+    ///      pre-slot expectation of "a covered asset reads 90%" true.
     function _seed(address from, bytes32 asset, uint256 amount) internal returns (bytes32 key) {
+        key = _seedAt(from, asset, 90, amount);
+    }
+
+    function _seedAt(address from, bytes32 asset, uint256 slot, uint256 amount) internal returns (bytes32 key) {
         vm.prank(from);
-        key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
+        key = disco.submitDeposit(asset, slot, amount, address(0), address(0));
     }
 }

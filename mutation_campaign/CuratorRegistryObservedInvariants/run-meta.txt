@@ -1,0 +1,13 @@
+campaign	CuratorRegistryObservedInvariants
+runner_sha256	382f629c2b050f031e1d6933ed7d30ec739ff79ff3eb7bf98e91e69dbfb6650a
+index_sha256	f57ec768c41a413d8dd1ea80ad4a4448b1313664b0ab8d2ddbe14983c7eb6b15
+facet_sha256	2aa1a80e54c5dcae8d80b372d07f046d5921f43bec99520ded34cef4ab7d2fd7
+registry_sha256	33a8c965bae9a4ec9cc889b1e77d0c468e478b12817f1b77111d039c53d01842
+harness_sha256	7e22f344b00a31299fbb1b32794a0e3e65ef588c5054a502928fbbca323810e5
+command	FOUNDRY_JOBS=1 forge test --offline --threads 1 --match-path test/invariants/CuratorRegistryInvariants.t.sol -vv
+production_mutant_sandbox	/private/tmp/membrane-registry-observed-invariants.zF8zQy
+rank_mutant_sandbox	/private/tmp/membrane-registry-observed-invariants.6ErXCF
+baseline	25 passed; 0 failed; 0 skipped
+killed	12
+survived	0
+errors	0

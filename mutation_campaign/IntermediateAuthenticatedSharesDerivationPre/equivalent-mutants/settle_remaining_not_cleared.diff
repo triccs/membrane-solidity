@@ -1,0 +1,11 @@
+--- a/contracts/vaults/IntermediateSettlement4626.sol
++++ b/contracts/vaults/IntermediateSettlement4626.sol
+@@ -554,7 +554,7 @@
+         activeTicketId = 0;
+         activeExternalKey = bytes32(0);
+         activeRequestId = 0;
+-        activeRemainingClaim = 0;
++        // EQUIVALENT MUTANT: activeRemainingClaim = 0; omitted; all settle entries already prove zero.
+         activeOutstandingIntermediate = 0;
+         settled = true;
+     }

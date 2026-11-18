@@ -13,18 +13,16 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../contracts/vaults/DeploymentVaultFactory.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {deployCuratorVaultFactory} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 /// @dev Transmuter stand-in for a paired-asset `CuratorVault`'s `drawTracker`.
 ///      Answers the three seams `CuratorVault` casts that address to:
 ///      `ITransmuterDrawTracker` (the storage type), `ITransmuteSwap.transmute`
-///      (the paired→CDT recall conversion) and `ITransmuterLiquidityView` (the
+///      (the public paired→CDT payment conversion) and the live liquidity views
 ///      live bounds `_liquidCdt` clamps against).
 ///
-///      `feeWad` is the usage fee the paired→CDT direction charges, and it is
-///      the whole point of the R3 regression: the CDT delivered is
-///      `amount * (1 - fee)` while the deposit-asset VALUE consumed is `amount`.
-///      A stub rather than the real Transmuter precisely so that fee is a KNOWN
-///      constant and the pre-fee/post-fee inequality is assertable to the wei.
+///      `feeWad` is charged only by the public payment conversion. Authenticated
+///      liquidation recall conversion is fee-free, matching the real Transmuter.
 contract CS3MockTransmuter {
     IERC20 public immutable pairedAsset;
     IERC20 public immutable cdtToken;
@@ -35,6 +33,9 @@ contract CS3MockTransmuter {
     uint256 public cumulativePairedSwappedIn;
 
     bool public refuse;
+    mapping(address => uint256) public drawn;
+    mapping(address => uint256) public retired;
+    address public cdp;
 
     constructor(IERC20 paired_, IERC20 cdt_, uint256 feeWad_) {
         pairedAsset = paired_;
@@ -57,11 +58,13 @@ contract CS3MockTransmuter {
         seniorRefillEscrow = e;
     }
 
+    function setCdp(address cdp_) external {
+        require(cdp == address(0), "wired");
+        cdp = cdp_;
+    }
+
     // --- ITransmuteSwap ---
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
+    function transmute(bool cdtIn, uint256 amount, address recipient) external returns (uint256 received, uint256 fee) {
         require(!cdtIn, "CS3MockTransmuter: paired->cdt only");
         require(!refuse, "CS3MockTransmuter: refused");
         pairedAsset.transferFrom(msg.sender, address(this), amount);
@@ -76,16 +79,41 @@ contract CS3MockTransmuter {
         revert("CS3MockTransmuter: no draw");
     }
 
-    function retireForVault(uint256) external pure returns (uint256) {
-        revert("CS3MockTransmuter: no retire");
+    function drawCarryForVault(address vault, uint256 cdtIn) external returns (uint256 pairedOut) {
+        require(msg.sender == cdp, "only cdp");
+        cdtToken.transferFrom(msg.sender, address(this), cdtIn);
+        pairedOut = cdtIn;
+        pairedAsset.transfer(vault, pairedOut);
+        drawn[vault] += cdtIn;
     }
 
-    function drawnOf(address) external pure returns (uint256) {
-        return 0;
+    function retireForVault(uint256 pairedIn) external returns (uint256 cdtOut) {
+        require(!refuse, "CS3MockTransmuter: refused");
+        pairedAsset.transferFrom(msg.sender, address(this), pairedIn);
+        cdtOut = pairedIn;
+        retired[msg.sender] += cdtOut;
+        cdtToken.transfer(msg.sender, cdtOut);
     }
 
-    function retiredOf(address) external pure returns (uint256) {
-        return 0;
+    function convertRecallForVault(uint256 pairedIn) external returns (uint256 cdtOut) {
+        require(!refuse, "CS3MockTransmuter: refused");
+        pairedAsset.transferFrom(msg.sender, address(this), pairedIn);
+        cdtOut = pairedIn;
+        cdtToken.transfer(msg.sender, cdtOut);
+    }
+
+    function drawnOf(address vault) external view returns (uint256) {
+        return drawn[vault];
+    }
+
+    function retiredOf(address vault) external view returns (uint256) {
+        return retired[vault];
+    }
+
+    function liveVaultExposure(address vault) external view returns (uint256) {
+        uint256 liveDrawn = drawn[vault];
+        uint256 liveRetired = retired[vault];
+        return liveDrawn > liveRetired ? liveDrawn - liveRetired : 0;
     }
 
     function currentUtilizationFeeWad() external view returns (uint256) {
@@ -147,14 +175,33 @@ contract RevertOnEveryCallVenue {
         return assets;
     }
 
-    function withdraw(uint256 assets, address receiver, address owner_)
-        external
-        live
-        returns (uint256)
-    {
+    function withdraw(uint256 assets, address receiver, address owner_) external live returns (uint256) {
         _shares[owner_] -= assets;
         underlying.transfer(receiver, assets);
         return assets;
+    }
+}
+
+/// @dev Test-only provenance adapter. Real DeploymentVaultFactory children
+///      retain their production provenance, while the CS3 suites can admit
+///      individual mock leaves whose behavior is the subject of a test.
+contract CS3DeploymentVaultProvenance {
+    DeploymentVaultFactory public immutable realFactory;
+    address public immutable harness;
+    mapping(address venue => bool admitted) public admittedTestVenue;
+
+    constructor(DeploymentVaultFactory realFactory_) {
+        realFactory = realFactory_;
+        harness = msg.sender;
+    }
+
+    function admitTestVenue(address venue) external {
+        require(msg.sender == harness, "CS3: harness only");
+        admittedTestVenue[venue] = true;
+    }
+
+    function isFactoryVault(address venue) external view returns (bool) {
+        return admittedTestVenue[venue] || realFactory.isFactoryVault(venue);
     }
 }
 
@@ -162,23 +209,21 @@ contract RevertOnEveryCallVenue {
 ///         (docs/CS3-CONTAINMENT-DESIGN.md). Stands the REAL organs up end to
 ///         end on top of `Stream4Fixture`'s real `Cdp`:
 ///
-///           Cdp ──(SET-ONCE)──► DeploymentVaultFactory ──(SET-ONCE)──► CuratorRegistry
-///                                        ▲                                   ▲
-///                            canonicalCoverageVault[]                 isListed / redemptionExposed
+///           Cdp ◄──► CuratorAllocator ──► CuratorVault ──► DeploymentVault
 ///
-///         Every leg of the C2 conjunction is a property of a DIFFERENT
-///         contract, so nothing in that chain is stubbed: a stub anywhere would
-///         let the composition pass while the real one fails — exactly the
-///         failure ruling C6 (§8 item 4) calls out. The only stub is the
-///         Transmuter seam above.
+///         The allocator measures deployed principal and binds its recall
+///         pointer into Cdp. Factory provenance and registry listing remain
+///         descriptive inputs to the vault graph, not coverage authority.
+///         The only stub is the Transmuter seam above.
 ///
 ///         Extends `Stream4Fixture` (rather than `CdpTest`) deliberately: it is
 ///         `abstract` and carries no test functions, so the derived suites do
 ///         not silently re-run another contract's unit battery.
 abstract contract CS3Fixture is Stream4Fixture {
     // Real organs.
-    DeploymentVaultFactory internal dvFactory; // the containment seam (C4)
-    DeploymentVaultFactory internal dvFactoryUnwired; // no registry (C4 fail-safe)
+    DeploymentVaultFactory internal dvFactory;
+    DeploymentVaultFactory internal dvFactoryUnwired;
+    CS3DeploymentVaultProvenance internal dvProvenance;
     DeploymentVault4626 internal dvImpl;
     DeploymentVault4626 internal dv; // a BARE DeploymentVault (ruling C1)
     MockExternalVenue internal extVenue;
@@ -203,7 +248,7 @@ abstract contract CS3Fixture is Stream4Fixture {
     ///      address — `onlyLiquidationEngine` reads `Cdp.liquidationEngine()`
     ///      live. So the LE these fixtures must prank is whatever the real Cdp
     ///      is wired to, i.e. `Stream4Fixture.mEngine`. Assigned (not a
-    ///      constant) in `_wireCanonicalSource`, after `cdp.initialize`.
+    ///      constant) in `_wireCarryAllocator`, after `cdp.initialize`.
     address internal CS3_LE;
     CuratorAllocator internal curatorAllocator;
     address internal constant CURATOR = address(0xC0FFEE);
@@ -214,36 +259,23 @@ abstract contract CS3Fixture is Stream4Fixture {
     ///      the REAL factory behind the SET-ONCE `Cdp` wire. Runs inside
     ///      `Stream4Fixture.setUp`, i.e. after `cdp` exists (the factory's
     ///      `cdpContract` is immutable, so ordering is load-bearing).
-    function _wireCanonicalSource() internal override {
+    function _wireCarryAllocator() internal override {
         CS3_LE = address(mEngine); // the address the REAL Cdp is wired to
         pairedTok = new MembraneToken("Paired", "PUSD", OWNER);
         tm = new CS3MockTransmuter(IERC20(address(pairedTok)), IERC20(address(cdt)), FEE_WAD);
-        cvFactory = new CuratorVaultFactory();
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         curatorAllocator = new CuratorAllocator(registry, address(cdt), address(pairedTok));
 
         dvFactory = new DeploymentVaultFactory(
-            OWNER,
-            GOV,
-            address(cdt),
-            address(pairedTok),
-            address(tm),
-            CS3_LE,
-            address(cdp),
-            address(0x50AA)
+            OWNER, GOV, address(cdt), address(pairedTok), address(tm), CS3_LE, address(cdp), address(0x50AA)
         );
         // A second, identical factory whose containment seam is never wired —
         // the ruling-C4 fail-safe fixture.
         dvFactoryUnwired = new DeploymentVaultFactory(
-            OWNER,
-            GOV,
-            address(cdt),
-            address(pairedTok),
-            address(tm),
-            CS3_LE,
-            address(cdp),
-            address(0x50AA)
+            OWNER, GOV, address(cdt), address(pairedTok), address(tm), CS3_LE, address(cdp), address(0x50AA)
         );
+        dvProvenance = new CS3DeploymentVaultProvenance(dvFactory);
+        cvFactory = deployCuratorVaultFactory(address(dvProvenance));
         dvImpl = new DeploymentVault4626();
         extVenue = new MockExternalVenue(IERC20(address(cdt)));
 
@@ -252,22 +284,21 @@ abstract contract CS3Fixture is Stream4Fixture {
         // The registry needs a factory to gate listing on and a non-zero slash
         // sink; the redemption engine is optional (only `slash` needs it).
         registry.initialize(REVDIST, address(cvFactory), address(0), address(curatorAllocator));
+        registry.setTransmuter(address(tm));
+        tm.setCdp(address(cdp));
         dvFactory.registerImplementation(IMPL_ID, address(dvImpl));
-        // Ruling C3: the DV target allowlist is RETAINED as the owner's audit
-        // record. Registering it proves it no longer confers eligibility.
-        dvFactory.registerCanonicalVenueTarget(IMPL_ID, abi.encode(address(extVenue)));
-        dvFactory.setCuratorRegistry(address(registry));
+        cdp.setCuratorAllocator(address(curatorAllocator));
+        cdp.setTransmuterForPeg(address(tm));
+        curatorAllocator.setCdp(address(cdp));
         cdt.mint(CREATOR, DV_SEED);
         cdt.mint(address(tm), 100_000_000e18); // Transmuter CDT inventory
-        cdp.setDeploymentVaultFactory(address(dvFactory));
+        pairedTok.mint(address(tm), 100_000_000e18); // initial carry output inventory
         vm.stopPrank();
 
         vm.startPrank(CREATOR);
         cdt.approve(address(dvFactory), type(uint256).max);
         dv = DeploymentVault4626(
-            dvFactory.createVault(
-                IMPL_ID, address(cdt), "dvCDT", "dvCDT", abi.encode(address(extVenue)), DV_SEED
-            )
+            dvFactory.createVault(IMPL_ID, address(cdt), "dvCDT", "dvCDT", abi.encode(address(extVenue)), DV_SEED)
         );
         vm.stopPrank();
     }
@@ -292,6 +323,10 @@ abstract contract CS3Fixture is Stream4Fixture {
         v = CuratorVault(payable(cvFactory.createCuratorVault(p, salt)));
     }
 
+    function _admitTestVenue(address venue) internal {
+        dvProvenance.admitTestVenue(venue);
+    }
+
     function _mintPaired(address to, uint256 amount) internal {
         vm.prank(OWNER);
         pairedTok.mint(to, amount);
@@ -300,9 +335,11 @@ abstract contract CS3Fixture is Stream4Fixture {
     function _cvDeposit(CuratorVault v, address user, uint256 amount) internal {
         address a = v.asset();
         if (a == address(pairedTok)) _mintPaired(user, amount);
+        uint256 positionId = curatorAllocator.boundPositionOf(user, address(v));
+        if (positionId == 0) positionId = _openPositionWithDebt(user, 1e18, 0);
         vm.startPrank(user);
         IERC20(a).approve(address(curatorAllocator), amount);
-        curatorAllocator.allocate(address(v), amount);
+        curatorAllocator.allocate(positionId, address(v), amount);
         vm.stopPrank();
     }
 

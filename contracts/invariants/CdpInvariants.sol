@@ -25,6 +25,14 @@ import {MembraneConstants} from "../lib/Constants.sol";
 ///         - inv_liquidation_stats_capped            : cheap     | log
 ///         - inv_owner_governance_distinct           : cheap     | revert
 ///         - inv_no_unilateral_capital_loss_path_CDP : cheap     | revert         (composite)
+///
+///         Board Q85 / R58 (floating debt index, PORT-ONLY, no Quint `val` in
+///         organs/cdp.qnt — lifted in solidity_lift/floating_debt.qnt):
+///         - inv_rate_index_integrates_published_rate : ghost     | log            (needs the rate path)
+///         - inv_floating_rate_bounded                : cheap     | revert
+///         - inv_floating_segments_single             : ghost     | log            (iterates positions)
+///         - inv_interest_ledger_conserved            : ghost     | log            (iterates positions)
+///         - inv_fixed_excess_bounded                 : ghost     | log            (needs the payment history)
 library CdpInvariants {
     // ---------------------------------------------------------------
     // Minimal mirror of the Quint state shape. Real port should
@@ -175,6 +183,97 @@ library CdpInvariants {
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
     function inv_owner_governance_distinct(Config memory c) internal pure returns (bool) {
         return c.owner != c.governance;
+    }
+
+    // ---------------------------------------------------------------
+    // Board Q85 / R58 — floating debt index (owner 2026-11-13: "All debt
+    // is supposed to float except fixed rates; the rate smoothing was the
+    // added predictability"). docs/Q85-FLOATING-DEBT-DESIGN.md.
+    // ---------------------------------------------------------------
+
+    /// @notice The index is the integral of the PUBLISHED rate: between two
+    ///         refreshes every floating borrower pays exactly the rate that
+    ///         `currentAdaptiveRate` showed, and a refresh never re-prices
+    ///         time that already passed.
+    /// @dev    Both arguments are projected to the same instant:
+    ///         `rateIndex + currentAdaptiveRate × (now − rateLastAccruedAt)`.
+    ///         `expected` is integrated by the observer from the rate it read
+    ///         after each refresh. TWO-SIDED (equality): a higher index
+    ///         over-charges every borrower, a lower one under-pays lenders.
+    /// COST: ghost (needs the observed rate path) | FAIL-MODE: log
+    function inv_rate_index_integrates_published_rate(uint256 projectedIndex, uint256 expectedProjectedIndex)
+        internal
+        pure
+        returns (bool)
+    {
+        return projectedIndex == expectedProjectedIndex;
+    }
+
+    /// @notice Once refreshed, the floating rate sits inside the configured
+    ///         bounds. TWO-SIDED: above `maxRate` over-charges borrowers,
+    ///         below `minRate` under-pays lenders.
+    /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
+    function inv_floating_rate_bounded(uint256 rate, uint256 minRate, uint256 maxRate, bool refreshed)
+        internal
+        pure
+        returns (bool)
+    {
+        if (!refreshed) return rate == 0;
+        return rate >= minRate && rate <= maxRate;
+    }
+
+    /// @notice Floating debt is at most ONE segment per pool, whatever the
+    ///         rate history (R58: a stored-rate segment per rate regime let
+    ///         rate churn walk a position to the 64-segment cap).
+    /// COST: ghost (iterates positions) | FAIL-MODE: log
+    function inv_floating_segments_single(uint256 floatingSegmentsRegular, uint256 floatingSegmentsPeg)
+        internal
+        pure
+        returns (bool)
+    {
+        return floatingSegmentsRegular <= 1 && floatingSegmentsPeg <= 1;
+    }
+
+    /// @notice Interest accrued equals interest booked: the sum of every
+    ///         position's `pending_interest` equals
+    ///         `Debt.basket.pending_revenue`. TWO-SIDED (equality): a ledger
+    ///         above the sum promises revenue no borrower owes; a ledger
+    ///         below it hides interest that borrowers do owe.
+    /// COST: ghost (iterates positions) | FAIL-MODE: log
+    function inv_interest_ledger_conserved(uint256 sumPendingInterest, uint256 pendingRevenue)
+        internal
+        pure
+        returns (bool)
+    {
+        return sumPendingInterest == pendingRevenue;
+    }
+
+    /// @notice Fixed-rate hook (Q85). Owner 2026-11-13: "guarantors don't pay
+    ///         the difference… if fixed is ever under floating, it all goes
+    ///         to the normal revenue distributor; if it's ever over, the
+    ///         excess goes to the guarantors."
+    /// @dev    TWO-SIDED.
+    ///         UPPER (protects the pool; the module gains if it is broken):
+    ///         the excess paid never exceeds `peakGap`, the largest
+    ///         `fixedAccrued − floatingAccrued` seen at a cash interest
+    ///         payment, and never exceeds the fixed interest itself.
+    ///         LOWER (protects the guarantors; the pool gains if it is
+    ///         broken): once every wei of the position's interest has been
+    ///         paid in cash, the excess paid is at least the whole-term gap
+    ///         `max(fixedAccrued − floatingAccrued, 0)`.
+    /// COST: ghost (needs the payment history) | FAIL-MODE: log
+    function inv_fixed_excess_bounded(
+        uint256 fixedAccrued,
+        uint256 floatingAccrued,
+        uint256 excessPaid,
+        uint256 peakGap,
+        bool allInterestPaidInCash
+    ) internal pure returns (bool) {
+        if (excessPaid > peakGap || excessPaid > fixedAccrued) return false;
+        if (allInterestPaidInCash && fixedAccrued > floatingAccrued) {
+            return excessPaid >= fixedAccrued - floatingAccrued;
+        }
+        return true;
     }
 
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert (composite)

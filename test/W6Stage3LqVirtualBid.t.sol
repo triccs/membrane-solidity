@@ -97,7 +97,7 @@ contract W6Stage3LqVirtualBidTest is Test {
         // --- Engine + queue. The engine is the queue's positionsContract, so the
         //     direct-walk tests prank as the engine and the end-to-end test goes
         //     through the real cascade.
-        engine = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, bytes32("cdt"));
+        engine = new LiquidationEngine(OWNER, GOV, DELAY, bytes32("cdt"));
         view_ = new MockPositionView();
 
         LiqQueue.Config memory qcfg = LiqQueue.Config({
@@ -120,7 +120,6 @@ contract W6Stage3LqVirtualBidTest is Test {
             address(0), // feeExtractor — accounting-only; collateral is pre-minted to q
             address(q), // liqQueue (the REAL one)
             address(view_),
-            OWNER,
             address(0)
         );
         engine.setCdtToken(IERC20(address(cdt)));

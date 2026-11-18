@@ -83,6 +83,8 @@ interface ILiqQueueView {
 
     /// @dev `LiqQueue.queues` is INTERNAL; `getQueue` is the public accessor.
     function getQueue(bytes32 asset) external view returns (Queue memory);
+    /// @dev Q68: the rate of a slot index as a WAD fraction (1e16 = 1 %).
+    function premiumOf(uint256 slot) external pure returns (uint256);
     /// @dev One collateral token per queue asset, set once in `addQueue`.
     function collateralToken(bytes32 asset) external view returns (address);
     /// @dev HP-50/M1-LQ-1: an EMPTY `bidIds` array claims the caller's whole
@@ -174,7 +176,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     using Math for uint256;
 
     uint256 internal constant WAD = 1e18;
-    /// @dev Mirror of `LiqQueue.MIN_PREMIUM` (integer percent). The upper bound
+    /// @dev Mirror of `LiqQueue.MIN_PREMIUM` (a slot index; slot 1 = 10 bp). The upper bound
     ///      is the queue's own per-asset `maxPremium`, read live at
     ///      construction — see the ladder check in the constructor.
     uint256 internal constant MIN_PREMIUM = 1;
@@ -233,6 +235,12 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     /// @notice Lowest rung of the ladder — the premium the sale floor is
     ///         anchored on: no venue may sell below `value·100/(100+lowestTier)`.
     uint256 public immutable lowestTier;
+    /// @notice Q68 — the RATE of `lowestTier` as a WAD fraction (1e16 = 1 %),
+    ///         read once from `LiqQueue.premiumOf`. A tier is a queue SLOT
+    ///         INDEX; since the Q68 grid a slot index is not a percent, so
+    ///         every floor and fee below uses this rate:
+    ///         floor = value·WAD/(WAD+lowestPremium).
+    uint256 public immutable lowestPremium;
 
     // =================================================================
     // Ledgers
@@ -377,6 +385,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         _totalWeight = tw;
         lowestTier = low;
+        lowestPremium = liqQueue.premiumOf(low);
 
         // The vault pulls its own CDT into the tranche on every deposit.
         IERC20(p.cdt).forceApprove(p.transmuter, type(uint256).max);
@@ -493,7 +502,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         if (amt == 0) return 0;
         if (address(sellRouter).code.length == 0) return 0;
         try sellRouter.expectedCdtFor(ct, amt) returns (uint256 v) {
-            return Math.mulDiv(v, 100, 100 + lowestTier);
+            return Math.mulDiv(v, WAD, WAD + lowestPremium);
         } catch {
             return 0;
         }
@@ -660,7 +669,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         }
         if (expected == 0) return 0;
 
-        uint256 saleFloor = Math.mulDiv(expected, 100, 100 + lowestTier);
+        uint256 saleFloor = Math.mulDiv(expected, WAD, WAD + lowestPremium);
         IERC20(ct).forceApprove(address(sellRouter), amount);
         try sellRouter.sellToCdtFrom(ct, amount, saleFloor) returns (uint256 out) {
             emit CollateralSold(amount, out, saleFloor);
@@ -780,7 +789,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         uint256 cdtOut = _attemptSale(freeBal);
         if (cdtOut > 0) {
             uint256 fee =
-                Math.mulDiv(Math.mulDiv(cdtOut, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
+                Math.mulDiv(Math.mulDiv(cdtOut, lowestPremium, WAD + lowestPremium), crankFeeBps, 10_000);
             if (fee > 0) cdt.safeTransfer(msg.sender, fee);
             uint256 net = cdtOut - fee;
             idleLedger += net;
@@ -849,7 +858,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
     ///      falling market cannot open a below-floor window mid-auction, and
     ///      at expiry the terminal price IS the swap leg's solvency floor.
     function auctionPriceMultWad() public view returns (uint256) {
-        uint256 floorMult = Math.mulDiv(WAD, 100, 100 + lowestTier);
+        uint256 floorMult = Math.mulDiv(WAD, WAD, WAD + lowestPremium);
         uint256 elapsed = block.timestamp - auctionStart;
         if (elapsed >= auctionDuration) return floorMult;
         return floorMult
@@ -914,7 +923,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         // Same estimated-gain fee basis as the swap crank, paid to the KICKER
         // (the taker needs no fee — their profit is the fill).
         uint256 fee =
-            Math.mulDiv(Math.mulDiv(cost, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
+            Math.mulDiv(Math.mulDiv(cost, lowestPremium, WAD + lowestPremium), crankFeeBps, 10_000);
         if (fee > 0) cdt.safeTransfer(auctionKicker, fee);
         uint256 net = cost - fee;
         idleLedger += net;
@@ -946,7 +955,7 @@ contract LqBidderVault is ERC4626, ReentrancyGuardTransient {
         IERC20 ct = IERC20(liqQueue.collateralToken(trancheAsset));
         // Accrual is real state advance ⇒ the cranker is paid (in collateral),
         // same basis as every other fee here.
-        feePaid = Math.mulDiv(Math.mulDiv(rem, lowestTier, 100 + lowestTier), crankFeeBps, 10_000);
+        feePaid = Math.mulDiv(Math.mulDiv(rem, lowestPremium, WAD + lowestPremium), crankFeeBps, 10_000);
         if (feePaid > 0) ct.safeTransfer(msg.sender, feePaid);
         amt = rem - feePaid;
         accClaimPerShareWad += Math.mulDiv(amt, WAD, totalSupply());

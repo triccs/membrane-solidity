@@ -218,8 +218,16 @@ contract TransmuterPairedDecimalsTest is Test {
         cdt.approve(address(tr), type(uint256).max);
         tr.transmute(true, 50e18 + 5e11, CDP); // + half a USDC base unit
         assertEq(usdc.balanceOf(CDP) - u0, 50e6, "floored to whole USDC units");
-        vm.expectRevert(Transmuter.InvalidSwapFunds.selector);
-        tr.transmute(true, 1e12 - 1, CDP);
+        // Q89 merge: `master` reverted `InvalidSwapFunds` on dust below one
+        // USDC base unit. The curator line's normalizer form is the merged
+        // one: the call returns (0, 0) and moves nothing.
+        uint256 c1 = cdt.balanceOf(CDP);
+        uint256 u1 = usdc.balanceOf(CDP);
+        (uint256 got, uint256 fee) = tr.transmute(true, 1e12 - 1, CDP);
+        assertEq(got, 0, "dust buys nothing");
+        assertEq(fee, 0, "dust pays no fee");
+        assertEq(cdt.balanceOf(CDP), c1, "dust CDT stays with the caller");
+        assertEq(usdc.balanceOf(CDP), u1, "no USDC leaves on dust");
         vm.stopPrank();
     }
 
@@ -246,10 +254,14 @@ contract TransmuterPairedDecimalsTest is Test {
         vm.stopPrank();
     }
 
-    function test_ctor_rejectsWiderPairedDecimals() public {
+    /// Q89 merge: `master` rejected a paired asset wider than 18 decimals.
+    /// The merged Transmuter uses the curator line's `DecimalNormalizer`,
+    /// which converts wider tokens by dividing, so the constructor accepts
+    /// one and records its decimals.
+    function test_ctor_acceptsWiderPairedDecimals() public {
         Token24 w = new Token24();
-        vm.expectRevert(Transmuter.InvalidSwapFunds.selector);
-        new Transmuter(OWNER, GOV, _cfg(), IERC20(address(cdt)), IERC20(address(w)));
+        Transmuter t = new Transmuter(OWNER, GOV, _cfg(), IERC20(address(cdt)), IERC20(address(w)));
+        assertEq(t.pairedAssetDecimals(), 24, "wider decimals recorded");
     }
 
     function test_ctor_rejectsPairedWithoutDecimals() public {

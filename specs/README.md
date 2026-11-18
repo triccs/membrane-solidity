@@ -407,6 +407,35 @@ These theorems are language-agnostic — they apply equally to the Rust source a
 
 **Lean toolchain**: `leanprover/lean4:v4.13.0` (pinned in [lean-toolchain](lean/lean-toolchain)).
 
+## Floating debt index and fixed-rate hook (board Q85, 2026-11-13)
+
+Owner 2026-11-13: "All debt is supposed to float except fixed rates; the rate smoothing was the
+added predictability." Design memo: `docs/Q85-FLOATING-DEBT-DESIGN.md`. Port model:
+`quint/solidity_lift/floating_debt.qnt` (typechecks; `quint run --invariant=safety`). SPEC_MAP rows
+`CDP.port.floating_*`, `CDP.port.rate_source_revert_vs_hold`, `CDP.port.fixed_rate_*`. Capital-loss
+rows Q85.FD-1 and Q85.FD-2. Verbose spec: `verbose/01-credit-core.md` §2.A.3a, §3.D, §7.7.
+`FLOOR_LOAN_GUARANTOR.md` carries a dated note: FG-9's "guarantors pay A − F" is superseded by the
+owner ruling of 2026-11-13, and who carries the pool shortfall is open (board Q81).
+
+## Floor-loan and guarantor rules (pre-code, 2026-11-09; revision 2 of 2026-11-12)
+
+`FLOOR_LOAN_GUARANTOR.md` is the canonical register of the floor-loan and guarantor rules
+FG-1 … FG-15 (owner instruction 2026-11-09, board Q58; revision 2 applies the owner rulings
+of 2026-11-12, board Q75). It also holds the loss order before and after, the auction and
+quote rules, the fixed-rate loan terms, a constants audit and the open owner decisions
+D1–D5. Executable predicates: `contracts/invariants/FloorGuarantorInvariants.sol`;
+two-sided tests: `test/invariants/FloorGuarantorInvariants.t.sol` (18 tests). No floor-loan
+code exists yet. Any floor, guarantor, bucket, auction, quote or vault code MUST satisfy
+every FG rule and call the predicates; a design that breaks one needs a new dated owner
+ruling first.
+
+**Revision 5 (2026-11-15, board Q86).** The register now holds FG-1 … FG-27. Owner rulings of
+2026-11-15 add the lock for the loan (FG-21), held revenue (FG-22), the sink that skips the
+Disco (FG-24) and the pro-rata rate split (FG-9). The risk ladder (FG-19, FG-20, FG-23), the
+position transfer (FG-25), rate takers (FG-26) and pay-as-bid asks per rung (FG-27) await
+owner approval (decisions D12 to D17). 48 two-sided tests; twelve mutants of the new
+predicates each fail at least one test.
+
 ## Open spec questions
 
 See `OPEN_QUESTIONS.md` for unresolved design decisions that gate certain invariants:

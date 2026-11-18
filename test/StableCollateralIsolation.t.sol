@@ -417,7 +417,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
     ///      `Cdp.deposit`; both its new-position and existing-position forms
     ///      must reject a mix.
     function test_Mix_ViaCdpRouter_Reverts() public {
-        CdpRouter router = new CdpRouter(address(cdp), address(cdt));
+        CdpRouter router = new CdpRouter(address(cdp), address(cdt), address(0xA110CA7012)); // Q89 merge: curator-line ctor takes the allocator; unused on this path
         vm.startPrank(ALICE);
         wethToken.approve(address(router), type(uint256).max);
         usdsToken.approve(address(router), type(uint256).max);
@@ -579,7 +579,7 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         queue.initialize(address(engine));
         queue.addQueue(USDS, 3, 1_000_000e18, IERC20(address(usdsToken)));
         queue.addQueue(VOL90, 3, 1_000_000e18, IERC20(address(vol90Token)));
-        engine.initialize(address(cdp), address(0), address(cdp), address(queue), address(cdp), OWNER, address(0));
+        engine.initialize(address(cdp), address(0), address(cdp), address(queue), address(cdp), address(0));
         engine.setCdtToken(IERC20(address(cdt)));
         engine.setCollateralToken(USDS, IERC20(address(usdsToken)));
         engine.setCollateralToken(VOL90, IERC20(address(vol90Token)));

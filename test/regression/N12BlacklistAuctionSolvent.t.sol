@@ -172,7 +172,6 @@ abstract contract N12BlacklistAuctionSolventBase is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(oracle);
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;

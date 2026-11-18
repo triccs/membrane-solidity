@@ -24,8 +24,14 @@
     "                   Deleting an entry is how you close the defect."
   ],
   "targets": {
+    "IAllocatorTrackedAum": [
+      "CuratorRegistry"
+    ],
     "IAllocatorCuratorVault": [
       "CuratorVault"
+    ],
+    "IAllocatorRegistryOwner": [
+      "CuratorRegistry"
     ],
     "IAuctionForLtvDisco": [
       "Auction"
@@ -36,14 +42,8 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
-    "IAvoidanceRateQuote": [
-      "CuratorRegistry"
-    ],
-    "IBucketRange": [
-      "CuratorRegistry"
-    ],
-    "ICanonicalVenueSource": [
-      "DeploymentVaultFactory"
+    "IFixedRateDebt": [
+      "Cdp"
     ],
     "ICapController": [
       "CapController"
@@ -55,7 +55,37 @@
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
     ],
+    "ICarryLensAllocator": [
+      "CuratorAllocator"
+    ],
+    "ICarryLensCdp": [
+      "Cdp"
+    ],
+    "ICarryLensEscrow": [
+      "CuratorBondEscrow"
+    ],
+    "ICarryLensFactory": [
+      "CuratorVaultFactory"
+    ],
+    "ICarryLensLedger": [
+      "CuratorCarryLedger"
+    ],
+    "ICarryLensRateIndex": [
+      "CuratorRateIndex"
+    ],
+    "ICarryLensRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICarryLensVault": [
+      "CuratorVault"
+    ],
     "ICdpAccruePoke": [
+      "Cdp"
+    ],
+    "ICdpCuratorCoveragePoke": [
+      "Cdp"
+    ],
+    "ICdpCuratorAllocationBinding": [
       "Cdp"
     ],
     "ICdpBadDebtSink": [
@@ -109,13 +139,43 @@
     "ICollateralViews": [
       "Collateral"
     ],
-    "ICuratorContainment": [
+    "ICuratorAffiliatePoints": [
+      "PointsSystem"
+    ],
+    "ICuratorAllocatorCoverage": [
+      "CuratorAllocator"
+    ],
+    "ICuratorAllocatorForRouter": [
+      "CuratorAllocator"
+    ],
+    "ICuratorBondEscrow": [
+      "CuratorBondEscrow"
+    ],
+    "ICuratorBondRecapitalization": [
+      "CuratorVault"
+    ],
+    "ICuratorBondRegistryView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorBondVaultView": [
+      "CuratorVault"
+    ],
+    "ICuratorCarryLedger": [
+      "CuratorCarryLedger"
+    ],
+    "ICuratorExactLossRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorIncentiveVaultView": [
+      "CuratorVault"
+    ],
+    "ICuratorIncentiveRegistryView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorPairedBondRegistry": [
       "CuratorRegistry"
     ],
     "ICuratorRegistry": [
-      "CuratorRegistry"
-    ],
-    "ICuratorRegistryDeclaredRate": [
       "CuratorRegistry"
     ],
     "ICuratorRegistryLite": [
@@ -127,20 +187,53 @@
     "ICuratorRegistryRateViews": [
       "CuratorRegistry"
     ],
+    "ICuratorRegistryTransmuterView": [
+      "CuratorRegistry"
+    ],
     "ICuratorAllocatorBurn": [
       "CuratorAllocator"
     ],
     "ICuratorRegistryViews": [
       "CuratorRegistry"
     ],
+    "ICuratorTrackedAumView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorSupplyTrackedAum": [
+      "CuratorRegistry"
+    ],
+    "ICuratorSupplyVaultState": [
+      "CuratorVault"
+    ],
     "ICuratorVault": [
       "CuratorVault"
+    ],
+    "ICuratorVaultCanonicalWiringView": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultFactoryAdmissionView": [
+      "CuratorVaultFactory"
+    ],
+    "ICuratorVaultFactoryMin": [
+      "CuratorVaultFactory"
     ],
     "ICuratorVaultLensViews": [
       "CuratorVault"
     ],
+    "ICuratorVaultOwnerView": [
+      "CuratorVault"
+    ],
+    "ICuratorVenueCapView": [
+      "CuratorVault"
+    ],
     "ICuratorVaultViews": [
       "CuratorVault"
+    ],
+    "IPhiPairedRevenueRouter": [
+      "RevenueDistributor"
+    ],
+    "IPrimaryCuratorCarryView": [
+      "CuratorVaultFactory"
     ],
     "IDebtAuctionStarter": [
       "Auction"
@@ -169,6 +262,9 @@
       "DeploymentVaultUSDe",
       "DeploymentVaultYearnV2"
     ],
+    "IDeploymentVaultProvenance": [
+      "DeploymentVaultFactory"
+    ],
     "IDiscoExcessYield": [
       "LtvDisco"
     ],
@@ -179,15 +275,18 @@
       "LiquidationEngine"
     ],
     "IFactoryView": [
-      "VenueVaultFactory"
-    ],
-    "IFrontendLensSkin": [
-      "FrontendLens"
+      "CuratorVaultFactory",
+      "DiscoVaultFactory",
+      "RuleVaultFactory",
+      "TrancheVaultFactory"
     ],
     "ILiqQueueLiquidate": [
       "LiqQueue"
     ],
     "ILiqQueueSelfWire": [
+      "LiqQueue"
+    ],
+    "ILiqQueueReach": [
       "LiqQueue"
     ],
     "ILiqQueueView": [
@@ -207,6 +306,9 @@
     ],
     "ILiquidationPositionView": [
       "Cdp"
+    ],
+    "ILiquidityStressIndex": [
+      "LiquidityStressController"
     ],
     "ILqBidderVaultLensViews": [
       "LqBidderVault"
@@ -282,7 +384,10 @@
     "IBlacklistAuctionStarter": [
       "Auction"
     ],
-    "IRedemptionServedAsset": [
+    "IRedemptionEngine": [
+      "RedemptionEngine"
+    ],
+    "IRedemptionShortfallView": [
       "RedemptionEngine"
     ],
     "IRevDistRecordRevenue": [
@@ -321,10 +426,10 @@
     "ITransmuterAssignBadDebt": [
       "Transmuter"
     ],
-    "ITransmuterDrawTracker": [
+    "ITransmuterCarryDraw": [
       "Transmuter"
     ],
-    "IUtilizationFeeQuote": [
+    "ITransmuterDrawTracker": [
       "Transmuter"
     ],
     "ITransmuterJuniorAbsorber": [
@@ -339,6 +444,9 @@
     "ITransmuterRefill": [
       "Transmuter"
     ],
+    "ITransmuterRedemptionClose": [
+      "Transmuter"
+    ],
     "ITransmuterReserved": [
       "Transmuter"
     ],
@@ -348,10 +456,19 @@
     "ITransmuterTranche": [
       "Transmuter"
     ],
+    "ITransmuterPairedRedemption": [
+      "Transmuter"
+    ],
+    "ITransmuterPairedRevenue": [
+      "Transmuter"
+    ],
     "ITransmuterTrancheLensViews": [
       "Transmuter"
     ],
     "ITransmuterTrancheView": [
+      "Transmuter"
+    ],
+    "ITransmuterUtilizationView": [
       "Transmuter"
     ],
     "ITransmuterVaultView": [
@@ -370,7 +487,7 @@
       "DeploymentVaultYearnV2"
     ],
     "IVaultRegistryMin": [
-      "VenueVaultFactory"
+      "DeploymentVaultFactory"
     ],
     "ICdpPositionReader": [
       "Cdp"
@@ -420,11 +537,15 @@
     ],
     "ILqVirtualDepthRef": [
       "LqProfileRegistry"
+    ],
+    "IShareTimeLedger": [
+      "TrancheShareHistory"
     ]
   },
   "external": {
     "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
     "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
+    "ICarryLensToken": "The paired ERC20 discovered from a canonically bound curator bond escrow.",
     "IERC20Decimals": "Any ERC20. Read in Erc4626UnwrapAdapter's constructor off the vault's `asset()` — the underlying token is caller/venue-supplied, not an in-repo contract.",
     "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
     "IERC20DecimalsMin": "Any ERC20. Cdp supply-cap decimals probe (setAssetToken); same duck-typed shape as IERC20DecimalsLite, distinct name to avoid an import collision with LtvDisco's file-level declaration.",
@@ -446,6 +567,7 @@
     "IYearnV2VaultMinimal": "Yearn V2 vault."
   },
   "unimplemented": {
+    "IAcquisitionCapView": "R16 seam, NO IMPLEMENTER YET. LiquidityStressController.leadEndsAt reads capReachedAt() through try/catch once the SET-ONCE acquisition address is wired; unwired (the deploy default) the points-first lead is the 2-day maximum. The demand-triggered acquisition contract implements it when built.",
     "IEmissionsVoting": "NO IMPLEMENTER ANYWHERE. hasAnyVotes(address) is called at contracts/LtvDisco.sol:888, but script/DeployFullSystem.s.sol:569 wires emissionsVoting = address(0), so the guard at LtvDisco.sol:886 keeps it dormant. LATENT: wiring any real address makes that try/catch fail permanently and silently."
   },
   "waivers": {

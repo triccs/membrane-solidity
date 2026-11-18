@@ -688,14 +688,6 @@
       "rationale": "PORT-ONLY clone bootstrap: one-shot initializer; every call site clones + initializes atomically, no front-runnable window (SCA-C8).",
       "preconditions": "atomic clone+init, contracts/Cdp.sol:3341; contracts/Collateral.sol:527"
     },
-    "RedemptionEngine.fulfillClaim(uint256,uint256)": {
-      "rationale": "NatSpec: \"Permissionlessly crank an open claim: walk the queue again (vault\" (contracts/RedemptionEngine.sol:184)",
-      "preconditions": "stated in the cited NatSpec block, contracts/RedemptionEngine.sol:184-187"
-    },
-    "RedemptionEngine.redeem(uint256,uint256,uint256)": {
-      "rationale": "self-keyed: CDT is pulled from and served to `msg.sender` only; any unfilled remainder is recorded with `lender: msg.sender`.",
-      "preconditions": "cdt pulled from and served to msg.sender, contracts/RedemptionEngine.sol:166,169,176"
-    },
     "RevenueDistributor.distribute(bytes32)": {
       "rationale": "Keeper crank mirroring the Rust entrypoint: distributes accumulated revenue for `asset` inside its dispersal window (SCA-T7).",
       "preconditions": "dispersal window check, contracts/RevenueDistributor.sol:568"

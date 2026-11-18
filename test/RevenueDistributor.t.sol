@@ -559,6 +559,37 @@ contract RevenueDistributorTest is Test {
         assertEq(rd.perAssetRevenueAttribution(ASSET2), 500e18);
     }
 
+    /// @notice RD-R-1 guard (audit/RevenueDistributor-findings.md:54, critical:
+    ///         `recordRevenue` had no caller gate). Added in the Q89 merge
+    ///         (2026-11-15): the only test the guard register named for this
+    ///         finding (`test_Seam2_WithoutAllowlist_SlashRevertsAndBondIsIntact`
+    ///         in test/RealCuratorRevenueWiring.t.sol) was removed on the
+    ///         curator line, so on the merged branch nothing selected
+    ///         `NotAuthorized` on this entry. Two-sided. Attacker direction: an
+    ///         arbitrary caller books revenue that was never paid in, which
+    ///         inflates every tranche's claim on the next `distribute`.
+    function test_RecordRevenue_RD_R1_UnauthorizedCallerReverts() public {
+        address stranger = address(0xBAD5EED);
+        vm.prank(OWNER);
+        cdt.mint(address(rd), 1_000e18);
+        uint256 accBefore = rd.epochRevenueAccumulation(ASSET);
+        uint256 attrBefore = rd.perAssetRevenueAttribution(ASSET);
+
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(RevenueDistributor.NotAuthorized.selector, stranger));
+        rd.recordRevenue(ASSET, 1_000e18);
+        assertEq(rd.epochRevenueAccumulation(ASSET), accBefore, "an unauthorized caller booked revenue");
+        assertEq(rd.perAssetRevenueAttribution(ASSET), attrBefore, "an unauthorized caller moved the attribution");
+
+        // The other direction: once the owner allowlists the source, the same
+        // call is accepted and books exactly the amount.
+        vm.prank(OWNER);
+        rd.setRevenueSource(stranger, true);
+        vm.prank(stranger);
+        rd.recordRevenue(ASSET, 1_000e18);
+        assertEq(rd.epochRevenueAccumulation(ASSET), accBefore + 1_000e18, "an allowlisted source was refused");
+    }
+
     function test_RecordRevenue_AccumulatesAcrossCalls() public {
         vm.prank(OWNER);
         cdt.mint(address(rd), 1_500e18);

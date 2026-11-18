@@ -15,6 +15,7 @@ import {MockAToken, MockAaveV3Pool} from "./MockAaveV3.sol";
 contract DeploymentVaultAaveV3Test is DVFixture {
     MockAToken internal aToken;
     MockAaveV3Pool internal pool;
+    DeploymentVaultAaveV3 internal implAave;
     DeploymentVaultAaveV3 internal vaultAave; // CDT-denominated for recall tests
 
     uint256 internal constant SEED = 10_000e18; // factory probe seed
@@ -22,9 +23,9 @@ contract DeploymentVaultAaveV3Test is DVFixture {
 
     function setUp() public override {
         super.setUp();
-        DeploymentVaultAaveV3 impl = new DeploymentVaultAaveV3();
+        implAave = new DeploymentVaultAaveV3();
         vm.prank(OWNER);
-        factory.registerImplementation(bytes32("aave-v3"), address(impl));
+        factory.registerImplementation(bytes32("aave-v3"), address(implAave));
 
         aToken = new MockAToken(IERC20(address(cdt)));
         pool = new MockAaveV3Pool(aToken);
@@ -60,7 +61,8 @@ contract DeploymentVaultAaveV3Test is DVFixture {
         assertEq(address(vaultAave.aToken()), address(aToken), "aToken not wired");
         assertEq(vaultAave.asset(), address(cdt), "asset not wired");
         assertEq(vaultAave.liquidationEngine(), LE);
-        assertEq(vaultAave.owner(), CREATOR, "creator must own the instance");
+        assertEq(vaultAave.owner(), address(0), "admitted vault retains owner");
+        assertTrue(vaultAave.upgradesRenounced(), "admitted vault remains upgradeable");
     }
 
     function test_initialize_rejectsZeroPool() public {
@@ -274,16 +276,25 @@ contract DeploymentVaultAaveV3Test is DVFixture {
     // =================================================================
 
     function test_divest_pullsThePositionBackToIdle() public {
-        _deposit(vaultAave, ALICE, 100_000e18);
-        uint256 ta = vaultAave.totalAssets();
+        DeploymentVaultAaveV3 adminVault = DeploymentVaultAaveV3(
+            _createMutableVaultInstance(
+                address(implAave),
+                address(cdt),
+                "mutable-dvAAVE",
+                abi.encode(address(pool), address(aToken))
+            )
+        );
+        assertFalse(factory.isFactoryVault(address(adminVault)), "mutable fixture admitted");
+        _deposit(adminVault, ALICE, 100_000e18);
+        uint256 ta = adminVault.totalAssets();
 
         vm.prank(CREATOR);
-        vaultAave.divest();
+        adminVault.divest();
 
-        assertTrue(vaultAave.divested());
-        assertEq(aToken.balanceOf(address(vaultAave)), 0, "position not unwound");
-        assertApproxEqAbs(vaultAave.idleLedger(), ta, 1, "recovered value lost");
-        assertApproxEqAbs(vaultAave.totalAssets(), ta, 1);
+        assertTrue(adminVault.divested());
+        assertEq(aToken.balanceOf(address(adminVault)), 0, "position not unwound");
+        assertApproxEqAbs(adminVault.idleLedger(), ta, 1, "recovered value lost");
+        assertApproxEqAbs(adminVault.totalAssets(), ta, 1);
     }
 
     function test_divest_revertsForNonOwner() public {

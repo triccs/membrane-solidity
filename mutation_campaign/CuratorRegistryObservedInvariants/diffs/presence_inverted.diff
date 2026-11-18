@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRateIndex.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRateIndex.sol	2026-09-21 01:23:26
+@@ -317,7 +317,7 @@
+         state.liveExposure = uint128(liveExposure);
+         state.indexedAum = uint128(newIndexedAum);
+         state.band = uint16(newBand);
+-        state.present = liveExposure != 0;
++        state.present = liveExposure == 0;
+ 
+         emit VaultSynced(vault, oldLiveExposure, liveExposure, oldBand, newBand, newIndexedAum);
+     }

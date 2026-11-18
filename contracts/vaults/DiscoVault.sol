@@ -48,7 +48,11 @@ interface ILtvDiscoBacking {
 
     function userBalanceOf(address user, bytes32 asset) external view returns (uint256);
 
-    function depositLossIndex(bytes32 asset) external view returns (uint256);
+    /// @dev Q83: MBRN a completed unstake request paid out (exact; 0 if the
+    ///      deposit's LTV slot had been wiped by a slash). Replaces the
+    ///      `VT × (1 − depositLossIndex)` estimate — the per-asset loss index
+    ///      no longer exists (each LTV slot is its own share pool).
+    function completedUnstakePayout(bytes32 requestKey) external view returns (uint256);
 
     function unstakeRequests(bytes32 key)
         external
@@ -100,7 +104,8 @@ interface IPointsEpochClaim {
 ///         ── TWO-TOKEN ECONOMICS (the disco reality) ──
 ///         LtvDisco backing principal is MBRN (the vault asset); revenue is
 ///         CDT. MBRN principal NEVER gains — it only bleeds via
-///         `depositLossIndex` haircuts when liquidation backing is consumed.
+///         slot haircuts when liquidation backing is consumed (the LTV slot
+///         a backing deposit sits in is slashed highest-slot-first).
 ///         So the base's gain-side settle (`_settleCuratorLeg`, MBRN-
 ///         denominated) is intentionally UNUSED; the base carries the loss
 ///         side (L1/L3/bridge) over MBRN, and this template adds a parallel
@@ -360,10 +365,10 @@ contract DiscoVault is AlignedVaultBase {
     // =================================================================
 
     /// @notice Managed MBRN: idle + the loss-adjusted live backing book
-    ///         (`userBalanceOf` = VT × (1 − depositLossIndex)) + completed-
-    ///         but-unsynced unstake proceeds (valued at the CURRENT loss
-    ///         index — conservative, since the index is monotone up). The
-    ///         Lender-points pot and donations are excluded by construction.
+    ///         (`userBalanceOf` = Σ deposit VT at its LTV-slot rate) +
+    ///         completed-but-unsynced unstake proceeds (the EXACT MBRN the
+    ///         disco recorded as paid). The Lender-points pot and donations
+    ///         are excluded by construction.
     function totalAssets() public view override returns (uint256) {
         uint256 sum = idleLedger;
         uint256 n = backedDenoms.length;
@@ -390,9 +395,7 @@ contract DiscoVault is AlignedVaultBase {
         if (active) return 0;
         (,,, uint256 vtNow,,,) = disco.backingDeposits(p.depositKey);
         if (vtNow >= p.vtAtRequest) return 0; // pruned, not completed
-        uint256 idx = disco.depositLossIndex(p.denom);
-        if (idx >= WAD) return 0;
-        return p.vt.mulDiv(WAD - idx, WAD);
+        return disco.completedUnstakePayout(requestKey);
     }
 
     // =================================================================
@@ -514,10 +517,9 @@ contract DiscoVault is AlignedVaultBase {
             (,,, uint256 vtNow,,,) = disco.backingDeposits(p.depositKey);
             if (vtNow < p.vtAtRequest) {
                 // Completed by someone else: proceeds already sit here
-                // untracked. Estimate at the current loss index and clamp
-                // to the real surplus so the tripwire can never trip.
-                uint256 idx = disco.depositLossIndex(p.denom);
-                uint256 est = idx >= WAD ? 0 : p.vt.mulDiv(WAD - idx, WAD);
+                // untracked. Take the exact payout the disco recorded and
+                // clamp to the real surplus so the tripwire can never trip.
+                uint256 est = disco.completedUnstakePayout(requestKey);
                 uint256 surplus =
                     a.balanceOf(address(this)) - (idleLedger + undistributedLenderMbrn + feeBufferLedger);
                 credited = est < surplus ? est : surplus;
@@ -563,10 +565,13 @@ contract DiscoVault is AlignedVaultBase {
         emit DenomPruned(denom);
     }
 
-    /// @notice LTV-band placement (the curator's placement parameter). Slot
-    ///         moves are indexer signals in this port (no accounting effect):
-    ///         higher-LTV is immediate, lower-LTV rides the disco's gated
-    ///         intent flow (`executeLowerLTVMove` is permissionless there).
+    /// @notice LTV-band placement (the curator's placement parameter). Q83:
+    ///         a slot move is REAL — the slot is the backing's LTV vote and
+    ///         its place in the slash order (highest slot loses first) and in
+    ///         the revenue split. Higher-LTV is immediate, lower-LTV rides the
+    ///         disco's gated intent flow (`executeLowerLTVMove` is
+    ///         permissionless there). A move takes the whole deposit and is
+    ///         refused while the deposit has a pending unstake.
     function moveBackingSlot(bytes32 depositKey, uint256 newSlot) external onlyCurator {
         disco.moveDeposit(depositKey, newSlot, false);
     }

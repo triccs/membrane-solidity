@@ -26,9 +26,18 @@ pragma solidity ^0.8.24;
 ///         redemption queue. Bucket membership derives from the redemption
 ///         queue, so non-redemption-exposed (CDT-denominated) vaults are
 ///         excluded automatically and dust vaults are numerically irrelevant.
-///         Until W3 ships, no source is wired and the config fallback holds.
+///         When no source is wired, the config fallback holds.
 interface IAvoidanceRateSource {
     /// @notice The avoidance rate: annualized, 1e18-scaled
     ///         (DECIMAL_FRACTIONAL per year).
     function avoidanceRate() external view returns (uint256);
+
+    /// @notice True once `avoidanceRate()` reports a DISCOVERED market rate,
+    ///         false while it still reports the genesis seed.
+    /// @dev    Q58-B (owner 2026-11-09, "Launch risk is obviously a no go"):
+    ///         Cdp anchors each asset's adaptive rate to the first discovered
+    ///         value instead of smoothing up from the seed (board Q53: 149 days
+    ///         more than 100 bp low at k = 1/yr). Must be a stored read that
+    ///         never reverts, like `avoidanceRate()`.
+    function avoidanceRateDiscovered() external view returns (bool);
 }

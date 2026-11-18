@@ -54,7 +54,8 @@ interface ICdpAccruePoke {
 ///         §11.8: user deposits (USDC or CDT) deploy into ONE external
 ///         yield venue via four variant hooks; the LiquidationEngine
 ///         unwinds through `repayUserDebt`. Non-transferable shares;
-///         creator-owned behind a delayed-UUPS proxy (UpgradeDelay).
+///         factory-probed behind a delayed-UUPS proxy, then upgrade-frozen
+///         and ownerless before protocol provenance is recorded.
 /// @dev    Quint: specs/quint/solidity_lift/deployment_vault.qnt.
 ///         REENTRANCY: every state-mutating external is `nonReentrant` —
 ///         the Phase N.0 onlyX carve-out never applies here because every
@@ -186,19 +187,15 @@ abstract contract DeploymentVaultBase is
     ///      at the CURRENT (pre-withdraw) coverage before the withdraw shrinks
     ///      it.
     ///
-    ///      Why it must run OUTSIDE `nonReentrant`: `coverageOf` returns 0
-    ///      while this vault's guard is entered (read-only-reentrancy
-    ///      charge-side fallback, see `coverageOf` below). A poke fired from
-    ///      inside the guard would therefore report ZERO coverage and stamp
-    ///      `coveredAtLastAccrual = 0` — strictly WORSE than doing nothing.
-    ///      Declaring this modifier ahead of `nonReentrant` runs it before the
-    ///      guard is set, so Cdp reads the real coverage.
+    ///      The modifier remains ahead of `nonReentrant` so accrual precedes
+    ///      every vault mutation. Cdp now reads allocator `principalOf`, not
+    ///      this vault's guard-dependent `coverageOf` observer.
     ///
     ///      Reentrancy: safe. The callee is `cdpContract`, wired once by the
     ///      factory at initialize (never user-supplied), and `Cdp.accrue` is
     ///      itself `nonReentrant`. Everything reachable from it is either a
-    ///      `view` (STATICCALL — factory `canonicalVenue`, venue `coverageOf`,
-    ///      SystemDiscounts, Oracle: cannot write state, cannot move tokens)
+    ///      `view` (STATICCALL — allocator `principalOf`, SystemDiscounts,
+    ///      Oracle: cannot write state, cannot move tokens)
     ///      or the single non-view `Debt.recordAccruedInterest`, which is
     ///      `onlyCdp` and makes no further external calls. No path re-enters
     ///      this vault mutably. And because the poke is the FIRST statement of
@@ -226,7 +223,7 @@ abstract contract DeploymentVaultBase is
 
     /// @notice Core wiring, assembled by the factory (§11.8.1).
     struct CoreParams {
-        address owner; // the instantiator
+        address owner; // temporary factory owner; renounced after the funded probe
         address asset; // USDC or CDT
         string name;
         string symbol;
@@ -405,6 +402,7 @@ abstract contract DeploymentVaultBase is
 
     function withdraw(uint256 assets, address receiver, address owner_)
         public
+        virtual
         override
         pokeCoverageAccrual(owner_)
         nonReentrant
@@ -450,7 +448,7 @@ abstract contract DeploymentVaultBase is
     }
 
     /// @notice Reflects REAL liquidity: idle + venue + (CDT-fallback slice).
-    function maxWithdraw(address owner_) public view override returns (uint256) {
+    function maxWithdraw(address owner_) public view virtual override returns (uint256) {
         uint256 claim = convertToAssets(balanceOf(owner_));
         uint256 liquid = idleLedger + cdtBufferLedger + _venueLiquidSafe();
         return claim < liquid ? claim : liquid;

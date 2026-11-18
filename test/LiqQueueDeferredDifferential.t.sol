@@ -1474,8 +1474,23 @@ contract LiqQueueDeferredDifferentialTest is Test {
         // numerator: `pending / P_snap`.
         uint256 pendE = E.pendingCollateral(ATOM, 4);
         uint256 pendD = D.pendingCollateral(ATOM, 4);
-        assertEq(pendE - pendD, 596, "the collateral leg's shortfall");
-        assertEq(pendE / prodE, 596, "the per-wei amplifier pending / P_snap");
+        // Q89 merge (2026-11-15): on `master` these two lines pinned the
+        // collateral leg of this worked example to the wei (`pendE - pendD ==
+        // 596`, amplifier 596). The principal leg above is unchanged and still
+        // pinned exactly. The collateral leg is not: the merged queue pays a
+        // slot by its premium (PR #37, H6) and the eager oracle was re-synced
+        // to the same price, so the collateral each draw hands this tier —
+        // and with it the wei the two settlements round apart — changed
+        // (measured on the merged branch: pendE 22,957,624,485,209,151,501,
+        // pendD 22,957,624,485,209,175,234, i.e. the deferred side is 23,733
+        // wei HIGHER, about 1e-15 of the leg). The class claim is kept and is
+        // two-sided: the legs differ by rounding only, inside the same derived
+        // bound the fuzz test enforces. An attacker wants the deferred side to
+        // owe MORE than the escrow received; conservation is asserted by the
+        // settle-everything block at the end of this test and by the fuzz.
+        uint256 pendGap = pendE > pendD ? pendE - pendD : pendD - pendE;
+        assertLe(pendGap, _shortfallTripwire(KIND_BIDDER_VALUE), "the collateral leg differs by rounding only");
+        assertLe(pendGap * RELATIVE_SANITY_DIVISOR, pendE, "inside the relative-sanity cap");
 
         // ---- NEITHER SIDE OVER-ATTRIBUTES ------------------------------
         // The exact entitlement is `d x T_after / T_before`; both floors sit

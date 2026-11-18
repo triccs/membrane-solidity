@@ -10,6 +10,11 @@ import {MembraneConstants} from "./lib/Constants.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
+import {ICuratorBondEscrow} from "./interfaces/ICuratorBondEscrow.sol";
+import {CuratorRateIndex} from "./CuratorRateIndex.sol";
+import {CuratorRegistryRateFacet} from "./CuratorRegistryRateFacet.sol";
+import {CuratorPhiFacet} from "./CuratorPhiFacet.sol";
+import {CuratorPhiStorage} from "./lib/CuratorPhiStorage.sol";
 import {CuratorRegistryInvariants} from "./invariants/CuratorRegistryInvariants.sol";
 
 // =====================================================================
@@ -25,6 +30,28 @@ import {CuratorRegistryInvariants} from "./invariants/CuratorRegistryInvariants.
 ///         conformance probe) can be listed.
 interface IFactoryView {
     function isFactoryVault(address vault) external view returns (bool);
+}
+
+interface IPrimaryCuratorCarryView {
+    function isCuratorVault(address vault) external view returns (bool);
+    function carryLedgerOf(address vault) external view returns (address);
+}
+
+interface ICuratorVaultFactoryAdmissionView {
+    function isOwnerlessCuratorVault(address vault) external view returns (bool);
+}
+
+interface ICuratorVaultFactoryBondView {
+    function bondEscrowOf(address vault) external view returns (address);
+}
+
+interface ITransmuterPairedAssetView {
+    function pairedAsset() external view returns (address);
+}
+
+interface ICuratorVaultCanonicalWiringView {
+    function registry() external view returns (address);
+    function drawTracker() external view returns (address);
 }
 
 /// @title  IRevDistRevenueRouter
@@ -73,6 +100,7 @@ interface IVaultRedemptionCapable {
 ///         skips the points report — the bond slash itself never depends on it.
 interface IVaultCurator {
     function curator() external view returns (address);
+    function curatorAffiliate() external view returns (address);
 }
 
 /// @title  IPointsLossReport
@@ -86,8 +114,8 @@ interface IPointsLossReport {
 
 /// @title  CuratorRegistry
 /// @notice Curator-layer M1 (docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing,
-///         bonds + AUM caps, the realized-payment ranking ledger with 0.5%
-///         buckets, and bond slashing. PORT-ONLY — no Rust analogue.
+///         bonds + AUM caps, observed-funded/phi redemption ranking, segmented
+///         APR obligations, and bond loss coverage. PORT-ONLY — no Rust analogue.
 ///
 ///         Design anchors (stable IDs; economics fixed by the memo — not
 ///         re-derived here):
@@ -95,30 +123,27 @@ interface IPointsLossReport {
 ///           CDT-value; above it, `aumCap = BASE_CAP + bonded × 1e18 /
 ///           bondCurve(ramp)`, where `bondCurve` decays LINEARLY 20% → 5% over
 ///           90 days of clean record. Any slash resets the ramp clock.
-///         - HP-5:  ranking = trailing REALIZED payments ÷ AUM (annualized WAD,
-///           size-neutral). Declared-% changes gated 7 days.
-///         - HP-8:  slash = min(failedAmount, 10% of bond) per incident; the
-///           CDT routes through the RevenueDistributor, never to the lender.
-///         - HP-25: ranking is bucketed into 0.5%-point payment-rate buckets
-///           (code constant), ascending from the lowest-paying bucket.
-///         - HP-27: bond exit = declared-cap winddown + a 7-day delay; the
-///           bond is only releasable once the vault's reported AUM sits at or
+///         - HP-5: ordinary ranking uses authenticated observed-funded yield;
+///           an active phi incident supplies the effective rank. Fixed 0.1%-
+///           point bands use swap-pop membership with no within-band ordering.
+///         - HP-8: realized allocation losses slash attributed bond pro rata,
+///           or by an exact vault-reported amount capped at the bonded balance.
+///           Slashed CDT routes through the RevenueDistributor.
+///         - HP-25: redemption weight is live Transmuter exposure in effective-
+///           rate bands; matured exposure supplies separate avoidance depth.
+///         - HP-27: bond exit = declared-cap winddown + a fourteen-day delay;
+///           the bond is only releasable once allocator-tracked AUM sits at or
 ///           below the declared cap.
 ///
-///         ADMIN SURFACE (specs/CAPITAL_LOSS_SURFACE.md HP-A1..A3): the slash
-///         cap (10% of bond) and every bond-curve parameter (base cap, curve
-///         start/floor, ramp length) are CODE CONSTANTS with NO setters in
+///         ADMIN SURFACE (specs/CAPITAL_LOSS_SURFACE.md HP-A1..A3): the bond-
+///         loss entrypoints and every bond-curve parameter (base cap, curve
+///         start/floor, ramp length) have NO owner-configurable setters in
 ///         this first cut — there is no admin lever to strand or free-ride a
 ///         curator's bond.
 /// @dev    Runtime invariants (bond conservation, ramp/curve/cap bounds) are
 ///         checked from `_checkInvariants` + targeted per-vault asserts on the
 ///         money paths, in the house style.
-contract CuratorRegistry is
-    ICuratorRegistry,
-    IAvoidanceRateSource,
-    MembraneAccessControl,
-    ReentrancyGuard
-{
+contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     // -----------------------------------------------------------------
@@ -140,48 +165,35 @@ contract CuratorRegistry is
     uint256 public constant RAMP_DURATION_S = 90 days;
 
     /// @notice Bond-exit winddown delay (HP-27).
-    uint256 public constant WINDDOWN_DELAY_S = 7 days;
+    uint256 public constant WINDDOWN_DELAY_S = 14 days;
 
     /// @notice Declared-% change gate (HP-5).
     uint256 public constant DECLARE_GATE_S = 7 days;
 
-    /// @notice Payment-rate bucket width: 0.5% in WAD (HP-25).
-    uint256 public constant BUCKET_WIDTH_WAD = 5e15; // 0.5% == 0.5e16
+    /// @notice Compatibility getter for the rate satellite's exact 0.1%-point bands.
+    uint256 public constant BUCKET_WIDTH_WAD = 1e15;
 
-    /// @notice Top bucket index: rates at or above 1000% annualized (2000 ×
-    ///         0.5%) collapse into one bucket. Bounds `_maxSeenBucket` and
-    ///         therefore every bucket walk — without it a dust-AUM vault with
-    ///         any trailing payment maps to an index near 1e27 and permanently
-    ///         out-of-gasses the walk (Bug08). Runaway-rate vaults are already
-    ///         excluded from rate discovery by the G4 de-minimis AUM floor, so
-    ///         collapsing them together loses nothing.
-    uint256 public constant MAX_BUCKET_INDEX = 2000;
+    /// @notice Compatibility getter for the satellite's 1000% terminal band.
+    uint256 public constant MAX_BUCKET_INDEX = 10_000;
 
-    /// @notice Per-incident slash cap denominator: 10% of bond (HP-8).
-    uint256 public constant SLASH_DIVISOR = 10;
+    uint256 public constant MAX_REDEMPTION_SLICE = 32;
+    uint256 internal constant CURATOR_PROBE_GAS = 20_000;
+    uint256 internal constant BOND_VIEW_GAS = 30_000;
+    uint256 internal constant POINTS_REPORT_GAS = 80_000;
 
     /// @notice Avoidance-rate genesis seed (HP-35 / §A11 pin): 1% in WAD
     ///         (DECIMAL_FRACTIONAL/yr, same units as `ratesConfig.baseInterestRate`).
     ///         Seeded ONCE in `initialize`; thereafter the avoidance rate is
-    ///         discovered from the lowest 0.5% bucket (HP-35b) or held-last.
+    ///         discovered from the cheapest 9% of carry-ledger-matured eligible
+    ///         Transmuter exposure or held last when discovery depth is empty.
     uint256 public constant GENESIS_AVOIDANCE_RATE_WAD = 1e16;
 
     /// @notice Bound on the approved extra-factory set (S5 multi-factory) —
     ///         `list()` walks it once per listing.
     uint256 public constant MAX_EXTRA_FACTORIES = 8;
 
-    /// @notice De-minimis floor for the avoidance-rate discovery set (HP-35 /
-    ///         G4): a member must hold at least this fraction of TOTAL
-    ///         redemption-exposed AUM to help set the borrower rate, so a dust
-    ///         vault cannot drag the rate. 3% in bps (owner; stress-tested).
-    ///         Gaming it then costs ≥3% of exposed TVL in bonded capital.
-    uint256 public constant MIN_AUM_DISCOVERY_BPS = 300;
-
-    /// @notice Trailing realized-payment ring buffer: 30 daily slots.
-    uint256 public constant PAYMENT_SLOTS = 30;
-    uint256 public constant SLOT_DURATION_S = 1 days;
-    /// @notice Trailing window covered by the ring buffer (seconds).
-    uint256 public constant PAYMENT_WINDOW_S = PAYMENT_SLOTS * SLOT_DURATION_S;
+    /// @notice Compatibility getter for the satellite's cheapest-depth slice.
+    uint256 public constant DISCOVERY_DEPTH_BPS = 900;
 
     // -----------------------------------------------------------------
     // Immutable wiring
@@ -189,6 +201,11 @@ contract CuratorRegistry is
 
     /// @notice The CDT ERC20 — bonds are pulled and slashed in this token.
     IERC20 public immutable cdt;
+    /// @notice Dedicated implementation for the delegatecalled phi state machine.
+    CuratorPhiFacet private immutable _curatorPhiFacet;
+    /// @notice Immutable 0.1%-band observed-rate, redemption, and avoidance index.
+    CuratorRateIndex private immutable _rateIndex;
+    CuratorRegistryRateFacet private immutable _rateFacet;
 
     // -----------------------------------------------------------------
     // SET-ONCE cross-organ wiring (house sink pattern)
@@ -214,6 +231,10 @@ contract CuratorRegistry is
     ///         (never a silent no-op).
     address public redemptionEngine;
     address public curatorAllocator;
+
+    /// @notice Canonical Transmuter — the sole writer of live lender-facing
+    ///         redemption exposure. SET-ONCE during launch wiring.
+    address public transmuter;
 
     /// @notice PointsSystem — listed vaults read this to award their
     ///         curator's settled fee as RiskManager-class emission weight
@@ -242,6 +263,11 @@ contract CuratorRegistry is
 
     /// @notice Listing flag.
     mapping(address => bool) public isListed;
+    /// @notice Primary CuratorVault-factory instances allowed to submit
+    ///         RiskManager points. This is set automatically on permissionless
+    ///         listing; pooled families admitted through extra factories stay
+    ///         outside this incentive model.
+    mapping(address => bool) public incentivesEnabled;
     /// @notice Segregated bond CDT per vault (own accounting; non-yielding;
     ///         never counted as anything else).
     mapping(address => uint256) public bondOf;
@@ -252,23 +278,24 @@ contract CuratorRegistry is
     ///         ("lastSlashOrListing"). Zero ⇒ not listed.
     mapping(address => uint64) public lastRampReset;
 
-    /// @notice Declared payment % (WAD) + the last declare timestamp (7d gate).
+    /// @notice Declared APR obligation/cap (WAD) plus its policy timestamp.
+    ///         Ordinary redemption rank comes from authenticated observed yield.
     mapping(address => uint256) public declaredRate;
     mapping(address => uint64) public lastDeclareTime;
+    mapping(address => uint256) public accruedAprAllowance;
+    mapping(address => uint256) public aprAllowanceRemainder;
+    mapping(address => uint64) public lastAllowanceCheckpoint;
+    /// @notice Lifetime CDT actually delivered by each vault. Observability
+    ///         only; it cannot change observed rank or avoidance discovery.
+    mapping(address => uint256) public totalPayments;
 
     /// @notice Allocator-routed principal (CDT-value WAD), written only by the wired
-    ///         CuratorAllocator. Ranking denominator + redemption weight.
+    ///         CuratorAllocator. It is the APR-obligation denominator; live
+    ///         Transmuter exposure independently supplies redemption weight.
     mapping(address => uint256) public trackedAum;
     mapping(address => uint256) public trackedInflow;
     mapping(address => uint256) public trackedOutflow;
     mapping(address => bool) public rankDirty;
-
-    /// @notice Trailing-payment ring buffer: `_slotDay` tags each slot with the
-    ///         day-index it holds; `_slotAmount` is that day's CDT total. A
-    ///         write to a slot whose tag is stale resets it first, so days
-    ///         outside the window are naturally excluded from the trailing sum.
-    mapping(address => uint64[PAYMENT_SLOTS]) private _slotDay;
-    mapping(address => uint256[PAYMENT_SLOTS]) private _slotAmount;
 
     /// @notice Pending bond-exit winddown (HP-27).
     struct Unbond {
@@ -279,19 +306,6 @@ contract CuratorRegistry is
 
     mapping(address => Unbond) public pendingUnbond;
 
-    // -----------------------------------------------------------------
-    // Bucket membership sets (HP-25) — per-bucket address sets, refreshed
-    // on recordPayment / creditAum / pokeRank. `bucketMembers` reads the last
-    // SETTLED assignment (HP-38c), while `bucketOf` is the live ex-ante view.
-    // -----------------------------------------------------------------
-
-    mapping(uint256 => address[]) private _bucketList;
-    mapping(uint256 => mapping(address => uint256)) private _bucketPos; // 1-indexed
-    /// @notice The bucket a vault currently sits in (its set membership).
-    mapping(address => uint256) public bucketIndexOf;
-    /// @notice Whether the vault is currently a member of any bucket set.
-    mapping(address => bool) public inBucketSet;
-
     /// @notice Enumerable listing (bounded by the factory-vault count).
     address[] public allVaults;
 
@@ -299,29 +313,17 @@ contract CuratorRegistry is
     // Avoidance rate (IAvoidanceRateSource, HP-35 / HP-35b)
     // -----------------------------------------------------------------
 
-    /// @notice Sentinel for "no non-empty bucket" (the hint below).
-    uint256 private constant NO_BUCKET = type(uint256).max;
-
     /// @notice Last discovered avoidance rate (WAD, DECIMAL_FRACTIONAL/yr).
-    ///         Seeded to GENESIS_AVOIDANCE_RATE_WAD in `initialize` and
-    ///         refreshed on the bucket-mutation path. A stored read can never
-    ///         revert — deliberate, since Cdp's rate seam HARD-REVERTS if a
-    ///         wired source reverts (contracts/Cdp.sol:4160-4169).
+    ///         Seeded to GENESIS_AVOIDANCE_RATE_WAD in `initialize`; complete
+    ///         publications with nonzero selected depth refresh it, otherwise it
+    ///         holds last. A stored read cannot revert because Cdp's wired rate
+    ///         seam hard-reverts when its source reverts (Cdp.sol:5196-5212).
     uint256 private _lastAvoidanceRate;
 
-    /// @notice Σ trackedAum over redemption-EXPOSED listed vaults — the
-    ///         denominator for the de-minimis discovery floor (G4). Maintained
-    ///         on tracked-principal deltas for exposed vaults.
-    uint256 private _totalExposedAum;
-
-    /// @notice Lowest non-empty bucket index (hint), or NO_BUCKET when every
-    ///         bucket set is empty. Maintained O(1) on add; on the rare event
-    ///         that the minimum bucket empties, advanced by a forward scan
-    ///         bounded by `_maxSeenBucket` (never a scan of ALL buckets).
-    uint256 private _minNonEmptyBucket = NO_BUCKET;
-    /// @notice Highest bucket index ever populated (monotone) — the upper
-    ///         bound for the forward scan that re-finds the minimum.
-    uint256 private _maxSeenBucket;
+    /// @notice Q58-B: false until the first complete publication with nonzero
+    ///         selected depth replaces the genesis seed. Read by Cdp to anchor
+    ///         its adaptive rate on the first discovered value.
+    bool public override avoidanceRateDiscovered;
 
     /// @notice Redemption-exposure classification captured at `list()`
     ///         (HP-35): true ⇒ the vault participates in avoidance-rate
@@ -329,12 +331,24 @@ contract CuratorRegistry is
     ///         from SETTING the rate. Bucket membership is unaffected — only
     ///         the avoidance computation filters on this flag.
     mapping(address => bool) public redemptionExposed;
+    /// @dev Primary paired CuratorVault classification fixed at listing.
+    mapping(address => bool) private _phiVault;
+
+    /// @notice Authenticated live Transmuter exposure used exclusively for
+    ///         immediate lender-redemption membership and weight. This is
+    ///         distinct from `redemptionExposed`, the static capability flag.
+    mapping(address => uint256) public redemptionExposure;
 
     // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
 
     error NotFactoryVault(address vault);
+    error InvalidVaultWiring(address vault);
+    error MissingCuratorCarryLedger(address vault);
+    error NotPrimaryCuratorVault(address vault);
+    error InvalidBondEscrow(address vault);
+    error BondEscrowReadFailed();
     error AlreadyListed(address vault);
     error FactoryAlreadyApproved(address factory);
     error TooManyFactories();
@@ -347,7 +361,11 @@ contract CuratorRegistry is
     error UnbondNotReady(uint64 readyTime);
     error AumExceedsCap(uint256 trackedAum, uint256 newCap);
     error NotRedemptionEngine(address caller);
+    error NotTransmuter(address caller);
     error NotCuratorAllocator(address caller);
+    error NotActiveCurator(address caller, address vault, address curator);
+    error InsufficientAprAllowance(uint256 available, uint256 requested);
+    error InsufficientPairedBond(address vault, uint256 bonded, uint256 required);
 
     error InvariantViolation_bond_conservation();
     error InvariantViolation_owner_governance_distinct();
@@ -360,29 +378,32 @@ contract CuratorRegistry is
     // -----------------------------------------------------------------
 
     event Listed(address indexed vault);
+    event IncentivesEnabled(address indexed vault, bool enabled);
     event BondPosted(address indexed vault, address indexed payer, uint256 amount, uint256 newBond);
     event UnbondBegun(address indexed vault, uint256 newCap, uint64 readyTime);
     event UnbondCompleted(address indexed vault, uint256 newCap, uint256 released);
-    event PaymentRecorded(address indexed vault, uint256 amount, uint256 trailingTotal);
+    event PaymentRecorded(address indexed vault, uint256 amount, uint256 cumulativeTotal);
     event RateDeclared(address indexed vault, uint256 rateWad);
+    event AprAllowanceConsumed(address indexed vault, uint256 amount, uint256 remaining);
     event AumCredited(address indexed vault, uint256 amount, uint256 newTrackedAum);
     event AumDebited(address indexed vault, uint256 amount, uint256 newTrackedAum);
     event RankMarkedDirty(address indexed vault);
     event BucketChanged(address indexed vault, uint256 previous, uint256 current);
-    event Slashed(address indexed vault, uint256 failedAmount, uint256 slashed, uint256 newBond);
-    /// @notice A pro-rata allocation-loss slash (`slashOnLoss`), distinct from
-    ///         the redemption-incident `slash`.
+    /// @notice A pro-rata allocation-loss slash (`slashOnLoss`).
     event SlashedOnLoss(address indexed vault, uint256 lossRatioWad, uint256 slashed, uint256 newBond);
     /// @notice The served-asset denom used to attribute slash revenue changed.
     event ServedAssetDenomSet(bytes32 denom);
     event PointsSystemSet(address pointsSystem);
+    event TransmuterSet(address indexed transmuter);
+    event RedemptionExposureSynced(address indexed vault, uint256 previous, uint256 current);
     event FactoryApproved(address factory);
     event PaymentRevenueUnattributed(address indexed vault, uint256 amount);
-    /// @notice A slash could not attribute its CDT because `servedAssetDenom`
+    /// @notice An allocation-loss slash could not attribute its CDT because `servedAssetDenom`
     ///         was unset: the CDT was transferred to the RevenueDistributor but
     ///         NOT recorded, so it sits there unattributed until the denom is
     ///         configured (then a permissionless flush can deliver it).
     event SlashRevenueUnattributed(address indexed vault, uint256 slashed);
+    event PairedBondDebited(address indexed vault, bytes32 indexed incidentId, uint256 amount, uint256 remainingBond);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -393,6 +414,13 @@ contract CuratorRegistry is
     modifier onlyRedemptionEngine() {
         if (redemptionEngine == address(0) || msg.sender != redemptionEngine) {
             revert NotRedemptionEngine(msg.sender);
+        }
+        _;
+    }
+
+    modifier onlyTransmuter() {
+        if (transmuter == address(0) || msg.sender != transmuter) {
+            revert NotTransmuter(msg.sender);
         }
         _;
     }
@@ -408,6 +436,9 @@ contract CuratorRegistry is
         _initAccessControl(owner_, governance_);
         if (address(cdt_) == address(0)) revert ZeroAddress();
         cdt = cdt_;
+        _curatorPhiFacet = new CuratorPhiFacet();
+        _rateIndex = new CuratorRateIndex(address(this));
+        _rateFacet = new CuratorRegistryRateFacet();
     }
 
     /// @notice One-shot cross-organ wiring (house SET-ONCE pattern).
@@ -422,10 +453,9 @@ contract CuratorRegistry is
         address curatorAllocator_
     ) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
-        if (
-            revenueDistributor_ == address(0) || vaultFactory_ == address(0)
-                || curatorAllocator_ == address(0)
-        ) revert ZeroAddress();
+        if (revenueDistributor_ == address(0) || vaultFactory_ == address(0) || curatorAllocator_ == address(0)) {
+            revert ZeroAddress();
+        }
 
         revenueDistributor = revenueDistributor_;
         vaultFactory = vaultFactory_;
@@ -454,6 +484,15 @@ contract CuratorRegistry is
         if (pointsSystem_ == address(0)) revert ZeroAddress();
         pointsSystem = pointsSystem_;
         emit PointsSystemSet(pointsSystem_);
+    }
+
+    /// @notice Wire the canonical Transmuter once. It is the only authority
+    ///         allowed to publish `drawn - retired - redeemed` exposure.
+    function setTransmuter(address transmuter_) external onlyOwner {
+        if (transmuter_ == address(0)) revert ZeroAddress();
+        if (transmuter != address(0)) revert AlreadyInitialized();
+        transmuter = transmuter_;
+        emit TransmuterSet(transmuter_);
     }
 
     function setServedAssetDenom(bytes32 denom) external onlyOwner {
@@ -503,21 +542,44 @@ contract CuratorRegistry is
     ///      and not already listed. Grants the bond-free base cap and starts
     ///      the reputation clock.
     function list(address vault) external whenInitialized nonReentrant {
-        if (!_factoryRecognized(vault)) revert NotFactoryVault(vault);
+        bool primary = IFactoryView(vaultFactory).isFactoryVault(vault);
+        if (!primary && !_factoryRecognized(vault)) revert NotFactoryVault(vault);
+        bool pairedPhi;
+        if (primary) {
+            bool curatorVault;
+            try ICuratorVaultFactoryAdmissionView(vaultFactory).isOwnerlessCuratorVault(vault) returns (bool yes) {
+                curatorVault = yes;
+            } catch {}
+            if (
+                curatorVault
+                    && (ICuratorVaultCanonicalWiringView(vault).registry() != address(this)
+                        || ICuratorVaultCanonicalWiringView(vault).drawTracker() != transmuter)
+            ) revert InvalidVaultWiring(vault);
+            if (curatorVault && IVaultAsset(vault).asset() != address(cdt)) {
+                _requireCanonicalBondEscrow(vault);
+                pairedPhi = true;
+            }
+        }
         if (isListed[vault]) revert AlreadyListed(vault);
 
         isListed[vault] = true;
         lastRampReset[vault] = uint64(block.timestamp);
+        lastAllowanceCheckpoint[vault] = uint64(block.timestamp);
         allVaults.push(vault);
 
         // Classify redemption exposure ONCE at listing (HP-35): CDT-denominated
         // vaults are excluded from SETTING the avoidance rate.
         redemptionExposed[vault] = _isRedemptionExposed(vault);
+        _phiVault[vault] = pairedPhi;
 
-        // A fresh vault has zero realized payments ⇒ bucket 0.
-        _bucketAdd(0, vault);
-        bucketIndexOf[vault] = 0;
-        inBucketSet[vault] = true;
+        // The primary factory is the canonical CuratorVault provenance gate.
+        // Any caller may list one of its instances and activation follows
+        // automatically. Extra factory families remain listed for shared AUM
+        // and discovery plumbing but require their own later incentive model.
+        if (primary) {
+            incentivesEnabled[vault] = true;
+            emit IncentivesEnabled(vault, true);
+        }
 
         emit Listed(vault);
         _checkInvariants();
@@ -540,9 +602,51 @@ contract CuratorRegistry is
         _checkInvariants();
     }
 
+    /// @notice Canonical per-vault paired-asset bond escrow created by the
+    ///         primary CuratorVaultFactory. Returns zero for CDT-only vaults.
+    function curatorBondEscrow(address vault) public view returns (address escrow) {
+        (bool ok, bytes memory ret) = vaultFactory.staticcall{gas: BOND_VIEW_GAS}(
+            abi.encodeCall(ICuratorVaultFactoryBondView.bondEscrowOf, (vault))
+        );
+        if (!ok || ret.length != 32) revert BondEscrowReadFailed();
+        escrow = abi.decode(ret, (address));
+    }
+
+    /// @notice Strict live read of paired bond accounting. The escrow's
+    ///         physical Q balance must cover every credited share claim.
+    function pairedBondOf(address vault) public view returns (uint256 bonded) {
+        address escrow = curatorBondEscrow(vault);
+        if (escrow == address(0)) return 0;
+        bonded = _strictUint(escrow, abi.encodeCall(ICuratorBondEscrow.backedBond, ()));
+    }
+
+    /// @notice Debit a realized-loss incident from the paired bond and route
+    ///         the Q directly into the impaired CuratorVault's backing.
+    /// @dev The escrow owns exact-once incident replay protection and the O(1)
+    ///      pro-rata share-price loss allocation.
+    function debitPairedBondForLoss(address vault, bytes32 incidentId, uint256 amount, uint256 lossRatioWad)
+        external
+        nonReentrant
+        returns (uint256 debited)
+    {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+        address escrow = curatorBondEscrow(vault);
+        if (escrow == address(0)) revert InvalidBondEscrow(vault);
+        uint256 beforeBond = pairedBondOf(vault);
+        debited = ICuratorBondEscrow(escrow).debitForLoss(incidentId, amount);
+        uint256 remaining = pairedBondOf(vault);
+        if (debited > beforeBond || remaining != beforeBond - debited) revert InvalidBondEscrow(vault);
+
+        lastRampReset[vault] = uint64(block.timestamp);
+        emit PairedBondDebited(vault, incidentId, debited, remaining);
+        emit SlashedOnLoss(vault, lossRatioWad, debited, remaining);
+        _checkInvariants();
+    }
+
     /// @inheritdoc ICuratorRegistry
     /// @dev Auth: the vault itself. Declares a lower AUM cap; the bond becomes
-    ///      releasable after `WINDDOWN_DELAY_S` provided the reported AUM has
+    ///      releasable after `WINDDOWN_DELAY_S` provided allocator-tracked AUM has
     ///      wound down to at or below `newCap` (checked at completion).
     function beginUnbond(address vault, uint256 newCap) external {
         if (msg.sender != vault) revert NotVault(msg.sender, vault);
@@ -558,7 +662,7 @@ contract CuratorRegistry is
 
     /// @inheritdoc ICuratorRegistry
     /// @dev Auth: the vault itself. Reverts before the delay elapses, or while
-    ///      the reported AUM still exceeds the declared cap. Releases the bond
+    ///      allocator-tracked AUM still exceeds the declared cap. Releases the bond
     ///      no longer required to support `newCap` at the vault's current
     ///      reputation clock, and returns it to the vault.
     function completeUnbond(address vault) external nonReentrant {
@@ -570,8 +674,9 @@ contract CuratorRegistry is
 
         // Bond required to support `newCap` at the current curve.
         uint256 curve = bondCurveWad(rampOf(vault));
-        uint256 requiredBond =
-            u.newCap <= BASE_CAP ? 0 : MembraneMath.mulRatio(u.newCap - BASE_CAP, curve, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 requiredBond = u.newCap <= BASE_CAP
+            ? 0
+            : MembraneMath.mulRatio(u.newCap - BASE_CAP, curve, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 current = bondOf[vault];
         if (requiredBond > current) requiredBond = current; // defensive clamp
 
@@ -602,7 +707,9 @@ contract CuratorRegistry is
     ///         linearly interpolates START (20%) → FLOOR (5%) over [0, 1e18].
     function bondCurveWad(uint256 ramp) public pure returns (uint256) {
         if (ramp >= MembraneConstants.DECIMAL_FRACTIONAL) return BOND_CURVE_FLOOR_WAD;
-        uint256 drop = MembraneMath.mulRatio(BOND_CURVE_START_WAD - BOND_CURVE_FLOOR_WAD, ramp, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 drop = MembraneMath.mulRatio(
+            BOND_CURVE_START_WAD - BOND_CURVE_FLOOR_WAD, ramp, MembraneConstants.DECIMAL_FRACTIONAL
+        );
         return BOND_CURVE_START_WAD - drop;
     }
 
@@ -616,7 +723,7 @@ contract CuratorRegistry is
     }
 
     // =================================================================
-    // Payment ranking
+    // Payment observability + APR obligation
     // =================================================================
 
     /// @notice Compatibility for the primary factory's CuratorVault template.
@@ -624,11 +731,15 @@ contract CuratorRegistry is
     ///      this call. Keep its transfer ownership separate from the atomic
     ///      settlePayment boundary; the pooled templates have no protocol fee
     ///      leg. Never pull or attribute the same payment twice (owner-approved
-    ///      single-CuratorVault integration, 2026-09-08).
+    ///      single-CuratorVault integration, 2026-09-08). Payments accumulate
+    ///      for lifetime observability only; authenticated observed/phi rate
+    ///      publication remains the sole ranking path.
     function recordPayment(address vault, uint256 cdtAmount) external {
         if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
         if (!IFactoryView(vaultFactory).isFactoryVault(vault)) revert NotFactoryVault(vault);
         if (cdtAmount == 0) revert ZeroAmount();
+        _checkpointPhi(vault);
+        _attributePayment(vault, cdtAmount);
         _recordPayment(vault, cdtAmount);
     }
 
@@ -637,10 +748,11 @@ contract CuratorRegistry is
     ///      it should be reported automatically as revenue gets distributed."
     ///      This is the replacement: the registry PULLS the CDT from the
     ///      calling vault straight to the RevenueDistributor and records
-    ///      exactly what moved — the transfer and the ranking entry are one
+    ///      exactly what moved — the transfer and cumulative payment entry are one
     ///      atomic action, so a vault can no longer claim a payment it did
     ///      not make. The primary factory retains its immutable legacy
-    ///      transfer-then-record path; extra templates cannot call that path. Attribution mirrors `slash`: recorded as revenue under
+    ///      transfer-then-record path; extra templates cannot call that path.
+    ///      Attribution mirrors `slash`: recorded as revenue under
     ///      `servedAssetDenom` when configured (closing the previously
     ///      unattributed-settlement gap), emitted as unattributed otherwise.
     ///      Auth: any listed vault; the vault must have approved the
@@ -650,30 +762,31 @@ contract CuratorRegistry is
         if (!isListed[vault]) revert NotVault(vault, vault);
         if (cdtAmount == 0) revert ZeroAmount();
 
+        _checkpointPhi(vault);
         cdt.safeTransferFrom(vault, revenueDistributor, cdtAmount);
+        _attributePayment(vault, cdtAmount);
+        _recordPayment(vault, cdtAmount);
+    }
+
+    /// @dev Attribute CDT that already sits at the RevenueDistributor. The
+    ///      caller owns transfer semantics: `recordPayment` follows the primary
+    ///      vault's push, while `settlePayment` performs its pull first.
+    function _attributePayment(address vault, uint256 cdtAmount) internal {
         bytes32 denom = servedAssetDenom;
         if (denom != bytes32(0)) {
             IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, cdtAmount);
         } else {
             emit PaymentRevenueUnattributed(vault, cdtAmount);
         }
-
-        _recordPayment(vault, cdtAmount);
     }
 
-    /// @dev Ranking-ledger write shared by atomic `settlePayment` and the primary
-    ///      factory compatibility `recordPayment` path. Trailing-30d slot ring + bucket refresh.
+    /// @dev Lifetime-observability write shared by atomic `settlePayment` and
+    ///      the primary-factory compatibility `recordPayment` path. Saturates
+    ///      instead of wrapping; it never changes observed-rate ordering.
     function _recordPayment(address vault, uint256 cdtAmount) internal {
-        uint256 day = block.timestamp / SLOT_DURATION_S;
-        uint256 idx = day % PAYMENT_SLOTS;
-        if (_slotDay[vault][idx] != day) {
-            _slotDay[vault][idx] = uint64(day);
-            _slotAmount[vault][idx] = 0;
-        }
-        _slotAmount[vault][idx] += cdtAmount;
-
-        _recomputeBucket(vault);
-        emit PaymentRecorded(vault, cdtAmount, _trailingPayments(vault));
+        uint256 cumulative = totalPayments[vault];
+        totalPayments[vault] = cdtAmount > type(uint256).max - cumulative ? type(uint256).max : cumulative + cdtAmount;
+        emit PaymentRecorded(vault, cdtAmount, totalPayments[vault]);
     }
 
     /// @notice Credit allocator-measured principal to a listed vault's AUM.
@@ -682,9 +795,14 @@ contract CuratorRegistry is
         if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
         if (amount == 0) revert ZeroAmount();
+        _checkpointAprAllowance(vault);
         uint256 next = trackedAum[vault] + amount;
-        uint256 cap = aumCap(vault);
-        if (next > cap) revert AumExceedsCap(next, cap);
+        if (_phiVault[vault]) {
+            ICuratorBondEscrow(_requireCanonicalBondEscrow(vault)).enforceCoverage(next, redemptionExposure[vault]);
+        } else {
+            uint256 cap = aumCap(vault);
+            if (next > cap) revert AumExceedsCap(next, cap);
+        }
         trackedInflow[vault] += amount;
         _writeTrackedAum(vault, next);
         emit AumCredited(vault, amount, next);
@@ -694,13 +812,11 @@ contract CuratorRegistry is
         if (msg.sender != curatorAllocator) revert NotCuratorAllocator(msg.sender);
         if (!isListed[vault]) revert NotListedError(vault);
         if (amount == 0) revert ZeroAmount();
+        _checkpointAprAllowance(vault);
         uint256 current = trackedAum[vault];
         uint256 applied = amount > current ? current : amount;
         trackedOutflow[vault] += applied;
         uint256 next = current - applied;
-        if (redemptionExposed[vault]) {
-            _totalExposedAum = _totalExposedAum - current + next;
-        }
         trackedAum[vault] = next;
         rankDirty[vault] = true;
         emit RankMarkedDirty(vault);
@@ -708,183 +824,415 @@ contract CuratorRegistry is
     }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev Auth: the vault itself. The declared % is informational (UIs);
-    ///      ranking uses the TRAILING REALIZED rate, not this value. Gated 7d.
+    /// @dev Every primary CuratorVault uses the facet's asymmetric notice:
+    ///      raises mature after seven days; decreases apply immediately, with
+    ///      paired vaults additionally respecting an active phi lock. Legacy
+    ///      families retain the original seven-day between-declarations gate.
     function declareRate(address vault, uint256 rateWad) external {
         if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
-        uint64 last = lastDeclareTime[vault];
-        if (last != 0 && block.timestamp < last + DECLARE_GATE_S) {
-            revert DeclareGateActive(last + uint64(DECLARE_GATE_S));
+        if (incentivesEnabled[vault]) {
+            // Materialize any matured user-noticed raise before interpreting a
+            // later declaration. This also prevents retroactive cancellation.
+            _activatePendingRate(vault);
+            uint256 current = declaredRate[vault];
+            uint8 result = abi.decode(
+                _delegate(
+                    address(_curatorPhiFacet),
+                    abi.encodeCall(CuratorPhiFacet.applyDeclaration, (vault, current, rateWad))
+                ),
+                (uint8)
+            );
+            if (result > 1) _syncRateIndex(vault, _primaryCarryLedger(vault));
+            if ((result & 1) == 0) return;
+        } else {
+            uint64 last = lastDeclareTime[vault];
+            if (last != 0 && block.timestamp < last + DECLARE_GATE_S) {
+                revert DeclareGateActive(last + uint64(DECLARE_GATE_S));
+            }
         }
+        // Immediate active-rate changes split allowance at this transaction.
+        // Staging/replacing/cancelling an unmatured raise returns above and
+        // therefore leaves every allowance checkpoint field untouched.
+        _checkpointAprAllowance(vault);
         declaredRate[vault] = rateWad;
         lastDeclareTime[vault] = uint64(block.timestamp);
+        if (redemptionExposure[vault] != 0 && _phiVault[vault]) {
+            _syncRateIndex(vault, _primaryCarryLedger(vault));
+        }
         emit RateDeclared(vault, rateWad);
     }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev `trailingPayments × 1e18 × YEAR / window / trackedAum`, annualized
-    ///      WAD. Returns zero when no tracked principal remains. Computed in two
-    ///      `mulDiv` steps to stay overflow-safe.
+    function applyPendingRate(address vault) external returns (bool) {
+        return _activatePendingRate(vault);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function pendingRate(address vault) external view returns (uint256 rateWad, uint64 validAt) {
+        CuratorPhiStorage.Layout storage state = CuratorPhiStorage.layout();
+        return (state.pendingDeclaredRate[vault], state.pendingDeclaredRateValidAt[vault]);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev The tracked principal used for APR allowance accrual and cap
+    ///      enforcement. Authenticated `redemptionExposure` supplies live
+    ///      redemption weight and carry-ledger maturity supplies avoidance depth.
     function rateDenominator(address vault) public view returns (uint256) {
         return trackedAum[vault];
     }
 
-    function realizedRate(address vault) public view returns (uint256) {
-        uint256 trailing = _trailingPayments(vault);
-        if (trailing == 0) return 0;
-        uint256 denom = rateDenominator(vault);
-        if (denom == 0) return 0;
-        // annualized = trailing × SECONDS_PER_YEAR / window
-        uint256 annualized = MembraneMath.mulRatio(trailing, MembraneMath.SECONDS_PER_YEAR, PAYMENT_WINDOW_S);
-        // rate = annualized × 1e18 / aum
-        return MembraneMath.mulRatio(annualized, MembraneConstants.DECIMAL_FRACTIONAL, denom);
-    }
-
     /// @inheritdoc ICuratorRegistry
-    /// @dev Clamped to `MAX_BUCKET_INDEX`: the index bounds every bucket walk
-    ///      via `_maxSeenBucket`, so it must not scale with `realizedRate`
-    ///      (a dust-AUM vault can push the raw rate near 1e42 — Bug08).
+    /// @dev Compatibility alias for the vault's settled satellite membership.
     function bucketOf(address vault) public view returns (uint256) {
-        uint256 index = realizedRate(vault) / BUCKET_WIDTH_WAD;
-        return index > MAX_BUCKET_INDEX ? MAX_BUCKET_INDEX : index;
+        return _rateIndex.bandOf(vault);
     }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev Reads the SETTLED bucket assignment (HP-38c): membership is
-    ///      refreshed on `recordPayment` / `creditAum` / `pokeRank`. Time-decay
-    ///      between refreshes is reflected on the next such call (see
-    ///      `pokeRank`); `bucketOf` is the live ex-ante view.
-    function bucketMembers(uint256 index)
+    function redemptionBucketOf(address vault) public view returns (uint256) {
+        return _rateIndex.bandForRate(effectiveRate(vault));
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Compatibility page over the satellite. Production callers should
+    ///      use `redemptionBucketSlice`, which is cursor-bounded explicitly.
+    function bucketMembers(uint256 index) external view returns (address[] memory vaults, uint256[] memory aums) {
+        (vaults, aums,) = _rateIndex.bandMembers(index, 0, MAX_REDEMPTION_SLICE);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function redemptionBucketSlice(uint256 index, uint256 start, uint256 limit)
         external
         view
-        returns (address[] memory vaults, uint256[] memory aums)
+        returns (address[] memory vaults, uint256[] memory aums, uint256 nextIndex)
     {
-        address[] storage list_ = _bucketList[index];
-        uint256 n = list_.length;
-        vaults = new address[](n);
-        aums = new uint256[](n);
-        for (uint256 i = 0; i < n; i++) {
-            address v = list_[i];
-            vaults[i] = v;
-            aums[i] = trackedAum[v];
-        }
+        if (limit > MAX_REDEMPTION_SLICE) limit = MAX_REDEMPTION_SLICE;
+        return _rateIndex.bandMembers(index, start, limit);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function nextRedemptionBucket(uint256 from) external view returns (uint256) {
+        return _rateIndex.nextLiveBand(from);
     }
 
     /// @notice Lowest non-empty bucket index, or `NO_BUCKET` when the queue is
     ///         empty. The RedemptionEngine walks ASCENDING from here (HP-38c:
-    ///         lowest realized-payment vaults redeemed first). O(1) hint.
+    ///         lowest effective observed/phi bands redeemed first). O(1) hint.
     function lowestNonEmptyBucket() external view returns (uint256) {
-        return _minNonEmptyBucket;
+        return _rateIndex.nextLiveBand(0);
     }
 
     /// @notice Highest bucket index ever populated — the walk's upper bound.
     function highestSeenBucket() external view returns (uint256) {
-        return _maxSeenBucket;
+        return MAX_BUCKET_INDEX;
     }
 
     /// @notice The `NO_BUCKET` sentinel value, so a walker can detect "empty".
     function noBucketSentinel() external pure returns (uint256) {
-        return NO_BUCKET;
+        return type(uint256).max;
+    }
+
+    function inRedemptionSet(address vault) external view returns (bool) {
+        return _rateIndex.inSet(vault);
+    }
+
+    function inBucketSet(address vault) external view returns (bool) {
+        return _rateIndex.inSet(vault);
+    }
+
+    function bucketIndexOf(address vault) external view returns (uint256) {
+        return _rateIndex.bandOf(vault);
+    }
+
+    function redemptionBucketIndexOf(address vault) external view returns (uint256) {
+        return _rateIndex.bandOf(vault);
+    }
+
+    function redemptionBucketAum(uint256 index) external view returns (uint256) {
+        return _rateIndex.liveBandAum(index);
     }
 
     /// @inheritdoc IAvoidanceRateSource
     /// @dev Stored read — NEVER reverts (Cdp's seam hard-reverts on a reverting
     ///      source; a view over stored state is the safe shape, HP-35b).
-    function avoidanceRate() external view returns (uint256) {
+    function avoidanceRate() external view override(ICuratorRegistry, IAvoidanceRateSource) returns (uint256) {
         return _lastAvoidanceRate;
     }
 
-    /// @notice Permissionless refresh of a vault's settled bucket assignment —
-    ///         reconciles the membership set with the live `bucketOf` after
-    ///         time-decay of trailing payments (which no transaction triggers
-    ///         on its own). Cheap; safe to crank before a redemption walk.
-    function pokeRank(address vault) external {
-        if (!isListed[vault]) revert NotListedError(vault);
-        rankDirty[vault] = false;
-        _recomputeBucket(vault);
+    /// @notice Last authoritative O=1 ordinary rate. B=1 expiry is evaluated
+    ///         from the ledger grace boundary; measured K=1 changes only when
+    ///         begin/continue publishes a complete refresh. Partial pages never leak.
+    /// @dev Publication timing remains available from RateIndex.publishedRateState.
+    function ordinaryRate(address vault) public view returns (uint256) {
+        return _rateIndex.ordinaryRate(vault);
     }
 
-    // =================================================================
-    // Slash (redemption-engine only)
-    // =================================================================
+    /// @notice Raw authenticated venue performance telemetry before O=1 capping.
+    function rawVenueRate(address vault) external view returns (uint256) {
+        return _rateIndex.rawVenueRate(vault);
+    }
+
+    /// @notice Rate used by redemption rank and the ordinary bridge floor.
+    /// @dev An active phi override supersedes ordinary observed performance;
+    ///      the curator's declaration remains a separate obligation/cap input.
+    function effectiveRate(address vault) public view returns (uint256 rate) {
+        rate = CuratorPhiStorage.layout().phiRankRate[vault];
+        if (rate == 0) rate = _rateIndex.ordinaryRate(vault);
+        if (rate == 0 && _phiVault[vault] && !_rateIndex.bootstrapRecorded(vault)) rate = _lastAvoidanceRate;
+    }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev HP-8: `slashed = min(failedAmount, bond/10)`; the CDT is
-    ///      transferred to the RevenueDistributor and recorded under the
-    ///      configured `servedAssetDenom`; the reputation clock resets. The
-    ///      below-market AND failure conjunction is established by the engine's
-    ///      ascending bucket walk (design memo decision #2), not adjudicated
-    ///      here.
-    ///
-    ///      ATTRIBUTION KEY (was the bug): this used to hard-key revenue under
-    ///      `bytes32("CDT")`. Under collect-on-repay that key is UNDELIVERABLE —
-    ///      CDT can never be onboarded as its own collateral, so the tranche
-    ///      legs fail `Transmuter._requireValidCollateralAsset`, the disco leg
-    ///      reverts `NoClaimantsForAsset`, and everything past the founder skim
-    ///      parks PERMANENTLY in the distributor's held* ledgers. We now key on
-    ///      the explicitly-configured SERVED-asset denom. A vault-derived key
-    ///      (e.g. `vault.asset()`) would be wrong: per G9
-    ///      (vaults/CuratorVault.sol:42-44) a vault's deposit asset can differ
-    ///      from the served asset, and no address→denom reverse lookup exists.
-    ///      If `servedAssetDenom` is unset (bytes32(0)) the slash still proceeds
-    ///      but SKIPS `recordRevenue` and emits `SlashRevenueUnattributed`
-    ///      (attributing under a zero key would be silent misfiling).
-    ///      DEPLOY WIRING: the registry must be allowlisted via
-    ///      `RevenueDistributor.setRevenueSource(this, true)` or `recordRevenue`
-    ///      reverts `NotAuthorized`.
-    function slash(address vault, uint256 failedAmount)
+    function recordPhiBreach(address vault)
         external
         onlyRedemptionEngine
         nonReentrant
-        returns (uint256 slashed)
+        returns (bool tripped, uint256 paid, uint256 charge)
     {
-        uint256 bond = bondOf[vault];
-        uint256 cap = bond / SLASH_DIVISOR;
-        slashed = failedAmount > cap ? cap : failedAmount;
+        if (!isListed[vault]) revert NotListedError(vault);
+        if (!_phiVault[vault]) return (false, 0, 0);
 
-        if (slashed > 0) {
-            bondOf[vault] = bond - slashed;
-            totalBonded -= slashed;
-            cdt.safeTransfer(revenueDistributor, slashed);
-            bytes32 denom = servedAssetDenom;
-            if (denom != bytes32(0)) {
-                IRevDistRevenueRouter(revenueDistributor).recordRevenue(denom, slashed);
-            } else {
-                // Denom unset: attributing under a zero key is silent misfiling,
-                // so SKIP recordRevenue — but NEVER revert (slashing liveness is
-                // sacred). The CDT already sits at the distributor unattributed;
-                // the event surfaces it, and setting the denom + a permissionless
-                // flush recovers it.
-                emit SlashRevenueUnattributed(vault, slashed);
-            }
+        // A matured owner-noticed raise is active before this incident takes
+        // its snapshots. The allowance split remains anchored at `validAt`.
+        // P=1: a failed redemption after the original fixed window first
+        // releases any non-sticky rank override. The same actual failure may
+        // then open and charge a new incident; elapsed time alone never does.
+        _checkpointRatePolicy(vault);
+
+        uint256 current = _rateIndex.ordinaryRate(vault);
+        uint256 avoidanceSnapshot = _lastAvoidanceRate;
+        uint256 declarationFloor = declaredRate[vault];
+        if (avoidanceSnapshot > declarationFloor) declarationFloor = avoidanceSnapshot;
+        address escrow = _requireCanonicalBondEscrow(vault);
+        bytes memory result = _delegate(
+            address(_curatorPhiFacet),
+            abi.encodeCall(
+                CuratorPhiFacet.trip,
+                (vault, current, avoidanceSnapshot, declarationFloor, trackedAum[vault], escrow, revenueDistributor)
+            )
+        );
+        (tripped, paid, charge) = abi.decode(result, (bool, uint256, uint256));
+        if (!tripped) return (false, 0, 0);
+
+        // H=2-fixed never turns a curator's independent upward declaration
+        // into a decrease. The phi obligation/rank may ratchet while the
+        // declaration remains above it.
+        if (declarationFloor > declaredRate[vault]) {
+            declaredRate[vault] = declarationFloor;
+            lastDeclareTime[vault] = uint64(block.timestamp);
         }
+        _syncRateIndex(vault, _primaryCarryLedger(vault));
+        emit RateDeclared(vault, declaredRate[vault]);
+    }
 
-        // Reset the reputation clock (HP-29: any slash resets the ramp).
-        lastRampReset[vault] = uint64(block.timestamp);
+    /// @notice Permissionlessly apply the default lazy return from an expired
+    ///         phi rank override. Only the rank override is released; every
+    ///         incident liability and coverage requirement remains live.
+    function checkpointPhi(address vault) external returns (bool released) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        released = _checkpointPhi(vault);
+    }
 
-        // A redemption-incident slash is a forfeiture SIGNAL: forfeit the
-        // curator's unvested RiskManager points (L2). A redemption failure is
-        // misconduct, not a measured principal loss, so the L3 loss score is
-        // fed lossRatio 0 (pure forfeiture, per PointsSystem's slash-signal
-        // contract). Best-effort: the points hook must never brick a slash.
-        _reportLossToPoints(vault, 0);
+    /// @notice Let the active curator opt into or out of sticky phi ranking.
+    ///         Turning sticky mode off also performs the eligible lazy expiry.
+    function setPhiSticky(address vault, bool sticky) external returns (bool released) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        if (!_phiVault[vault]) revert InvalidBondEscrow(vault);
+        address active;
+        try IVaultCurator(vault).curator() returns (address curator_) {
+            active = curator_;
+        } catch {
+            revert NotActiveCurator(msg.sender, vault, address(0));
+        }
+        if (msg.sender != active || active == address(0)) {
+            revert NotActiveCurator(msg.sender, vault, active);
+        }
+        released = abi.decode(
+            _delegate(address(_curatorPhiFacet), abi.encodeCall(CuratorPhiFacet.setStickyMode, (vault, sticky))), (bool)
+        );
+        if (released) _syncRateIndex(vault, _primaryCarryLedger(vault));
+    }
 
-        _assertVaultBounds(vault);
-        emit Slashed(vault, failedAmount, slashed, bondOf[vault]);
-        _checkInvariants();
+    function phiSticky(address vault) external view returns (bool) {
+        return CuratorPhiStorage.layout().stickyPhiRank[vault];
+    }
+
+    function _checkpointPhi(address vault) internal returns (bool released) {
+        if (!_phiVault[vault]) return false;
+        released = abi.decode(
+            _delegate(address(_curatorPhiFacet), abi.encodeCall(CuratorPhiFacet.checkpoint, (vault))), (bool)
+        );
+        if (released) _syncRateIndex(vault, _primaryCarryLedger(vault));
+    }
+
+    function _checkpointRatePolicy(address vault) internal returns (bool) {
+        _checkpointAprAllowance(vault);
+        return _checkpointPhi(vault);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function repayPhi(address vault, uint256 amount) external nonReentrant returns (uint256 paid, uint256 remaining) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        if (!_phiVault[vault]) revert InvalidBondEscrow(vault);
+        address escrow = _requireCanonicalBondEscrow(vault);
+        return abi.decode(
+            _delegate(
+                address(_curatorPhiFacet),
+                abi.encodeCall(CuratorPhiFacet.repay, (vault, amount, escrow, revenueDistributor))
+            ),
+            (uint256, uint256)
+        );
+    }
+
+    function phiRankRate(address vault) external view returns (uint256) {
+        return CuratorPhiStorage.layout().phiRankRate[vault];
+    }
+
+    function phiLockUntil(address vault) external view returns (uint64) {
+        return CuratorPhiStorage.layout().phiLockUntil[vault];
+    }
+
+    function owedPhi(address vault) external view returns (uint256) {
+        return CuratorPhiStorage.layout().owedPhi[vault];
+    }
+
+    function declarationVersion(address vault) external view returns (uint256) {
+        return CuratorPhiStorage.layout().declarationVersion[vault];
+    }
+
+    /// @notice Compatibility alias for the bounded rate/maturity checkpoint.
+    function pokeRank(address vault) external {
+        if (!isListed[vault]) revert NotListedError(vault);
+        _checkpointRatePolicy(vault);
+        rankDirty[vault] = false;
+        _syncCurrentRateIndex(vault);
+    }
+
+    /// @notice Begin a permissionless frozen-upper-bound observed-rate refresh.
+    /// @dev Membership is synchronized only from the satellite's stable
+    ///      `ordinaryRate`: an unfinished page cannot leak a partial numerator.
+    function beginRateRefresh(address vault) external returns (bool finalized) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        // Freeze the refresh cap only after any matured noticed raise becomes
+        // active. A later raise cannot rewrite an in-flight refresh's cap.
+        _checkpointRatePolicy(vault);
+        address ledger = _primaryCarryLedger(vault);
+        (bool done, uint256 next, uint256 selected) = abi.decode(
+            _delegate(
+                address(_rateFacet),
+                abi.encodeCall(
+                    CuratorRegistryRateFacet.begin,
+                    (
+                        address(_rateIndex),
+                        vault,
+                        ledger,
+                        _effectiveObligationRate(vault),
+                        CuratorPhiStorage.layout().phiRankRate[vault],
+                        redemptionExposure[vault]
+                    )
+                )
+            ),
+            (bool, uint256, uint256)
+        );
+        finalized = done;
+        _acceptAvoidance(next, selected);
+    }
+
+    /// @notice Consume one bounded page of at most 32 authenticated receipt lots.
+    function continueRateRefresh(address vault, uint256 limit) external returns (bool finalized, uint256 nextCursor) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        // A notice can mature between pages. Materialize its APR policy while
+        // leaving the satellite's in-flight obligation cap frozen; the next
+        // beginRateRefresh snapshots the newly active declaration.
+        _checkpointRatePolicy(vault);
+        address ledger = _primaryCarryLedger(vault);
+        uint256 next;
+        uint256 selected;
+        (finalized, nextCursor, next, selected) = abi.decode(
+            _delegate(
+                address(_rateFacet),
+                abi.encodeCall(
+                    CuratorRegistryRateFacet.step,
+                    (
+                        address(_rateIndex),
+                        vault,
+                        ledger,
+                        limit,
+                        CuratorPhiStorage.layout().phiRankRate[vault],
+                        redemptionExposure[vault]
+                    )
+                )
+            ),
+            (bool, uint256, uint256, uint256)
+        );
+        _acceptAvoidance(next, selected);
+    }
+
+    /// @notice Scan-free candidate checkpoint used by redemption before service.
+    /// @dev It lazily releases phi, reads the last atomically published ordinary
+    ///      authority (including B=1 grace expiry), refreshes maturity and
+    ///      reindexes the candidate. It does not advance measured K=1 windows.
+    ///      Receipt scans remain exclusively in the permissionless begin/continue
+    ///      wrappers; their completed publication is what applies measured K=1
+    ///      decay, and an open refresh cannot impose work on a lender exit.
+    ///      A changed band is handled by the engine's swap-pop-safe retry.
+    function checkpointVaultRate(address vault, uint256) external returns (bool finalized, uint256 nextCursor) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        bool released = _checkpointRatePolicy(vault);
+        rankDirty[vault] = false;
+        if (!released) _syncCurrentRateIndex(vault);
+        return (true, 0);
+    }
+
+    function checkpointAprAllowance(address vault) external returns (uint256) {
+        if (!isListed[vault]) revert NotListedError(vault);
+        _checkpointAprAllowance(vault);
+        return accruedAprAllowance[vault];
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    /// @dev Settlement checkpoints first, then consumes the full protocol leg
+    ///      when that gain is recognized. A later liquidity shortfall becomes
+    ///      `owedProtocol`; it must not leave the same allowance spendable
+    ///      again. The carried division remainder is intentionally untouched.
+    function consumeAprAllowance(address vault, uint256 amount) external returns (uint256 remaining) {
+        if (msg.sender != vault || !isListed[vault]) revert NotVault(msg.sender, vault);
+        if (amount == 0) revert ZeroAmount();
+        uint256 available = accruedAprAllowance[vault];
+        if (amount > available) revert InsufficientAprAllowance(available, amount);
+        remaining = available - amount;
+        accruedAprAllowance[vault] = remaining;
+        emit AprAllowanceConsumed(vault, amount, remaining);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function aprAllowance(address vault) external view returns (uint256 allowance) {
+        (allowance,) = _previewAprAllowance(vault, uint64(block.timestamp));
     }
 
     /// @inheritdoc ICuratorRegistry
     /// @dev The S3 allocation-loss bridge (owner ruling 2026-08-26): the
     ///      listed vault reports a realized settle-loss and its bond is slashed
     ///      PRO-RATA to `lossRatioWad`, so bonded capital bleeds on allocation
-    ///      losses exactly as own-share capital does — the precondition that
-    ///      lets the bond count toward curator skin. Slashed CDT follows the
-    ///      same RevenueDistributor path as `slash`; the reputation clock
+    ///      losses as an independent backstop. Permissionless bond is excluded
+    ///      from curator skin until its economic owner can be attributed.
+    ///      Slashed CDT follows the
+    ///      the RevenueDistributor path; the reputation clock
     ///      resets. Does NOT itself call `points.reportCuratorLoss`: the vault
     ///      reports its own curator's loss in the same tx (auth as a listed
     ///      vault), so re-reporting here would double-forfeit.
-    function slashOnLoss(address vault, uint256 lossRatioWad)
+    function slashOnLoss(address vault, uint256 lossRatioWad) external nonReentrant returns (uint256 slashed) {
+        if (msg.sender != vault) revert NotVault(msg.sender, vault);
+        if (!isListed[vault]) revert NotListedError(vault);
+
+        uint256 bond = bondOf[vault];
+        uint256 ratio =
+            lossRatioWad > MembraneConstants.DECIMAL_FRACTIONAL ? MembraneConstants.DECIMAL_FRACTIONAL : lossRatioWad;
+        slashed = MembraneMath.mulRatio(bond, ratio, MembraneConstants.DECIMAL_FRACTIONAL);
+
+        _applyAllocationLossSlash(vault, lossRatioWad, slashed, bond);
+    }
+
+    /// @inheritdoc ICuratorRegistry
+    function slashAmountOnLoss(address vault, uint256 amount, uint256 lossRatioWad)
         external
         nonReentrant
         returns (uint256 slashed)
@@ -893,11 +1241,11 @@ contract CuratorRegistry is
         if (!isListed[vault]) revert NotListedError(vault);
 
         uint256 bond = bondOf[vault];
-        uint256 ratio = lossRatioWad > MembraneConstants.DECIMAL_FRACTIONAL
-            ? MembraneConstants.DECIMAL_FRACTIONAL
-            : lossRatioWad;
-        slashed = MembraneMath.mulRatio(bond, ratio, MembraneConstants.DECIMAL_FRACTIONAL);
+        slashed = amount < bond ? amount : bond;
+        _applyAllocationLossSlash(vault, lossRatioWad, slashed, bond);
+    }
 
+    function _applyAllocationLossSlash(address vault, uint256 lossRatioWad, uint256 slashed, uint256 bond) private {
         if (slashed > 0) {
             bondOf[vault] = bond - slashed;
             totalBonded -= slashed;
@@ -918,7 +1266,7 @@ contract CuratorRegistry is
         _checkInvariants();
     }
 
-    /// @dev Best-effort points loss report shared by the slash paths. Resolves
+    /// @dev Best-effort points loss report used by the redemption-incident slash. Resolves
     ///      the vault's curator (defensive probe) and calls
     ///      `points.reportCuratorLoss`; never reverts the slash on failure.
     function _reportLossToPoints(address vault, uint256 lossRatioWad) internal {
@@ -928,10 +1276,16 @@ contract CuratorRegistry is
         // extcodesize check, which would revert the slash itself. Same
         // defensive pattern as `_isRedemptionExposed`.
         if (vault.code.length == 0) return;
-        try IVaultCurator(vault).curator() returns (address c) {
+        try IVaultCurator(vault).curator{gas: CURATOR_PROBE_GAS}() returns (address c) {
             if (c != address(0)) {
-                try IPointsLossReport(ps).reportCuratorLoss(c, lossRatioWad) {} catch {}
+                try IPointsLossReport(ps).reportCuratorLoss{gas: POINTS_REPORT_GAS}(c, lossRatioWad) {} catch {}
             }
+            try IVaultCurator(vault).curatorAffiliate{gas: CURATOR_PROBE_GAS}() returns (address affiliate) {
+                if (affiliate != address(0) && affiliate != c) {
+                    try IPointsLossReport(ps).reportCuratorLoss{gas: POINTS_REPORT_GAS}(affiliate, lossRatioWad) {}
+                        catch {}
+                }
+            } catch {}
         } catch {}
     }
 
@@ -939,146 +1293,154 @@ contract CuratorRegistry is
     // Views
     // =================================================================
 
-    /// @notice Live trailing-payment total over the ring buffer window.
-    function trailingPayments(address vault) external view returns (uint256) {
-        return _trailingPayments(vault);
-    }
-
     function allVaultsLength() external view returns (uint256) {
         return allVaults.length;
     }
 
+    function rateIndex() external view returns (address) {
+        return address(_rateIndex);
+    }
+
+    /// @notice Atomically publish a listed vault's authoritative live
+    ///         Transmuter exposure. Only the set-once canonical Transmuter may
+    ///         write it; exact AUM mutations never enter this path.
+    function syncRedemptionExposure(address vault, uint256 next) external onlyTransmuter {
+        if (!isListed[vault]) revert NotListedError(vault);
+        uint256 previous = redemptionExposure[vault];
+        IPrimaryCuratorCarryView primaryFactory = IPrimaryCuratorCarryView(vaultFactory);
+        bool primary = primaryFactory.isCuratorVault(vault);
+        address ledger;
+        if (primary) {
+            ledger = primaryFactory.carryLedgerOf(vault);
+            if (ledger == address(0)) revert MissingCuratorCarryLedger(vault);
+        }
+        (uint256 avoidance, uint256 selected) = abi.decode(
+            _delegate(
+                address(_rateFacet),
+                abi.encodeCall(
+                    CuratorRegistryRateFacet.syncExposure,
+                    (
+                        address(_rateIndex),
+                        vault,
+                        ledger,
+                        previous,
+                        next,
+                        _lastAvoidanceRate,
+                        CuratorPhiStorage.layout().phiRankRate[vault],
+                        primary,
+                        redemptionExposed[vault]
+                    )
+                )
+            ),
+            (uint256, uint256)
+        );
+        _acceptAvoidance(avoidance, selected);
+        redemptionExposure[vault] = next;
+        emit RedemptionExposureSynced(vault, previous, next);
+    }
+
     function _writeTrackedAum(address vault, uint256 next) internal {
-        if (redemptionExposed[vault]) {
-            _totalExposedAum = _totalExposedAum - trackedAum[vault] + next;
-        }
         trackedAum[vault] = next;
-        _recomputeBucket(vault);
-    }
-
-    // =================================================================
-    // Internals — ring buffer
-    // =================================================================
-
-    function _trailingPayments(address vault) internal view returns (uint256 sum) {
-        uint256 day = block.timestamp / SLOT_DURATION_S;
-        uint256 minDay = day + 1 >= PAYMENT_SLOTS ? day + 1 - PAYMENT_SLOTS : 0;
-        uint64[PAYMENT_SLOTS] storage days_ = _slotDay[vault];
-        uint256[PAYMENT_SLOTS] storage amts = _slotAmount[vault];
-        for (uint256 i = 0; i < PAYMENT_SLOTS; i++) {
-            uint256 d = days_[i];
-            if (d >= minDay && d <= day) {
-                sum += amts[i];
-            }
-        }
-    }
-
-    // =================================================================
-    // Internals — bucket membership
-    // =================================================================
-
-    function _recomputeBucket(address vault) internal {
         rankDirty[vault] = false;
-        uint256 target = bucketOf(vault);
-        if (!inBucketSet[vault]) {
-            _bucketAdd(target, vault);
-            bucketIndexOf[vault] = target;
-            inBucketSet[vault] = true;
-            emit BucketChanged(vault, target, target);
-            _refreshAvoidanceRate();
-            return;
-        }
-        uint256 previous = bucketIndexOf[vault];
-        if (previous == target) {
-            // Membership unchanged, but the underlying realized rate / AUM may
-            // have moved within the same bucket — refresh so the AUM-weighted
-            // rate tracks (e.g. a payment or allocation that keeps the vault in its bucket).
-            _refreshAvoidanceRate();
-            return;
-        }
-        _bucketRemove(previous, vault);
-        _bucketAdd(target, vault);
-        bucketIndexOf[vault] = target;
-        emit BucketChanged(vault, previous, target);
-        _refreshAvoidanceRate();
     }
 
-    function _bucketAdd(uint256 index, address vault) internal {
-        _bucketList[index].push(vault);
-        _bucketPos[index][vault] = _bucketList[index].length; // 1-indexed
-        // Hint maintenance (O(1)): a fresh member can only LOWER the minimum.
-        if (index < _minNonEmptyBucket) _minNonEmptyBucket = index;
-        if (index > _maxSeenBucket) _maxSeenBucket = index;
+    // =================================================================
+    // Internals — immutable rate satellite
+    // =================================================================
+
+    function _primaryCarryLedger(address vault) internal view returns (address ledger) {
+        IPrimaryCuratorCarryView primaryFactory = IPrimaryCuratorCarryView(vaultFactory);
+        if (!primaryFactory.isCuratorVault(vault)) revert NotPrimaryCuratorVault(vault);
+        ledger = primaryFactory.carryLedgerOf(vault);
+        if (ledger == address(0)) revert MissingCuratorCarryLedger(vault);
     }
 
-    function _bucketRemove(uint256 index, address vault) internal {
-        uint256 pos = _bucketPos[index][vault];
-        if (pos == 0) return;
-        uint256 lastPos = _bucketList[index].length;
-        if (pos != lastPos) {
-            address last = _bucketList[index][lastPos - 1];
-            _bucketList[index][pos - 1] = last;
-            _bucketPos[index][last] = pos;
-        }
-        _bucketList[index].pop();
-        delete _bucketPos[index][vault];
-        // If the current MINIMUM bucket just emptied, advance the hint by a
-        // forward scan bounded by `_maxSeenBucket` (never all buckets; in
-        // practice bucket indices are small annualized-rate fractions).
-        if (index == _minNonEmptyBucket && _bucketList[index].length == 0) {
-            _minNonEmptyBucket = _findMinNonEmpty(index + 1);
+    function _syncRateIndex(address vault, address ledger) internal {
+        _syncRateIndex(vault, ledger, redemptionExposure[vault]);
+    }
+
+    function _syncCurrentRateIndex(address vault) internal {
+        if (_phiVault[vault]) {
+            _syncRateIndex(vault, _primaryCarryLedger(vault));
+        } else {
+            _rateIndex.syncVault(vault, redemptionExposure[vault], 0, 0);
         }
     }
 
-    /// @dev Forward scan for the lowest non-empty bucket at or above `from`,
-    ///      bounded by the highest index ever populated. Returns NO_BUCKET when
-    ///      none remain.
-    function _findMinNonEmpty(uint256 from) internal view returns (uint256) {
-        uint256 hi = _maxSeenBucket;
-        for (uint256 i = from; i <= hi; i++) {
-            if (_bucketList[i].length != 0) return i;
-        }
-        return NO_BUCKET;
+    function _syncRateIndex(address vault, address ledger, uint256 expectedLive) internal {
+        (uint256 next, uint256 selected) = abi.decode(
+            _delegate(
+                address(_rateFacet),
+                abi.encodeCall(
+                    CuratorRegistryRateFacet.sync,
+                    (address(_rateIndex), vault, ledger, expectedLive, CuratorPhiStorage.layout().phiRankRate[vault])
+                )
+            ),
+            (uint256, uint256)
+        );
+        _acceptAvoidance(next, selected);
     }
 
-    /// @dev Recompute the avoidance rate (HP-35b): the AUM-weighted realized
-    ///      rate of the redemption-EXPOSED members of the LOWEST non-empty
-    ///      bucket. Reads exactly one bucket's (bounded) member list. Dust is
-    ///      auto-handled by AUM-weighting; CDT-denominated members are skipped.
-    ///      HOLD-LAST when that discovery set carries no AUM (leaves
-    ///      `_lastAvoidanceRate` untouched — genesis seed persists at launch).
-    function _refreshAvoidanceRate() internal {
-        uint256 lo = _minNonEmptyBucket;
-        if (lo == NO_BUCKET) return; // no bucket populated ⇒ hold-last
-        uint256 hi = _maxSeenBucket;
-
-        // De-minimis floor (G4): a discovery member must hold >= 3% of total
-        // redemption-exposed AUM, so a dust vault cannot set the borrower rate.
-        // A bucket whose only members are dust is passed over to the next bucket
-        // with a qualifying member — the LOWEST MEANINGFUL bucket wins.
-        uint256 minAum = (_totalExposedAum * MIN_AUM_DISCOVERY_BPS) / 10_000;
-
-        for (uint256 b = lo; b <= hi; b++) {
-            address[] storage members = _bucketList[b];
-            uint256 n = members.length;
-            uint256 weightedNumerator; // Σ realizedRate_i × aum_i
-            uint256 totalAum; // Σ aum_i (exposed, ≥ minAum)
-            for (uint256 i = 0; i < n; i++) {
-                address v = members[i];
-                if (!redemptionExposed[v]) continue; // HP-35: CDT vaults excluded
-                uint256 aum = trackedAum[v];
-                if (aum == 0 || aum < minAum) continue; // zero + dust skipped
-                // realizedRate_i × aum_i == annualized trailing CDT payment,
-                // bounded by real token amounts ⇒ no practical overflow.
-                weightedNumerator += realizedRate(v) * aum;
-                totalAum += aum;
-            }
-            if (totalAum > 0) {
-                _lastAvoidanceRate = weightedNumerator / totalAum;
-                return; // lowest bucket with a qualifying member wins
-            }
+    function _acceptAvoidance(uint256 next, uint256 selected) internal {
+        if (selected != 0) {
+            _lastAvoidanceRate = next;
+            avoidanceRateDiscovered = true; // Q58-B (stored read, never reverts)
         }
-        // No bucket has a qualifying member ⇒ hold-last.
+    }
+
+    function _effectiveObligationRate(address vault) internal view returns (uint256 cap) {
+        cap = declaredRate[vault];
+        uint256 phi = CuratorPhiStorage.layout().phiRankRate[vault];
+        if (phi > cap) cap = phi;
+    }
+
+    function _checkpointAprAllowance(address vault) internal returns (bool activated) {
+        uint64 now64 = uint64(block.timestamp);
+        (uint256 allowance, uint256 remainder) = _previewAprAllowance(vault, now64);
+        lastAllowanceCheckpoint[vault] = now64;
+        accruedAprAllowance[vault] = allowance;
+        aprAllowanceRemainder[vault] = remainder;
+
+        CuratorPhiStorage.Layout storage state = CuratorPhiStorage.layout();
+        uint64 validAt = state.pendingDeclaredRateValidAt[vault];
+        if (validAt == 0 || now64 < validAt) return false;
+        uint256 nextRate = state.pendingDeclaredRate[vault];
+        state.pendingDeclaredRate[vault] = 0;
+        state.pendingDeclaredRateValidAt[vault] = 0;
+        // Pending is written only for nextRate > active. Every later active
+        // increase either consumes it here or phi-reconciles it against the
+        // resulting declaration floor, so a matured pending rate is strictly
+        // greater than the active rate by construction.
+        declaredRate[vault] = nextRate;
+        // The economic transition occurred at the promised boundary even if a
+        // permissionless caller materializes it later.
+        lastDeclareTime[vault] = validAt;
+        emit RateDeclared(vault, nextRate);
+        return true;
+    }
+
+    function _previewAprAllowance(address vault, uint64 now64)
+        internal
+        view
+        returns (uint256 allowance, uint256 remainder)
+    {
+        CuratorPhiStorage.Layout storage state = CuratorPhiStorage.layout();
+        uint64 last = lastAllowanceCheckpoint[vault];
+        return _curatorPhiFacet.previewAprAllowance(
+            accruedAprAllowance[vault],
+            aprAllowanceRemainder[vault],
+            declaredRate[vault],
+            state.pendingDeclaredRate[vault],
+            trackedAum[vault],
+            last,
+            state.pendingDeclaredRateValidAt[vault],
+            now64
+        );
+    }
+
+    function _activatePendingRate(address vault) internal returns (bool) {
+        uint64 validAt = CuratorPhiStorage.layout().pendingDeclaredRateValidAt[vault];
+        return validAt != 0 && block.timestamp >= validAt && _checkpointAprAllowance(vault);
     }
 
     /// @dev Redemption-exposure probe (HP-35). A CuratorVault answers `asset()`;
@@ -1098,6 +1460,43 @@ contract CuratorRegistry is
         } catch {
             return true; // unreadable asset() ⇒ default exposed
         }
+    }
+
+    function _requireCanonicalBondEscrow(address vault) private view returns (address escrow) {
+        address paired = _strictAddress(transmuter, abi.encodeCall(ITransmuterPairedAssetView.pairedAsset, ()));
+        if (paired == address(0) || IVaultAsset(vault).asset() != paired) revert InvalidBondEscrow(vault);
+
+        escrow = curatorBondEscrow(vault);
+        if (
+            escrow.code.length == 0 || _strictAddress(escrow, abi.encodeCall(ICuratorBondEscrow.vault, ())) != vault
+                || _strictAddress(escrow, abi.encodeCall(ICuratorBondEscrow.registry, ())) != address(this)
+                || _strictAddress(escrow, abi.encodeCall(ICuratorBondEscrow.pairedAsset, ())) != paired
+        ) revert InvalidBondEscrow(vault);
+        pairedBondOf(vault);
+    }
+
+    function _strictAddress(address target, bytes memory callData) private view returns (address value) {
+        if (target.code.length == 0) revert BondEscrowReadFailed();
+        (bool ok, bytes memory ret) = target.staticcall{gas: BOND_VIEW_GAS}(callData);
+        if (!ok || ret.length != 32) revert BondEscrowReadFailed();
+        value = abi.decode(ret, (address));
+    }
+
+    function _strictUint(address target, bytes memory callData) private view returns (uint256 value) {
+        if (target.code.length == 0) revert BondEscrowReadFailed();
+        (bool ok, bytes memory ret) = target.staticcall{gas: BOND_VIEW_GAS}(callData);
+        if (!ok || ret.length != 32) revert BondEscrowReadFailed();
+        value = abi.decode(ret, (uint256));
+    }
+
+    function _delegate(address target, bytes memory callData) private returns (bytes memory result) {
+        (bool ok, bytes memory returned) = target.delegatecall(callData);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(returned, 32), mload(returned))
+            }
+        }
+        return returned;
     }
 
     // =================================================================

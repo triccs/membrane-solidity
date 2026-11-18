@@ -1,0 +1,93 @@
+id	status	mutation
+getter_constant_zero	KILLED	derived getter is constant zero
+getter_off_by_one	KILLED	derived getter adds one to nonzero supply
+getter_uses_total_physical	KILLED	derived getter substitutes donated physical venue shares
+reintroduced_stored_getter	KILLED	post-state reintroduces the removed authenticated-share word
+total_assets_uses_physical	KILLED	totalAssets counts donated physical shares
+deposit_mint_omitted	KILLED	deposit omits outer mint
+deposit_mint_duplicated	KILLED	deposit mints twice
+deposit_mint_wrong_amount	KILLED	deposit mints terminal assets
+deposit_mint_wrong_recipient	KILLED	deposit mints to child
+removed_slot_5_deposit_sstore	KILLED	deposit reintroduces a write to the removed mirror slot
+deposit_announce_before_commits	KILLED	deposit announces before rights commit
+deposit_backing_guard_removed	KILLED	deposit accepts callback-created active-share deficit
+deposit_inner_growth_guard_removed	KILLED	deposit accepts zero venue shares
+request_burn_omitted	KILLED	request omits outer burn
+request_burn_duplicated	KILLED	request burns twice
+request_burn_wrong_amount	KILLED	request burns one fewer share
+request_burn_wrong_recipient	KILLED	request burns child balance
+removed_slot_5_request_sstore	KILLED	request reintroduces a write to the removed mirror slot
+request_retired_delta_guard_removed	KILLED	request accepts short venue-share retirement
+request_backing_guard_removed	KILLED	request accepts active-share deficit
+request_child_terminal_guard_removed	KILLED	request permits child terminal balance mutation
+request_child_intermediate_guard_removed	KILLED	request permits child intermediate balance mutation
+request_controller_terminal_guard_removed	KILLED	request permits controller terminal balance mutation
+request_controller_intermediate_guard_removed	KILLED	request permits controller intermediate balance mutation
+request_replay_guard_removed	KILLED	request reuses a native request id
+request_opening_guard_removed	KILLED	request accepts terminal or zero-remaining native work
+request_epoch_not_incremented	KILLED	request leaves epoch unchanged
+request_epoch_persisted_wrong_value	KILLED	request derives the right key epoch but persists a different epoch
+request_external_key_omits_epoch	KILLED	request provenance key omits epoch
+request_wrong_beneficiary	KILLED	ledger assigns pending right to venue
+request_wrong_retired_units	KILLED	ledger records remaining claim instead of retired shares
+request_wrong_reserved_basis	KILLED	ledger records retired shares as basis
+request_wrong_external_key	KILLED	ledger loses request provenance key
+request_immediate_receipt_nonzero	KILLED	ledger invents immediate terminal receipt
+request_ticket_open_after_burn	KILLED	request opens ledger after committed-rights retirement
+request_replay_not_committed	KILLED	request does not persist native request consumption
+request_active_ticket_wrong	KILLED	request stores zero active ticket
+request_active_key_wrong	KILLED	request stores zero active key
+request_active_id_wrong	KILLED	request stores zero native id
+request_active_remaining_wrong	KILLED	request stores retired shares as remaining
+request_announce_before_rights	KILLED	request announces before rights retirement
+request_announce_before_state	KILLED	request announces before replay and active state commits
+claim_before_state_guard_removed	KILLED	claim ignores native prestate drift
+claim_terminal_relation_removed	KILLED	claim accepts contradictory finality
+claim_remaining_increase_guard_removed	KILLED	claim accepts increased remaining work
+claim_objective_guard_removed	KILLED	claim accepts no objective progress
+claim_share_guard_removed	KILLED	claim permits active venue-share mutation
+claim_child_direction_removed	KILLED	claim permits child intermediate decrease
+claim_receipt_uses_total_child	KILLED	claim attributes preexisting donation as receipt
+claim_controller_intermediate_guard_removed	KILLED	claim permits direct controller intermediate payment
+claim_child_terminal_guard_removed	KILLED	claim permits child terminal mutation
+claim_controller_terminal_guard_removed	KILLED	claim permits controller terminal mutation
+claim_receipt_record_omitted	KILLED	claim omits durable intermediate receipt
+claim_outstanding_not_increased	KILLED	claim omits outstanding intermediate custody
+claim_progress_not_advanced	KILLED	claim leaves progress index stale
+claim_remaining_not_updated	KILLED	claim leaves active remaining stale
+claim_early_settlement	KILLED	claim settles at terminal despite outstanding intermediate
+claim_announce_before_commits	KILLED	claim announces before ledger and active-state updates
+claim_announce_after_ledger_before_local_state	KILLED	claim announces after ledger receipt but before outstanding, progress, and remaining commits
+claim_zero_receipt_announce_before_settle	KILLED	terminal zero-receipt claim announces before ledger settlement and active clear
+convert_all_units_guard_removed	KILLED	conversion permits partial outstanding conversion
+convert_binding_guard_removed	KILLED	conversion ignores converter asset rebinding
+convert_native_pre_guard_removed	KILLED	conversion ignores native state before converter call
+convert_allowance_guard_removed	KILLED	conversion accepts lingering converter allowance
+convert_input_decrease_guard_removed	KILLED	conversion accepts short input consumption
+convert_output_direction_removed	KILLED	conversion accepts output decrease
+convert_receipt_uses_total_child	KILLED	conversion attributes preexisting terminal donation
+convert_return_guard_removed	KILLED	conversion trusts mismatched returned output
+convert_share_guard_removed	KILLED	conversion permits active venue-share mutation
+convert_native_post_guard_removed	KILLED	conversion ignores native state after converter call
+convert_ledger_record_omitted	KILLED	conversion omits durable input/output accounting
+convert_ledger_wrong_units	KILLED	conversion records one fewer consumed unit
+convert_ledger_wrong_output	KILLED	conversion records one fewer terminal receipt
+convert_outstanding_not_reduced	KILLED	conversion leaves outstanding custody live
+convert_send_omitted	KILLED	conversion does not deliver terminal receipt
+convert_controller_input_guard_removed	KILLED	conversion permits controller intermediate mutation
+convert_controller_output_guard_removed	KILLED	conversion loses aggregate receiver exactness
+convert_settlement_omitted	KILLED	conversion never settles completed ticket
+convert_announce_before_accounting	KILLED	conversion announces before ledger, delivery, and settlement
+settle_ledger_omitted	KILLED	terminal clear omits durable ledger settlement
+settle_ticket_not_cleared	KILLED	terminal clear leaves ticket active
+settle_key_not_cleared	KILLED	terminal clear leaves provenance key active
+settle_request_not_cleared	KILLED	terminal clear leaves request active
+send_child_decrease_guard_removed	KILLED	delivery accepts child-side surcharge
+send_receiver_increase_guard_removed	KILLED	delivery accepts taxed receiver output
+max_deposit_backing_guard_removed	KILLED	maxDeposit reports capacity despite deficient backing
+max_deposit_runtime_removed	KILLED	maxDeposit ignores runtime mutation
+view_backing_guard_removed	KILLED	authenticated views ignore physical backing below rights
+deposit_runtime_guard_removed	KILLED	deposit loses typed runtime-mutation error
+request_runtime_guard_removed	KILLED	request loses typed runtime-mutation error
+claim_runtime_guard_removed	KILLED	claim loses typed runtime-mutation error
+convert_runtime_guard_removed	KILLED	conversion loses typed runtime-mutation error

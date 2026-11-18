@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRateIndex.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRateIndex.sol	2026-09-21 01:26:12
+@@ -749,7 +749,7 @@
+         }
+ 
+         if (oldAum != 0) {
+-            _liveBandAum[oldBand] -= oldAum;
++            // MUTANT: old live-band AUM is not debited.
+             if (_liveBandAum[oldBand] == 0) {
+                 _liveBandBitmap[oldBand >> 8] &= ~(uint256(1) << (oldBand & 255));
+             }

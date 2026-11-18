@@ -69,6 +69,60 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   after-unstake* gap M6 and *spot-liquidity ranking* H12 are real bugs within that model, not
   objections to the model.)
 
+## LtvDisco LTV slots (Q83 / defect R57 — owner ruling 2026-11-13 "Disco obviously needs to be fixed")
+
+Memo: `docs/Q83-DISCO-LTV-SLOTS-DESIGN.md`. The Rust slot ladder is on-chain: a deposit's `slot` is its
+LTV vote in whole percent, each (asset, slot) is a share pool, the reading is the stake-weighted mean of
+the slots, a slash empties the highest slot first. **Port-plan decision #4 ("slot data lives off-chain")
+is REVERSED** — every older note in this repo that cites it for the Disco slot vector is history.
+The items below are PORT DIVERGENCES from Rust inside that fix. Items marked *(owner decision pending)*
+are built as proposed and are NOT yet ruled; do not cite them as rulings.
+
+- **`queryAverageLTV` does not return the stake-weighted average at once; it glides to it at ≤ 5 pp per
+  14 days, and a new asset's first reading starts at `temp_ltv`.** → PORT-ONLY (N4). Rust has no bound
+  (`query.rs:613-647` is instantaneous; the Rust CDP does not even read it). Without a bound a stake could
+  raise OR cut an asset's LTV in one block. The numbers are the owner-ruled LTV change cap (2026-09-22,
+  "It should be a 5% change cap"), which is built in `Collateral` on `master` and is ABSENT from the
+  `feat/curator-incentives-integration` line, so on this line the Disco reading carries it. Do NOT flag the
+  lag, the `targetAverageLTV` / `queryAverageLTV` pair, or the `Collateral.currentMaxLTV` read inside
+  `LtvDisco._ltvReseat` (it runs only while the reading is unseeded, so there is no read cycle).
+  Inside an asset's 90-day onboarding window the reading is HELD at `temp_ltv` (`checkpointAt` = the
+  window end, a FUTURE timestamp) because Collateral ignores Disco there; do NOT flag the future
+  checkpoint or "stake during onboarding does not move the reading" — without the hold the asset's LTV
+  steps by up to 32 pp in the block the window ends (R70).
+  *(owner decision D-3 pending: keep both glides or one, once the lines are joined.)*
+- **Disco revenue is NOT split with the Rust `calculate_slot_weights` formula.** → Rust weights a SLOT
+  by `1/√(deposits_above + avg_slot)` whatever it holds (`execute.rs:133-204`); 1 MBRN alone in a slot above
+  three 1,000-MBRN slots then takes 31.5 % of the revenue, and one dust slot per empty percent takes 93 %.
+  The port applies the same curve PER TOKEN: `share = (√(above+mbrn) − √above)/√total`. Do NOT flag the
+  different weights as parity drift; DO flag the Rust formula if that contract is ever reused.
+  *(owner decision D-1 pending.)*
+- **A bad-debt auction fill slashes the highest LTV slot first, not every depositor pro-rata.** → This
+  REPLACES the per-asset `deposit_loss_index` (`specs/BAD_DEBT_WATERFALL.md` §2.2 as written before
+  2026-11-13). It is the Rust order (`execute.rs:1789-1807`, SPEC_MAP `DI.inv_bad_debt_slashing_order`),
+  applied at the fill because that is where the port slashes. It also removes the additive-index defect
+  (board task Q4). *(owner decision D-2 pending: slot order vs pro-rata.)*
+- **A slot move takes the WHOLE deposit and keeps its key; `executeLowerLTVMove` is blocked during the
+  asset's auction; a move is refused while the deposit has a pending unstake.** → Rust can split a deposit
+  (new id for the moved part); the port keeps the key stable because wrapper vaults (`DiscoVault`) book by
+  key. Do NOT flag the missing partial move.
+- **`depositOnBehalf(asset, 0, …)` does not revert `InvalidSlot`.** → `Acquisition.submitDeposit` forwards
+  slot 0 (`Acquisition.sol:421`, it has no slot input). Slot 0 on that path means "no LTV opinion": the
+  stake joins the slot at the asset's current average, so it does not move the reading. Every other entry
+  point rejects slot 0. *(owner decision D-4 pending.)*
+- **`assetTotalVT`, `pendingUnstakeVt` and raw `backingDeposits(key).vaultTokens` are NOT stake measures.**
+  → After a slash, one vault token is worth a different amount of MBRN in each slot, and vault tokens of a
+  wiped slot epoch are worth 0. Stake reads go through `depositBalanceOf` / `depositVotingBalanceOf` /
+  `userBalanceOf` / `voterStakeIn`. Do NOT flag `DiscoCapVoting.committedWeight` for summing effective
+  MBRN instead of vault tokens — the old "one loss index cancels" argument no longer holds.
+- **`depositLossIndex`, `lastVTRate`, `AssetFullySlashed` are gone.** → A wiped slot bumps its `epoch` and
+  restarts 1:1; nothing is permanently unusable. `DiscoVault` reads `completedUnstakePayout(requestKey)`
+  (the exact MBRN paid) instead of estimating from the index.
+- **⚠ Nuance — still real, not shielded by the entries above:** on this line a position's stored LTV line is
+  refreshed only at deposit / withdraw (`Cdp._refreshLtvFromCollateral`), `Collateral` steps from `temp_ltv`
+  to the reading at day 90, and the reading drops to `temp_ltv` at once when stake falls below the supply
+  floor. `master` closes these with the Collateral glide; this line does not.
+
 ## Governance (interim Phase-C stand-in)
 
 - `Governance.sol` currently accepts **caller-supplied voting power / total stake** because Staking
@@ -123,12 +177,16 @@ Parity audits MUST NOT flag any of it as drift or missing-Rust. `.qnt` specs are
 extended for it (PORT-ONLY per docs/W2-SCAFFOLD.md N4). Entries below in the
 *what looks wrong → why intentional → source* shape.
 
-- **`CuratorRegistry` has no Rust counterpart, and its bond-curve / slash-cap / bucket-width are code
-  constants with no setters.** → PORT-ONLY economic organ: listing + bond→AUM-cap curve (20%→5% linear
-  over 90d clean record, slash resets the ramp), trailing-realized-payment 0.5% buckets, and 10%-of-bond
-  per-incident slash routed through the RevenueDistributor. The absence of admin setters is deliberate
-  (no lever to strand or free-ride a curator's bond — `specs/CAPITAL_LOSS_SURFACE.md` HP-A1/A2).
-  → Source: HP-5/7/8/25/27/29/37c; `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A11.
+- **PARTLY SUPERSEDED 2026-09-08 — the old reputation curve is not sufficient
+  backing for redemption-exposed CuratorVaults.** `CuratorRegistry` remains a
+  PORT-ONLY economic organ, but the owner replaced its bond-free base cap plus
+  20%→5% reputation capacity role with an always-on curator-funded φ reserve for
+  Transmuter eligibility. The required reserve is proportional to tracked AUM,
+  does not fall when the vault rate rises, and has a fourteen-day withdrawal
+  wind-down. Existing slash-cap and bucket-width rulings are unaffected unless
+  separately amended. The current curve code is non-conforming and must not be
+  defended as known-by-design. → Source: `specs/CAPITAL_LOSS_SURFACE.md` HP-A2;
+  `docs/CS3-PHI-APR-IMPLEMENTATION.md` "Post-checkpoint owner rulings".
 
 - **`CuratorVault` looks like copied MetaMorpho / Morpho Blue code.** → It is a *reimplementation from
   the SHAPE description only* (`docs/CURATOR-LAYER-MAPPING.md`, "reimplement-don't-fork"), NOT forked GPL
@@ -206,14 +264,18 @@ shape.
   excluded via `redemptionExposed[]` (an `asset()==cdt` probe at `list()`). Do NOT flag the non-reverting
   view, the CDT-vault exclusion, or the 3% floor. → Source: HP-35/35b; §A11; gap G4.
 
-- **A below-avoidance CuratorVault receives less CDT than the USDC it serves in a redemption.** → PORT-ONLY
-  queue shield φ (owner decisions T9/T13/T16/T17, 2026-09-08): the lender remains at par, while the vault
-  pays a linear fee keyed to the same trailing `realizedRate` used for queue rank. The base is the larger
-  of the live Transmuter utilization quote and the implementation's 50 bp floor, capped by the existing
-  5% `MAX_USAGE_FEE`; there is no new governance knob. Partial fills pay only on actual service. One plain
-  CDT transfer replenishes the immutable Transmuter reserve and deliberately creates no fee-ledger or
-  tranche claim. Do not flag the vault-side CDT shortfall or unattributed Transmuter transfer as drift.
-  → Source: `RedemptionEngine._walk`, `CuratorVault.serveRedemption`, HP-A20.
+- **SUPERSEDED 2026-09-08 — do flag the current vault-side φ shortfall.** The
+  earlier implementation charged CuratorVault depositors by delivering less CDT
+  than the USDC served. The owner rejected that funding source. The replacement
+  is a curator-funded tripwire: every redemption-exposed vault continuously
+  reserves enough bond for one full-AUM φ charge, independent of its current
+  rate; the first assignment during an under-avoidance episode debits the bond,
+  sends CDT directly to the Transmuter lender pool, and raises the vault's
+  effective rate floor to the observed avoidance rate. The same underpayment
+  episode cannot charge again, and an underlying venue failure receives its own
+  twelve-hour timeout. The current code remains non-conforming until the
+  replacement and its detectors land. → Source:
+  `docs/CS3-PHI-APR-IMPLEMENTATION.md` "Post-checkpoint owner rulings"; HP-A20.
 
 - **Every curator asset-holding contract asserts `heldBalance >= trackedLedger` on its money paths and
   reverts on a mismatch.** → Owner requirement (exploit tripwire): `RedemptionEngine._assertSolvent`
@@ -261,7 +323,8 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   has NO on-chain per-entity proposal storage or depositor enumeration (the Rust per-slot vote vector lives
   off-chain, port plan decision #4, `LtvDisco.sol:234-235`), so the proposal ledger + append-only voter set
   live in `DiscoCapVoting`. The applied cap is the deposit-weighted average of live proposals (Σ w·cap / Σ w,
-  mirroring `LtvDisco.queryAverageLTV` and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
+  mirroring `LtvDisco.targetAverageLTV` — a true stake-weighted average only since Q83, 2026-11-13; before
+  that `queryAverageLTV` was `MBRN/VT` and this sentence was wrong — and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
   the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
 
 - **A fresh or exiting deposit confers ZERO cap-vote weight; EVERY cap move — up OR down — is bounded by a
@@ -291,8 +354,11 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   of existing debt, so the "instant crisis response" the asymmetry bought was largely illusory. (2) **Instant
   movement in ANY direction is a WEAPON** — vote low, fire the cut, revote high. (3) **Slow movement in BOTH
   directions is the DISCIPLINING mechanism**: if you cannot yank a cap back, you do not vote near the edge of
-  risk in the first place. The precedent is `LtvDisco.queryAverageLTV` (`contracts/LtvDisco.sol:1700`), a
-  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step. Caps
+  risk in the first place. The precedent CITED on 2026-07-25 was `LtvDisco.queryAverageLTV`, described as a
+  PURE VIEW where the LTV *is* `assetTotalMbrn / assetTotalVT` — continuous, no epoch, no apply step.
+  (CORRECTION 2026-11-13, Q83: that view was never a vote — it read 90 % for every unslashed asset, defect
+  R57. Since Q83 the Disco LTV is a stake-weighted slot vote with its OWN explicit 5 pp / 14 d rate limit,
+  for the same reason the cap has one.) Caps
   need an EXPLICIT glide because a cap vote has a degree of freedom the LTV lacks: the WEIGHT is
   capital-bound (14-day cooldown to exit) but the VOTED NUMBER is free, so it can flip without moving any
   capital. The property this buys: **the applied cap is a TIME-INTEGRAL of the vote** — voting hard,
@@ -1685,3 +1751,60 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
     `ZeroSharesMinted` (a DoS, including TrancheVault deposits); a 1,999 CDT deposit against a
     1,000 CDT donation mints 1 share worth 1,499.5 CDT (25% loss). Fix options for the owner:
     dead/virtual shares on the first mint, a minimum first deposit, or a min-shares-out argument.
+
+## Floating debt index and fixed-rate hook (board Q85; owner rulings 2026-11-12 and 2026-11-13)
+
+- **All floating debt pays ONE rate, read from ONE cumulative index.** Looks like a parity gap:
+  Rust keeps a rate and a `rate_index` per collateral asset and weights them by collateral value
+  (`membrane-core` @ `c87c2ff`, `contracts/cdp/src/rates.rs:345-456`, `:765-844`). Intentional:
+  the port reads one avoidance-rate destination for every asset (HP-35, 2026-07-21), so per-asset
+  rates differed only by refresh timing. Owner 2026-11-13: "All debt is supposed to float except
+  fixed rates; the rate smoothing was the added predictability." Do NOT flag: the single
+  `currentAdaptiveRate` / `rateLastAccruedAt` / `rateIndex`; the additive (not multiplicative)
+  index; simple interest; the unused `CAsset.rate_index` / `peg_rate_index` fields.
+  → Source: `docs/Q85-FLOATING-DEBT-DESIGN.md` §2 (decision D1); SPEC_MAP `CDP.port.floating_*`.
+- **A refresh integrates the OLD rate over the elapsed window.** Looks like a divergence: Rust
+  applies the NEW smoothed rate to the elapsed window (`rates.rs:386`, `:427-430`). Intentional:
+  a refresh must not re-price time that already passed (memo §2.1, §7). Do NOT flag.
+- **A rate source that cannot be read HOLDS the rate on repay / close / liquidate, and REVERTS a
+  draw.** Looks like a silent fallback that breaks the revert-vs-no-op policy. Intentional: before
+  Q85 only a draw refreshed the rate; with a refresh on every accrual a hard revert would stall
+  every repayment and liquidation (owner frame: a liquidation must never stall). The hold emits
+  `AdaptiveRateHeld`. Do NOT flag the tolerant branch; DO flag any change that makes a DRAW
+  tolerant. → Source: memo §2.2 (decision D2).
+- **`Cdp.increaseDebtFixed` / `convertFixedToVariable` / `fixedRateGapOf` / `setFixedRateModule`
+  and `IFixedRateDebt` are PORT-ONLY (N4).** Looks like the fixed-rate feature that was removed on
+  2026-08-17 coming back. It is not: no protocol pricing, no term, no rollover, no cap ledger. It
+  is the Cdp-side hook for a floor-loan module that is NOT built (owner 2026-11-12, register G12
+  and G13). Parity audits must NOT flag it as `membrane-core` drift. Both mutators are callable by
+  the SET-ONCE `fixedRateModule` only and revert while it is unwired (the deploy default), so the
+  surface is dormant until a module is wired. DO verify, before any module is wired: the module
+  is the only caller; a draw needs the owner's `positionOperator` approval.
+  → Source: memo §5; `specs/CAPITAL_LOSS_SURFACE.md` §Q85.
+- **On fixed-rate debt the pool can receive LESS than the floating rate.** Looks like lost lender
+  revenue. It is the owner's rule of 2026-11-13: "guarantors don't pay the difference… if fixed
+  is ever under floating, it all goes to the normal revenue distributor; if it's ever over, the
+  excess goes to the guarantors." The shortfall is readable per position (`fixedRateGapOf`). WHO
+  carries it is an OPEN owner question (board Q81) — do not flag the shortfall as a bug, and do
+  not treat it as settled either. The fixed-over-floating excess is paid pool-first, cumulatively,
+  with no claw-back, as a plain CDT transfer to the module (no callback).
+- **A fixed-rate borrower pays no liquidity-stress surcharge.** Looks like a missed charge.
+  Intentional (memo decision D4, from FG-9 "the borrower pays the all-in rate F"); flagged for
+  owner confirmation in the memo §12.
+- **LiqQueue work cap, slot bitmap, premium grid, continuation lane (PORT-ONLY; owner ruling 2026-11-12,
+  membrane-board Q68 / R55)** — the port's queue differs from the Rust queue on purpose: (1) a premium value
+  is a SLOT INDEX on a non-uniform grid (`LiqQueue.premiumOf`: 10 bp steps below 1 %, then 1 %), so
+  `MAX_PREMIUM = 59` and the deploy `LQ_MAX_PREMIUM = 39` are 50 % and 30 %, not drift from Rust's 50 / 30;
+  (2) one `liquidate` call stops at a WORK budget and the liquidation resumes on the next call — a call that
+  returns before the repay target, leaves the position above max LTV and arms a `continuation` timer is the
+  designed lane, not a failed liquidation; `Cdp.liquidate` skips its post-op solvency revert on it;
+  (3) a slot with more than 8 bid records is never fully drained and keeps 1 wei; (4) at most 2 waiting bids
+  are promoted per call. Do NOT flag these as parity drift. DO flag any change that lets a single call exceed
+  the 8M line in `test/gas/LiquidationGasSnapshot.t.sol`. → Source: `specs/SPEC_MAP.md` rows `Q68.port.*`;
+  `specs/quint/solidity_lift/lq_work_cap.qnt`; `docs/LIQUIDATION_GAS.md`.
+- **H6 is FIXED (owner ruling 2026-11-12)** — the queue premium sets the price (pay-as-bid per slot, Rust
+  `bid.rs:607-608`). Three consequences are open design questions, recorded and NOT bugs to re-file: the
+  engine accepts any premium the queue holds (a fill at premium ≥ 1 − LTV raises the LTV and the liquidation
+  then continues toward a full close); the repay target and the fee cap do not include the premium; and a
+  promotion inside `liquidate` can shift a fill to a lower slot than the engine previewed, in which case the
+  bidders receive the previewed (higher) collateral. → Source: membrane-board RESULT Q68.

@@ -11,8 +11,8 @@ import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 /// @dev Harness exposing the internal partial-liquidation repay-quantity math
 ///      (`_getRepayQuantities`) for direct unit testing against Rust parity.
 contract LEPartialHarness is LiquidationEngine {
-    constructor(address owner_, address gov_, uint256 fee_, uint256 delay_, bytes32 denom_)
-        LiquidationEngine(owner_, gov_, fee_, delay_, denom_)
+    constructor(address owner_, address gov_, uint256 delay_, bytes32 denom_)
+        LiquidationEngine(owner_, gov_, delay_, denom_)
     {}
 
     function repayQuantities(
@@ -43,7 +43,7 @@ contract PartialLiquidationRepayQuantitiesTest is Test {
     LEPartialHarness internal h;
 
     function setUp() public {
-        h = new LEPartialHarness(address(this), address(0xBEEF), 5e16, 28800, bytes32("cdt"));
+        h = new LEPartialHarness(address(this), address(0xBEEF), 28800, bytes32("cdt"));
     }
 
     function _one(bytes32 a, uint256 amt, uint256 px)
@@ -185,7 +185,7 @@ contract PartialLiquidationCascadeTest is Test {
     bytes32 internal constant ATOM = bytes32("ATOM");
 
     function setUp() public {
-        engine = new LiquidationEngine(address(this), address(0xBEEF), 5e16, 28800, bytes32("cdt"));
+        engine = new LiquidationEngine(address(this), address(0xBEEF), 28800, bytes32("cdt"));
         view_ = new MockPositionView();
         queue = new MockCapQueue();
         sink = new MockBadDebtSink();
@@ -195,7 +195,6 @@ contract PartialLiquidationCascadeTest is Test {
             address(0),     // feeExtractor
             address(queue), // liqQueue
             address(view_), // positionView
-            address(0),     // protocolFeeRecipient
             address(0)      // transmuterAssign
         );
     }
@@ -257,11 +256,15 @@ contract PartialLiquidationCascadeTest is Test {
     /// collat 400. With repayTarget = 1000 (not 400):
     /// - the FEE BASE is capped at seizable collateral (400), so the Euler ramp
     ///   bills a percentage of what is actually liquidated: caller
-    ///   min((1.1-0.5)/1.1, FEE_RAMP_CAP) = 20%, protocol liqFee = 5%, i.e.
-    ///   0.25 * 400 = 100 collateral in fees → 300 survives.
+    ///   min((1.1-0.5)/1.1, FEE_RAMP_CAP) = 20%, no protocol fee (Q58), i.e.
+    ///   0.20 * 400 = 80 collateral in fees → 320 survives.
     /// - the queue ask is bounded by HOLDINGS (300), not by a collateral-value
     ///   target — every seizable unit goes toward debt.
-    /// - repaid 300, residual 700 books as bad debt.
+    /// - repaid 320, residual 680 books as bad debt.
+    ///
+    /// RETUNED 2026-11-09 (Q58, owner: protocol liquidation fee deleted).
+    /// Was 300/300/700 with the 5 % protocol leg; the borrower's recovery
+    /// rises by exactly that leg (0.05 * 400 = 20).
     ///
     /// RETUNED 2026-08-27 (owner ruling, fee-base cap). Was 390/390/610, from
     /// the pre-Euler world where `_applyFeeCap` always fired at insolvency and
@@ -282,9 +285,9 @@ contract PartialLiquidationCascadeTest is Test {
         engine.liquidate(2, address(0x2222), address(this));
 
         StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
-        assertEq(queue.lastMaxAmount(), 300e18, "queue asked for holdings-bounded remainder, not collateral-value target");
-        assertEq(e.debtRepaid, 300e18, "all post-fee collateral converted to debt repayment");
-        assertEq(sink.lastAmount(), 700e18, "residual bad debt = 1000 - 300");
+        assertEq(queue.lastMaxAmount(), 320e18, "queue asked for holdings-bounded remainder, not collateral-value target");
+        assertEq(e.debtRepaid, 320e18, "all post-fee collateral converted to debt repayment");
+        assertEq(sink.lastAmount(), 680e18, "residual bad debt = 1000 - 320");
     }
 
     /// N1 CLASS DETECTOR for the fee-base defect above. The instance test pins

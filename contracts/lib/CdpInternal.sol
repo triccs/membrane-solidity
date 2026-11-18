@@ -46,14 +46,19 @@ library CdpInternal {
     }
 
     /// @notice Mirrors `RateSegment` from cdp.qnt:63-66.
-    /// @dev    `rate` is the snapshot of the per-position borrow rate at
-    ///         segment-creation time (DECIMAL_FRACTIONAL units per year).
-    ///         Used by `Rates` accrual to compute the interest added to
-    ///         `pending_interest`. All segments are variable-rate (the
-    ///         1/3/6-month fixed-rate feature was removed 2026-08-17).
+    /// @dev    Q85 / R58 (owner 2026-11-13): a FLOATING segment carries no
+    ///         rate. `fixedRate == 0` means floating — the Rust
+    ///         `fixed_rate: None` (packages/membrane/src/types.rs:534-537);
+    ///         its principal accrues from `Cdp.rateIndex`, the cumulative
+    ///         index of the smoothed rate. The field used to be `rate`, the
+    ///         borrow rate snapshotted at the draw and charged for the life
+    ///         of the loan (defect R58); it was renamed so every stale reader
+    ///         fails to compile. A non-zero value is a borrower rate fixed by
+    ///         the fixed-rate hook (DECIMAL_FRACTIONAL per year). The
+    ///         protocol-priced 1/3/6-month feature stays removed (2026-08-17).
     struct RateSegment {
         uint256 amount;
-        uint256 rate;
+        uint256 fixedRate;
     }
 
     /// @notice Mirrors `Position` from cdp.qnt:73-82. `deployed_to` and
@@ -355,7 +360,7 @@ library CdpInternal {
     // Disco/lending-pool comparative-rate destination math (`insuranceRatio`,
     // `lendingPoolComparativeRate`, `discoComparativeRate`,
     // `averageInducedRate`) was DELETED. The destination is now the
-    // avoidance-rate seam read in Cdp.sol's `_refreshAdaptiveRate(denom)`
+    // avoidance-rate seam read in Cdp.sol's `_refreshAdaptiveRate`
     // (`IAvoidanceRateSource`, config fallback until W3 ships). Exponential
     // smoothing toward the destination is implemented by `adaptiveSmoothRate`
     // (below; Rust `rates.rs:60-109`). (The under-peg CPC rate-bump
@@ -396,9 +401,16 @@ library CdpInternal {
     ///        - Per-user discount via SystemDiscounts is applied at accrual
     ///          time (NOT here — see `applyDiscount` when `accrue()` runs).
     ///        The destination-rate refresh is live in Cdp.sol's
-    ///        `_refreshAdaptiveRate(denom)`, which reads the avoidance-rate
+    ///        `_refreshAdaptiveRate`, which reads the avoidance-rate
     ///        seam and exponentially smooths via `adaptiveSmoothRate`
     ///        (Rust `rates.rs:60-109`).
+    ///
+    ///        Q85 / R58 (2026-11-13): `Cdp.sol` NO LONGER CALLS this. A draw
+    ///        does not compute or store a per-position rate; floating debt
+    ///        accrues from the single `Cdp.rateIndex`, and the stored
+    ///        `currentAdaptiveRate` is already clamped by `adaptiveSmoothRate`.
+    ///        Kept as tested library code (it emits no bytecode unless
+    ///        called); removal is a size-pass follow-up.
     function computeBorrowRate(
         uint256 weightedAdaptiveRate,
         RatesConfig memory cfg
@@ -418,7 +430,10 @@ library CdpInternal {
         // [/STEP 2]
     }
 
-    /// @notice Interest accrued by one rate segment over `elapsed` seconds.
+    /// @notice Interest accrued by one FIXED-rate segment over `elapsed`
+    ///         seconds (Rust `calculate_fixed_rate_accrual`, rates.rs:856-878).
+    ///         Floating principal does not use this: it accrues from the
+    ///         cumulative index in `Cdp._accruePositionAt` (Q85 / R58).
     /// @dev    Per Rust `accumulate_interest_dec` (rates.rs:326-337):
     ///         `interest = amount * rate * elapsed / (1e18 * SECONDS_PER_YEAR)`.
     ///         Wraps `MembraneMath.accrueInterest` for clarity and the
@@ -524,6 +539,9 @@ library CdpInternal {
     ///         Does not overshoot the destination (rates.rs:97-104).
     ///         Bootstrap: when `currentAdaptiveRate == 0`, jumps to
     ///         destination (rates.rs:71-75).
+    ///         `adjustmentSpeed == 0` disables smoothing: the result is the
+    ///         clamped destination (Q58-A; Rust freezes here, owner-ruled
+    ///         divergence 2026-11-09).
     /// @param  currentAdaptiveRate_  prior rate (DECIMAL_FRACTIONAL/yr).
     /// @param  destinationRate       target rate (DECIMAL_FRACTIONAL/yr).
     /// @param  timeElapsed           seconds since the last refresh.
@@ -550,16 +568,32 @@ library CdpInternal {
         }
         // [/STEP 1]
 
-        // [STEP 2: if no time has elapsed OR speed disabled, no movement.
-        //          Caller should NOT call us with timeElapsed == 0, but we
-        //          defend in depth (idempotent refresh).]
-        if (timeElapsed == 0 || adjustmentSpeed == 0) {
+        // [STEP 2a: speed disabled => NO SMOOTHING: jump to the clamped
+        //           destination, as `Cdp` documents for adjustmentSpeed = 0.
+        //           REMEDIATION (Q58-A, owner 2026-11-09): this branch used to
+        //           FREEZE the rate at k = 0 (the opposite of the documented
+        //           semantics). PORT divergence from Rust rates.rs, which also
+        //           freezes; owner-ruled. Regression:
+        //           `test_Q58_AdjustmentSpeedZero_JumpsToDestination`; class
+        //           detector `testFuzz_Q58_AdaptiveSmoothRate_DocumentedBranches`.]
+        if (adjustmentSpeed == 0) {
+            newRate = destinationRate;
+            if (newRate < minAdaptiveRate) newRate = minAdaptiveRate;
+            if (newRate > maxAdaptiveRate) newRate = maxAdaptiveRate;
+            return newRate;
+        }
+        // [/STEP 2a]
+
+        // [STEP 2b: no time elapsed => no movement. Caller should NOT call
+        //           us with timeElapsed == 0, but we defend in depth
+        //           (idempotent refresh).]
+        if (timeElapsed == 0) {
             newRate = currentAdaptiveRate_;
             if (newRate < minAdaptiveRate) newRate = minAdaptiveRate;
             if (newRate > maxAdaptiveRate) newRate = maxAdaptiveRate;
             return newRate;
         }
-        // [/STEP 2]
+        // [/STEP 2b]
 
         // [STEP 3: normalized error |dest - current| / current. Rust
         //          rates.rs:78-86. The `errNegative` flag tells the

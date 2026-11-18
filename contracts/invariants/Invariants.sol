@@ -211,6 +211,24 @@ library Invariants {
         CC_weekly_cap_respected,
         CC_cap_zero_before_activation,
         CC_anti_depeg_floor,
+        // --- CDP floating debt + fixed-rate hook, board Q85 / R58 (5).
+        //     APPENDED 2026-11-13; these are CDP predicates, placed here
+        //     because ids are append-only (the CDP block above is never
+        //     re-ordered).
+        CDP_rate_index_integrates_published_rate,
+        CDP_floating_rate_bounded,
+        CDP_floating_segments_single,
+        CDP_interest_ledger_conserved,
+        CDP_fixed_excess_bounded,
+        // --- LiqQueue, Q68 (appended 2026-11-12; port-only, solidity_lift/lq_work_cap.qnt)
+        LQ_walk_work_bounded,
+        LQ_slot_mask_covers_records,
+        LQ_premium_grid_monotone,
+        LQ_slot_priced_by_premium,
+        // --- LTV Disco slots (3) — Q83 / R57, APPENDED (ids above unchanged)
+        DI_slot_mbrn_sums_to_asset_total,
+        DI_ltv_numerator_matches_slots,
+        DI_ltv_target_within_occupied_slots,
         // --- Sentinel (must remain last)
         _SENTINEL_END
     }

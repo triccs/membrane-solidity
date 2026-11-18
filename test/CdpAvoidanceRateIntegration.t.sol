@@ -135,7 +135,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
 
-        uint256 rate = cdp.currentAdaptiveRate(ATOM);
+        uint256 rate = cdp.currentAdaptiveRate();
         // EXACT reflection of the registry (genesis 1% is within [0, max], so
         // unclamped) — proving Cdp read avoidanceRate(), not baseInterestRate.
         assertEq(rate, registry.avoidanceRate(), "adaptive rate == registry avoidanceRate");
@@ -153,7 +153,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         uint256 pid = _depositAtom(ALICE, 1_000e18);
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 10e18);
-        uint256 rate0 = cdp.currentAdaptiveRate(ATOM);
+        uint256 rate0 = cdp.currentAdaptiveRate();
         assertEq(rate0, GENESIS, "bootstrapped to the genesis registry rate");
 
         // ---- registry avoidance rate rises (real listing + recordPayment) ----
@@ -167,7 +167,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
         // Borrow again: the destination is now r2, so the rate smooths UPWARD.
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        uint256 rate1 = cdp.currentAdaptiveRate(ATOM);
+        uint256 rate1 = cdp.currentAdaptiveRate();
         assertGt(rate1, rate0, "rate moved UP when registry avoidanceRate rose");
         assertLe(rate1, r2, "rate never overshoots the registry destination");
 
@@ -179,7 +179,7 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
 
         vm.prank(ALICE);
         cdp.increaseDebt(pid, ATOM, 1e18);
-        uint256 rate2 = cdp.currentAdaptiveRate(ATOM);
+        uint256 rate2 = cdp.currentAdaptiveRate();
         assertGt(rate2, rate1, "rate tracked the SECOND registry increase upward");
         assertLe(rate2, r3, "still bounded by the registry destination");
     }
@@ -209,10 +209,69 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
             cdp.increaseDebt(pid, ATOM, 1e18);
         }
 
-        uint256 rate = cdp.currentAdaptiveRate(ATOM);
+        uint256 rate = cdp.currentAdaptiveRate();
         // Converged to within 1% of the registry's avoidance rate.
         assertApproxEqRel(rate, target, 1e16, "Cdp rate converged to registry avoidanceRate");
         // And the registry destination stayed put (held-last) through the loop.
         assertEq(registry.avoidanceRate(), target, "registry avoidance held-last across the loop");
+    }
+
+    // ================================================================
+    // Q58-B — launch anchor on the REAL registry (owner 2026-11-09:
+    // "Launch risk is obviously a no go"). Before discovery the registry
+    // reports the genesis seed with `avoidanceRateDiscovered() == false`, so
+    // the Cdp must NOT latch its anchor on the seed: the first DISCOVERED
+    // rate must still be able to anchor. (The flag flip on a real publication
+    // is pinned in CuratorPhiIntegration
+    // `test_Q58_RealStackPublicationMarksAvoidanceDiscovered`; the Cdp-side
+    // jump on discovery in Cdp.t.sol `test_Q58_*Anchor*`.)
+    // NOTE: `_driveRegistryRate` no longer moves the registry rate on this
+    // branch (settlePayment is not a discovery path since carry-ledger
+    // realization); `test_CdpRate_TracksRegistryAvoidanceUpward` already
+    // fails for that reason on the unmodified base ef15d94.
+    // ================================================================
+
+    function test_Q58_RealRegistry_SeedDoesNotLatchAnchor() public {
+        _wireRegistry();
+        assertFalse(registry.avoidanceRateDiscovered(), "genesis seed is not a discovered rate");
+
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 10e18);
+        assertEq(cdp.currentAdaptiveRate(), GENESIS, "pre-discovery: genesis seed");
+        assertFalse(cdp.adaptiveRateAnchored(), "seed must not consume the launch anchor");
+
+        skip(30 days);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 1e18);
+        assertFalse(cdp.adaptiveRateAnchored(), "still unanchored while undiscovered");
+    }
+
+    // ================================================================
+    // Q85 / R58 — the floating index reads the REAL registry
+    // (owner 2026-11-13: "All debt is supposed to float except fixed rates").
+    // `test/Q85Support.sol::Q85RateSource` stands in for the registry in the
+    // Q85 suites; this test drives the same seam against the real contract,
+    // so that double is never the only implementer on the path (validation
+    // §7.2). It also pins the low-level `staticcall` read
+    // (`Cdp._readAvoidanceSource`) against the registry's real ABI.
+    // ================================================================
+
+    function test_Q85_RealRegistry_ExistingDebtAccruesAtRegistryRate() public {
+        _wireRegistry();
+        uint256 pid = _depositAtom(ALICE, 1_000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 100e18);
+        assertEq(cdp.currentAdaptiveRate(), GENESIS, "draw read the real registry (1%), not the 5% fallback");
+
+        // A year with NO draw. Before Q85 only a draw read the source; now the
+        // accrual itself refreshes through the real registry and integrates
+        // the published rate.
+        skip(365 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        (,, uint256 pending,,,) = cdp.position(pid);
+        assertEq(pending, 1e18, "100 CDT for a year at the registry's 1%");
+        assertEq(cdp.rateIndex(), GENESIS * uint256(365 days), "index == registry rate x seconds");
+        assertEq(cdp.rateLastAccruedAt(), block.timestamp, "the accrual-only path advanced the rate clock");
     }
 }

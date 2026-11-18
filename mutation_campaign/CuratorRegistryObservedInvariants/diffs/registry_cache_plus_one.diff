@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRegistry.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRegistry.sol	2026-09-21 01:27:37
+@@ -1323,7 +1323,7 @@
+             (uint256, uint256)
+         );
+         _acceptAvoidance(avoidance, selected);
+-        redemptionExposure[vault] = next;
++        redemptionExposure[vault] = next + 1;
+         emit RedemptionExposureSynced(vault, previous, next);
+     }
+ 

@@ -12,7 +12,6 @@ import {Debt} from "../../contracts/Debt.sol";
 import {SystemDiscounts} from "../../contracts/SystemDiscounts.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {IDeployableVenue} from "../../contracts/interfaces/IDeployableVenue.sol";
-import {ICanonicalVenueSource} from "../../contracts/interfaces/ICarryCoverage.sol";
 
 import {
     ICdpAuctionShortfallHandler,
@@ -123,7 +122,7 @@ contract S4Oracle is IOracleMin {
 //   - GasBurnerVenue: burns N gas in `retrievableCdt`, intended to
 //     blow past the 150k view budget.
 //   - GasBurnerCallVenue: burns gas in `repayUserDebt`, intended to
-//     blow past the 500k call budget.
+//     blow past the 1.2m call budget.
 //   - EmptyVenue: returns zero CDT — legitimate "no funds for this
 //     user" scenario; protocol must NOT ban it.
 // =====================================================================
@@ -234,37 +233,48 @@ contract EmptyVenue is IDeployableVenue {
     function repayUserDebt(address, uint256) external pure returns (uint256) { return 0; }
 }
 
+/// @dev Harness-only allocator that drives the same callbacks as the real
+///      CuratorAllocator. Borrowers never author recall pointers directly.
+contract S4Allocator {
+    Cdp public immutable cdp;
+    mapping(address => mapping(address => uint256)) public principalOf;
+
+    constructor(Cdp cdp_) { cdp = cdp_; }
+
+    function setPrincipal(address user, address venue, uint256 principal) external {
+        principalOf[user][venue] = principal;
+    }
+
+    function bind(uint256 positionId, address user, address venue, address operator) external {
+        cdp.bindCuratorAllocation(positionId, user, venue, operator);
+    }
+
+    function bindPrincipal(
+        uint256 positionId,
+        address user,
+        address venue,
+        address operator,
+        uint256 principal
+    ) external {
+        principalOf[user][venue] = principal;
+        cdp.bindCuratorAllocation(positionId, user, venue, operator);
+    }
+
+    function sync(uint256 positionId, address user, address venue) external {
+        cdp.syncCuratorPrincipal(positionId, user, venue);
+    }
+
+    function syncPrincipal(uint256 positionId, address user, address venue, uint256 principal)
+        external
+    {
+        principalOf[user][venue] = principal;
+        cdp.syncCuratorPrincipal(positionId, user, venue);
+    }
+}
+
 // =====================================================================
 // Test fixture base class
 // =====================================================================
-
-/// @dev CS-3 containment (docs/CS3-CONTAINMENT-DESIGN.md ruling C1).
-///      `Cdp.registerDeploymentVenue` STEP 4b HARD-REVERTS
-///      `VenueNotCoverageEligible` unless `deploymentVaultFactory.canonicalVenue(v)`
-///      is true, and an UNWIRED factory fails closed. The Stream-4 battery is
-///      about registration/deregistration bookkeeping and engine-only recall
-///      sinks — the eligibility predicate itself is orthogonal to every
-///      assertion here and is tested in `test/CS3Containment.t.sol`. So the
-///      fixture wires an always-eligible source and the original intents are
-///      preserved verbatim.
-///
-///      Note this changes NOTHING about accrual in these suites: the Stream-4
-///      venues (`HonestVenue` etc.) do not implement `ICarryCoverage`, so
-///      `Cdp._positionCoverage`'s gas-capped `coverageOf` probe reverts and
-///      contributes zero coverage exactly as before.
-contract S4CanonicalSource is ICanonicalVenueSource {
-    bool public allEligible = true;
-    mapping(address => bool) public denied;
-
-    function setAllEligible(bool ok) external { allEligible = ok; }
-    function setDenied(address v, bool d) external { denied[v] = d; }
-
-    function isFactoryVault(address) external pure returns (bool) { return true; }
-
-    function canonicalVenue(address vault) external view returns (bool) {
-        return allEligible && !denied[vault];
-    }
-}
 
 abstract contract Stream4Fixture is Test {
     Cdp internal cdp;
@@ -281,7 +291,7 @@ abstract contract Stream4Fixture is Test {
     S4MockEngine internal mEngine;
     S4DiscoStub internal discoStub;
     S4Oracle internal oracle;
-    S4CanonicalSource internal canonicalSource;
+    S4Allocator internal s4Allocator;
 
     address internal constant OWNER = address(0xA11CE);
     address internal constant GOV = address(0xB0B);
@@ -334,7 +344,6 @@ abstract contract Stream4Fixture is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(oracle);
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 0;
         cp.liquidationStatLimit = 100;
@@ -374,22 +383,25 @@ abstract contract Stream4Fixture is Test {
         cdp.setAssetToken(ATOM, address(atomToken));
         vm.stopPrank();
 
-        _wireCanonicalSource();
+        _wireCarryAllocator();
 
         _mintAndApprove(ALICE, 10_000e18);
         _mintAndApprove(BOB, 10_000e18);
     }
 
-    /// @dev CS-3 STEP 4b: `registerDeploymentVenue` is gated on venue
-    ///      coverage-eligibility and an UNWIRED factory fails CLOSED, so this
-    ///      base must always wire something. `Cdp.setDeploymentVaultFactory` is
-    ///      SET-ONCE, hence the `virtual` hook — a derived fixture that needs
-    ///      the REAL `DeploymentVaultFactory` (e.g. `test/CS3Fixture.sol`)
-    ///      overrides this instead of double-wiring.
-    function _wireCanonicalSource() internal virtual {
-        canonicalSource = new S4CanonicalSource();
+    /// @dev Plain Stream-4 tests use a narrow allocator double. Integration
+    ///      suites override this hook with the real CuratorAllocator stack.
+    function _wireCarryAllocator() internal virtual {
+        s4Allocator = new S4Allocator(cdp);
         vm.prank(OWNER);
-        cdp.setDeploymentVaultFactory(address(canonicalSource));
+        cdp.setCuratorAllocator(address(s4Allocator));
+    }
+
+    function _bindVenue(uint256 positionId, address user, address venue, uint256 principal)
+        internal
+    {
+        s4Allocator.setPrincipal(user, venue, principal);
+        s4Allocator.bind(positionId, user, venue, user);
     }
 
     function _mintAndApprove(address user, uint256 amount) internal {

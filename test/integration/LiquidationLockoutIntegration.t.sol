@@ -97,7 +97,7 @@ contract LiquidationLockoutIntegrationTest is Test {
         //          (contracts/LiquidationEngine.sol accounting-only mode), so
         //          no lockbox funding is needed to drive a completed
         //          liquidation.]
-        engine = new LiquidationEngine(OWNER, GOV, FIVE_PCT, ENGINE_DELAY, CDT_DENOM);
+        engine = new LiquidationEngine(OWNER, GOV, ENGINE_DELAY, CDT_DENOM);
         view_ = new MockPositionView();
         lq = new MockLiqQueue();
         sink = new MockBadDebtSink();
@@ -110,7 +110,6 @@ contract LiquidationLockoutIntegrationTest is Test {
             address(0),     // feeExtractor
             address(lq),    // liqQueue
             address(view_), // positionView
-            address(0),     // protocolFeeRecipient
             address(0)      // transmuterAssign
         );
         // [/STEP 2]
@@ -359,7 +358,7 @@ contract LiquidationLockoutIntegrationTest is Test {
         returns (bytes32 reqKey)
     {
         vm.prank(who);
-        bytes32 key = disco.submitDeposit(asset, 0, amount, address(0), address(0));
+        bytes32 key = disco.submitDeposit(asset, 90, amount, address(0), address(0));
         vm.prank(who);
         reqKey = disco.requestUnstake(key, vt);
     }

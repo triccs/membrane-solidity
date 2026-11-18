@@ -217,4 +217,17 @@ contract DeploymentVaultInvariantTest is Test {
         assertGe(vault.bufferBps(), 200);
         assertLe(vault.bufferBps(), 2500);
     }
+
+    /// Every address recorded by this factory is terminally ownerless and
+    /// upgrade-frozen.
+    function invariant_everyAdmittedVaultIsOwnerlessAndFrozen() public view {
+        uint256 len = factoryRef.allVaultsLength();
+        for (uint256 i = 0; i < len; ++i) {
+            address admitted = factoryRef.allVaults(i);
+            DeploymentVaultBase admittedVault = DeploymentVaultBase(admitted);
+            assertTrue(factoryRef.isFactoryVault(admitted), "allVaults entry lacks provenance");
+            assertEq(admittedVault.owner(), address(0), "admitted vault retains owner");
+            assertTrue(admittedVault.upgradesRenounced(), "admitted vault remains upgradeable");
+        }
+    }
 }

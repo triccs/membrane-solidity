@@ -369,11 +369,13 @@ contract TrancheMoveTest is Test {
     function test_I1_withSacrificeLedger_sacrificerMoveIsNeutral() public {
         MockPoints mp = new MockPoints();
         SacrificeLedger led = new SacrificeLedger();
+        // Q89 merge: the curator line's Transmuter accepts a ledger only when
+        // the ledger is already bound to it, so the ledger is wired first.
+        led.initialize(address(tr), address(mp));
         vm.startPrank(OWNER);
         tr.setPointsSystem(address(mp));
         tr.setSacrificeLedger(address(led));
         vm.stopPrank();
-        led.initialize(address(tr), address(mp));
         mp.setSacrifice(A, PointsSystem.Class.Lender, 1e18);
         _enter(A, ETH, false, 1_000e18);
         _enter(B, ETH, false, 1_000e18);
@@ -592,11 +594,13 @@ contract TrancheMoveTest is Test {
     function test_I5_R40WithLedgerWired() public {
         MockPoints mp = new MockPoints();
         SacrificeLedger led = new SacrificeLedger();
+        // Q89 merge: the curator line's Transmuter accepts a ledger only when
+        // the ledger is already bound to it, so the ledger is wired first.
+        led.initialize(address(tr), address(mp));
         vm.startPrank(OWNER);
         tr.setPointsSystem(address(mp));
         tr.setSacrificeLedger(address(led));
         vm.stopPrank();
-        led.initialize(address(tr), address(mp));
         test_I5_R40ThroughDelayedMove_attackerMovesOnlyTheirValue();
     }
 

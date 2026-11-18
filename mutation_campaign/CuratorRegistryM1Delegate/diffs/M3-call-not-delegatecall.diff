@@ -1,0 +1,5 @@
+--- contracts/CuratorRegistry.sol
++++ contracts/CuratorRegistry.sol
+@@
+-        (bool ok, bytes memory returned) = target.delegatecall(callData);
++        (bool ok, bytes memory returned) = target.call(callData);

@@ -1,0 +1,88 @@
+id	status	mutation
+deposit_mirror_resets_prior_rights	KILLED	deposit discards previously authenticated rights
+total_assets_uses_physical	KILLED	totalAssets counts donated physical shares
+deposit_mirror_omitted	KILLED	deposit omits mirror increase
+deposit_mirror_duplicated	KILLED	deposit increases mirror twice
+deposit_mirror_wrong_amount	KILLED	deposit increases mirror by terminal assets
+deposit_mirror_uses_physical_total	KILLED	deposit assigns donated physical total
+deposit_mint_omitted	KILLED	deposit omits outer mint
+deposit_mint_duplicated	KILLED	deposit mints twice
+deposit_mint_wrong_amount	KILLED	deposit mints terminal assets
+deposit_mint_wrong_recipient	KILLED	deposit mints to child
+deposit_pair_reversed	KILLED	deposit supply commits before mirror
+deposit_announce_before_commits	KILLED	deposit announces before rights commits
+deposit_backing_guard_removed	KILLED	deposit accepts callback-created active-share deficit
+request_mirror_omitted	KILLED	request omits mirror decrease
+request_mirror_duplicated	KILLED	request decreases mirror twice
+request_mirror_wrong_amount	KILLED	request decreases mirror by one fewer share
+request_mirror_uses_physical_total	KILLED	request assigns donated physical total
+request_burn_omitted	KILLED	request omits outer burn
+request_burn_duplicated	KILLED	request burns twice
+request_burn_wrong_amount	KILLED	request burns one fewer share
+request_burn_wrong_recipient	KILLED	request burns child balance
+request_pair_reversed	KILLED	request supply commits before mirror
+request_delta_guard_removed	KILLED	request accepts short venue-share retirement
+request_child_asset_guard_removed	KILLED	request accepts child terminal-asset movement
+request_controller_guard_removed	KILLED	request accepts controller terminal-asset movement
+request_open_state_guard_removed	KILLED	request accepts wrong native open state
+request_replay_guard_removed	KILLED	request reuses a consumed native id
+request_wrong_beneficiary	KILLED	ledger assigns pending right to venue
+request_wrong_retired_units	KILLED	ledger records remaining work minus one
+request_wrong_reserved_basis	KILLED	ledger records retired shares as basis
+request_wrong_external_key	KILLED	ledger loses native provenance key
+request_ticket_open_after_burn	KILLED	request opens ledger after rights retirement
+request_native_used_omitted	KILLED	request does not consume native id
+request_epoch_not_advanced	KILLED	request epoch stays unchanged
+request_active_ticket_wrong	KILLED	request stores zero active ticket
+request_active_key_wrong	KILLED	request stores zero active key
+request_active_id_wrong	KILLED	request stores wrong native id
+request_active_remaining_wrong	KILLED	request stores one fewer remaining unit
+request_announce_before_commits	KILLED	request announces before rights commits
+request_backing_guard_removed	KILLED	request accepts an active-share deficit
+native_prestate_guards_removed	KILLED	progress and cancel ignore stored native prestate
+progress_finality_guard_removed	KILLED	progress accepts invalid native finality
+progress_objective_guard_removed	KILLED	progress accepts no remaining-unit decrease
+progress_share_guard_removed	KILLED	progress permits active venue-share mutation
+progress_receipt_direction_removed	KILLED	progress accepts child terminal-asset decrease
+progress_receipt_uses_total_child	KILLED	progress attributes all child custody as receipt
+progress_receipt_record_omitted	KILLED	progress omits ledger receipt accounting
+progress_receipt_wrong_amount	KILLED	progress records one fewer receipt unit
+progress_index_not_advanced	KILLED	progress index stays unchanged
+progress_remaining_not_updated	KILLED	progress leaves stale remaining units
+progress_settlement_omitted	KILLED	terminal progress omits ledger settlement
+progress_send_omitted	KILLED	progress does not deliver authenticated receipt
+exact_increase_guards_removed	KILLED	exact receiver-increase checks become inert
+send_child_decrease_guard_removed	KILLED	delivery accepts child-side surcharge
+progress_settlement_after_delivery	KILLED	terminal settlement occurs after delivery
+cancel_authority_removed	KILLED	cancel is no longer controller-only
+cancel_poststate_guard_removed	KILLED	cancel accepts wrong terminal cancellation state
+cancel_child_asset_guard_removed	KILLED	cancel accepts child terminal-asset movement
+cancel_controller_asset_guard_removed	KILLED	cancel accepts controller terminal-asset movement
+cancel_direction_guard_removed	KILLED	cancel accepts physical active-share loss
+cancel_exact_return_guard_removed	KILLED	cancel accepts short or excess returned shares
+cancel_return_uses_physical_total	KILLED	cancel restores all physical shares
+cancel_ledger_omitted	KILLED	cancel omits durable ledger cancellation
+cancel_ledger_zero_return	KILLED	cancel records zero returned rights
+cancel_mirror_omitted	KILLED	cancel omits mirror restoration
+cancel_mirror_duplicated	KILLED	cancel restores mirror twice
+cancel_mirror_wrong_amount	KILLED	cancel restores original physical total
+cancel_mirror_wrong_delta	KILLED	cancel restores one fewer measured right
+cancel_mint_omitted	KILLED	cancel omits outer remint
+cancel_mint_duplicated	KILLED	cancel remints twice
+cancel_mint_wrong_amount	KILLED	cancel remints one fewer right
+cancel_mint_wrong_recipient	KILLED	cancel remints to venue
+cancel_pair_reversed	KILLED	cancel supply commits before mirror
+cancel_ledger_after_remint	KILLED	cancel ledger state follows restored rights
+clear_ticket_omitted	KILLED	terminal progress or cancel leaves ticket live
+clear_key_omitted	KILLED	terminal progress or cancel leaves key live
+clear_request_omitted	KILLED	terminal progress or cancel leaves request id live
+clear_remaining_omitted	KILLED	terminal progress or cancel leaves remaining live
+cancel_announce_before_commits	KILLED	cancel announces before ledger and rights commits
+max_deposit_backing_guard_removed	KILLED	maxDeposit reports capacity despite deficient backing
+max_deposit_equality_removed	KILLED	maxDeposit ignores mirror-supply corruption
+max_deposit_runtime_removed	KILLED	maxDeposit ignores venue runtime mutation
+view_equality_removed	KILLED	authenticated views ignore mirror-supply corruption
+view_backing_guard_removed	KILLED	authenticated views ignore physical backing below rights
+deposit_runtime_guard_removed	KILLED	deposit loses typed runtime-mutation error
+request_runtime_guard_removed	KILLED	request loses typed runtime-mutation error
+active_exit_runtime_guards_removed	KILLED	progress and cancel lose typed runtime errors

@@ -14,7 +14,13 @@ import {IPositionCustody} from "./lib/PositionCustody.sol";
 ///         deployed with `address(0)` for the oracle and falls back to
 ///         `temp_ltv` for `currentMaxLTV`.
 interface IDiscoOracle {
-    /// @notice Disco's averaged LTV read for `asset`. Returns 0 if unavailable.
+    /// @notice Disco's LTV reading for `asset`. Returns 0 if unavailable.
+    /// @dev    Q83 / R57: this is the STAKE-WEIGHTED mean of the LTV slots
+    ///         Disco stakers chose for the asset (each MBRN votes for the
+    ///         slot it sits in and is first-loss ahead of every lower slot),
+    ///         rate-limited inside LtvDisco to 5 pp per 14 days. Before Q83
+    ///         it was `MBRN / VT` capped at the hard cap — i.e. the hard cap
+    ///         for every asset that had never been slashed.
     function queryAverageLTV(bytes32 asset) external view returns (uint256);
 }
 
@@ -511,15 +517,25 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
 
     /// @notice Where `asset`'s max LTV WANTS to be, ignoring the change cap.
     ///         During the onboarding window returns `temp_ltv`; afterward the
-    ///         Disco-averaged value (or `temp_ltv` as a fallback when the
-    ///         oracle is unset or Disco reports 0), clamped to the asset's
-    ///         immutable cap.
+    ///         Disco reading (or `temp_ltv` as a fallback when the oracle is
+    ///         unset or Disco reports 0), clamped to the asset's immutable cap.
     /// @dev    This is verbatim the pre-2026-09-22 `currentMaxLTV` body,
     ///         renamed. It is the GOAL the glide walks toward; NOTHING in the
     ///         protocol should gate solvency on it — use {currentMaxLTV}.
     ///         Exposed because the glide is only legible next to its target
     ///         (lens/app show "90% → gliding to 75%"), and because
     ///         {pokeLtv} needs it.
+    ///         Q83 / R57 (PR #40): the Disco reading is the STAKE-WEIGHTED mean
+    ///         of the LTV slots its stakers voted, and it is ALREADY rate
+    ///         limited inside LtvDisco to 5 pp per 14 days.
+    ///         ⚠ Q89 merge, FLAGGED, NOT RESOLVED: that makes TWO rate limits
+    ///         in series — the one inside LtvDisco (PR #40) and this
+    ///         contract's glide (`master`, owner ruling 2026-09-22). The owner
+    ///         ruled on 2026-11-15 "keep one LTV rate limit, not two"; the
+    ///         change to PR #40 is a queued follow-up. Both are kept here.
+    ///         LtvDisco also calls {currentMaxLTV} (a view) once per asset to
+    ///         seed its reading (`LtvDisco._ltvReseat`); that view must stay a
+    ///         pure read for the seeding to be re-entrancy-free.
     function targetMaxLTV(bytes32 asset) public view returns (uint256 ltv) {
         if (!assetExists[asset]) revert AssetNotRegistered(asset);
         AssetParams memory p = assets[asset];

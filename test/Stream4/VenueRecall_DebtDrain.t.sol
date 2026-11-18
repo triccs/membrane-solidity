@@ -18,14 +18,14 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
         venue.fund(ALICE, 100e18);
         pid = _openPositionWithDebt(ALICE, 1000e18, 500e18);
 
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(venue), 100e18);
+        _bindVenue(pid, ALICE, address(venue), 100e18);
     }
 
     function test_ApplyRecall_ReducesDebt() public {
         uint256 debtBefore = cdp.positionDebt(pid);
         assertEq(debtBefore, 500e18);
 
+        _fundRecallBurn(200e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 200e18);
 
@@ -35,12 +35,18 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_CapsAtCurrentDebt() public {
         // Asking to apply more than current debt clamps at debt.
+        _fundRecallBurn(500e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 999e18);
         assertEq(cdp.positionDebt(pid), 0);
     }
 
     function test_ApplyRecall_UpdatesVenueInformationalAmount() public {
+        // Production CuratorVault recalls burn shares and synchronize the
+        // allocator ledger before Cdp applies the received CDT to debt.
+        s4Allocator.setPrincipal(ALICE, address(venue), 50e18);
+        s4Allocator.sync(pid, ALICE, address(venue));
+        _fundRecallBurn(50e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 50e18);
 
@@ -50,6 +56,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_DecrementsCreditMinted() public {
         uint256 mintedBefore = cdp.creditMinted();
+        _fundRecallBurn(200e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 200e18);
         assertEq(cdp.creditMinted(), mintedBefore - 200e18, "creditMinted ledger updated");
@@ -57,6 +64,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_DecrementsTotalBorrowedAgainstAsset() public {
         uint256 borrowBefore = cdp.totalBorrowedAgainstAsset(ATOM);
+        _fundRecallBurn(150e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 150e18);
         assertEq(cdp.totalBorrowedAgainstAsset(ATOM), borrowBefore - 150e18);
@@ -69,21 +77,28 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
         assertEq(cdp.positionDebt(pid), debtBefore);
     }
 
-    function test_MarkFailed_RemovesFromList_AndBans() public {
-        // First register a second venue so we can check swap-and-pop.
+    function test_MarkFailed_RetainsPointerAndAppliesTwelveHourBan() public {
+        // Bind a second venue to prove the failure is venue-address scoped and
+        // does not rewrite either bounded recall pointer.
         HonestVenue v2 = new HonestVenue(cdt);
         v2.fund(ALICE, 100e18);
-        vm.prank(ALICE);
-        cdp.registerDeploymentVenue(pid, address(v2), 100e18);
+        _bindVenue(pid, ALICE, address(v2), 100e18);
 
         assertEq(cdp.deployedToLength(pid), 2);
 
         vm.prank(address(mEngine));
         cdp.markVenueLiquidationFailed(pid, address(venue));
 
-        assertEq(cdp.deployedToLength(pid), 1, "removed from position");
+        assertEq(cdp.deployedToLength(pid), 2, "temporary ban removed a recall pointer");
         Cdp.DeploymentVenue[] memory list = cdp.getDeployedTo(pid);
-        assertEq(list[0].venue, address(v2));
-        assertEq(cdp.globalVenueBannedUntil(address(venue)), uint64(block.timestamp + 1 days));
+        assertEq(list[0].venue, address(venue));
+        assertEq(list[1].venue, address(v2));
+        assertEq(cdp.venueCoverageClaimedBy(ALICE, address(venue)), pid, "coverage stamp cleared");
+        assertEq(cdp.globalVenueBannedUntil(address(venue)), uint64(block.timestamp + 12 hours));
+    }
+
+    function _fundRecallBurn(uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(address(cdp), amount);
     }
 }

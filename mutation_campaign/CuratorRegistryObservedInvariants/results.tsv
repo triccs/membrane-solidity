@@ -1,0 +1,13 @@
+id	status	mutation
+presence_inverted	KILLED	invert live-exposure presence bit
+quantization_plus_one	KILLED	shift every positive observed-rate band by one
+swap_pop_reverse_index_omitted	KILLED	omit moved member reverse-index repair
+swap_pop_pop_omitted	KILLED	leave removed vault in the abandoned member page
+old_live_band_not_debited	KILLED	leave live AUM and bitmap occupancy in the abandoned band
+tree_new_aum_reuses_old	KILLED	leave aggregate tree at prior indexed AUM
+registry_cache_plus_one	KILLED	desynchronize Registry exposure cache from ledger and index
+declaration_buys_rank	KILLED	publish declared rate directly into observed membership
+pending_activation_buys_rank	KILLED	publish pending declaration directly into observed membership
+primary_payment_buys_rank	KILLED	publish primary payment amount directly into observed membership
+payment_buys_rank	KILLED	publish payment amount directly into observed membership
+exposure_mismatch_accepted	KILLED	remove post-checkpoint exposure validation
