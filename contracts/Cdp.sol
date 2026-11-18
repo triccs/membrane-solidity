@@ -936,6 +936,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error LiquidationGraceActive(uint256 nowTs, uint256 graceEnds);
     error SupplyCapExceeded(bytes32 asset, uint256 current, uint256 cap);
     error WrongBorrowAsset(bytes32 expected, bytes32 supplied);
+    /// @notice R73 — a borrow named an asset the position holds none of.
+    error BorrowAssetNotHeld(uint256 positionId, bytes32 borrowAsset);
     error DuplicateAsset(bytes32 asset);
     /// @notice REMEDIATION (Phase O Stream 4 / Invariant B): a state-mutating
     ///         operation left a position under-collateralized when measured
@@ -2357,6 +2359,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         } else if (p.borrowAsset != borrowAsset) {
             revert WrongBorrowAsset(p.borrowAsset, borrowAsset);
         }
+        // R73 (Q82): the name must be collateral this position holds. The
+        // STEP 3 cap and the per-asset ledgers in STEP 8 follow the name, so
+        // a name the position does not hold put debt on a stranger's ledger
+        // and skipped the cap of the collateral that backs it.
+        {
+            uint256 heldIdx = _findStoredCassetIdx(p, borrowAsset);
+            if (heldIdx == type(uint256).max || p.collateral_assets[heldIdx].asset_amount == 0) {
+                revert BorrowAssetNotHeld(positionId, borrowAsset);
+            }
+        }
         // [/STEP 2]
 
         // [STEP 3: §3 borrow cap during onboarding window]
@@ -2485,7 +2497,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         7. Enforce `debtMinimum` post-decrement (audit M-5).
     ///
     /// @dev    Parity C-2 — `notFrozen` was missing previously.
-    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)
+    /// @dev    R73: the fourth argument (a borrow-asset name) is kept for ABI
+    ///         stability and is NOT read. The ledgers follow the position's
+    ///         stored borrow asset (STEP 4).
+    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 /* borrowAsset */ )
         external
         nonReentrant
         notFrozen
@@ -2634,12 +2649,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [/STEP 3.5]
 
         // [STEP 4: cross-organ bookkeeping]
-        _retireDebt(principalPaid);
-        totalBorrowedAgainstAsset[borrowAsset] = CdpInternal.satSub(totalBorrowedAgainstAsset[borrowAsset], principalPaid);
-        if (supplyCapIndex[borrowAsset] != 0) {
-            SupplyCap storage sc = supplyCaps[supplyCapIndex[borrowAsset] - 1];
-            sc.debt_total = CdpInternal.satSub(sc.debt_total, principalPaid);
-        }
+        // R73 (Q82): the ledgers follow the position's STORED borrow asset,
+        // the key `_increaseDebt` booked the debt under and every liquidation
+        // path already reduces (`_reduceDebtLedgers(p.borrowAsset, ..)`). The
+        // `borrowAsset` argument is not read: a caller-named key let a
+        // repayment leave the debt on its real ledger and reduce another.
+        _reduceDebtLedgers(p.borrowAsset, principalPaid);
         // [/STEP 4]
 
         // [STEP 5: debtMinimum post-decrement (audit M-5)]
