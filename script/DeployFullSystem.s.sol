@@ -364,6 +364,17 @@ contract DeployFullSystem is Script {
         PositionCustody positionCustodyImpl;
     }
 
+    /// @dev The system `run()` deployed, kept so a test can run the REAL deploy
+    ///      and then exercise the deployed graph (test/regression/
+    ///      DeployPegBorrowWiring.t.sol). Read-only test seam: it is
+    ///      written once at the end of `run()` and changes nothing that is
+    ///      deployed or broadcast.
+    Sys internal _deployed;
+
+    function deployed() external view returns (Sys memory) {
+        return _deployed;
+    }
+
     function run() external {
         address owner = msg.sender;
         address gov = vm.envOr("GOVERNANCE", address(0xBEEF));
@@ -690,6 +701,7 @@ contract DeployFullSystem is Script {
         vm.stopBroadcast();
 
         _assertEngineAcceptsCdp(s);
+        _deployed = s;
         _log(s);
     }
 
@@ -775,6 +787,19 @@ contract DeployFullSystem is Script {
         // lines below the `new Cdp(...)` above is `Auction.Config`'s field,
         // not the CDP's — that adjacency is what hid this.
         s.cdp.setCdtDenom(bytes32("CDT"));
+
+        // Peg-debt swap leg (Q26-V1 / Q41-M1, 2026-10-28). `transmuterForPeg`
+        // is written ONLY by `Cdp.setTransmuterForPeg` (owner-only, NOT
+        // set-once) — `Cdp.initialize` wires `transmuterJunior/Senior`, not
+        // this slot. Left zero, every `increaseDebt(..., pegDebt=true)` reverts
+        // `TransmuterNotWired` (Cdp `_increaseDebt` STEP 1), so the peg-borrow
+        // path was dead on every deployment this script produced. It is the
+        // SAME Transmuter instance as the junior/senior absorbers (its
+        // `cdp_contract` is this CDP, which is what lets the CDT->paired swap
+        // pass the STEP-1 restriction). Must land before checklist F renounces
+        // ownership: after that the slot is frozen. Asserted in
+        // `_assertConformance`.
+        s.cdp.setTransmuterForPeg(address(s.transmuter));
 
         // Auction: wire its bad-debt MBRN-sale sinks.
         s.auction
@@ -1712,6 +1737,24 @@ contract DeployFullSystem is Script {
         require(
             cpSource != Cdp.CreditPriceSource.Unconfigured,
             "DEPLOY: cdp credit-price source Unconfigured -- CDT feed never wired"
+        );
+
+        // Peg-debt swap leg (Q26-V1 / Q41-M1). FAILS LOUDLY at runtime, but
+        // only on the first peg borrow on mainnet: `transmuterForPeg == 0`
+        // makes `increaseDebt(..., pegDebt=true)` revert `TransmuterNotWired`.
+        // No deploy path called `setTransmuterForPeg` before 2026-10-28.
+        // Second leg: the Transmuter's CDT->paired direction is restricted to
+        // `config.cdp_contract` (Transmuter `_transmuteCore` STEP 1), so the
+        // peg swap also needs the Transmuter to name THIS CDP, or every peg
+        // borrow reverts `CdtToPairedRestricted` instead.
+        require(
+            address(s.cdp.transmuterForPeg()) == address(s.transmuter),
+            "DEPLOY: cdp.transmuterForPeg != transmuter -- every peg-debt borrow reverts TransmuterNotWired"
+        );
+        (, address tmCdp,,,,,,,,,,,,) = s.transmuter.config();
+        require(
+            tmCdp == address(s.cdp),
+            "DEPLOY: transmuter.cdp_contract != cdp -- peg swap reverts CdtToPairedRestricted"
         );
 
         // Transmuter ↔ CapController back-wire.
