@@ -43,6 +43,12 @@
 # (`virtualBidSupply`, `physicalBidSupply`, `virtualDepthAt`, `virtualBidCount`,
 # `legDepthOf`, `biddingPrincipal`, `biddingEscrowTotal`: about 1,100 B) to a
 # lens. That changes the queue's ABI, so it was not done here.
+# MEASURED ON THE SAME BRANCH, as a warning about how soft these numbers are:
+# `CuratorIncentiveFacet` went 20,318 -> 20,916 B (+598) although neither its
+# file nor any file it imports changed. Under via-IR the optimizer's choices
+# depend on the whole compilation, so an edit in one contract can move the
+# size of another. Read every size from a CLEAN `forge build --sizes --skip
+# test`, never from a build cache that test runs have written to.
 #
 # Usage:
 #   scripts/check-sizes.sh                  # gate (CI)
