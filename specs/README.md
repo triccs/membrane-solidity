@@ -429,6 +429,13 @@ code exists yet. Any floor, guarantor, bucket, auction, quote or vault code MUST
 every FG rule and call the predicates; a design that breaks one needs a new dated owner
 ruling first.
 
+**Revision 5 (2026-11-15, board Q86).** The register now holds FG-1 … FG-27. Owner rulings of
+2026-11-15 add the lock for the loan (FG-21), held revenue (FG-22), the sink that skips the
+Disco (FG-24) and the pro-rata rate split (FG-9). The risk ladder (FG-19, FG-20, FG-23), the
+position transfer (FG-25), rate takers (FG-26) and pay-as-bid asks per rung (FG-27) await
+owner approval (decisions D12 to D17). 48 two-sided tests; twelve mutants of the new
+predicates each fail at least one test.
+
 ## Open spec questions
 
 See `OPEN_QUESTIONS.md` for unresolved design decisions that gate certain invariants:
