@@ -322,6 +322,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // H6: the collateral that reach costs, in CDT at the oracle price.
         uint256[] queueGross;
         bool queueCapped;
+        // Q94 (owner 2026-11-19, board Q89 D1 option B): what the SELL WALL
+        // did in this call, kept apart from the queue's fill. `wallRepaid` is
+        // the CDT it repaid. `wallSoldValue` is the collateral it sold, valued
+        // at the oracle price (same unit as `Cdp.positionCollateralValue`).
+        uint256 wallRepaid;
+        uint256 wallSoldValue;
     }
 
     /// @notice F1 — the outcome of the most recent `liquidate()` cascade, stashed
@@ -356,6 +362,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // positions inside the delay band (sensory D-run 2026-08-14; latent
     // while D1 kept the band empty).
     bool internal transient _lrTimerOnly;
+
+    /// @dev Q94 (owner 2026-11-19, board Q89 D1 option B) — the fills of the
+    ///      last completed cascade, by SOURCE, for `Cdp.liquidate` STEP 6. A
+    ///      liquidation may raise the LTV when the fill comes from the queue;
+    ///      the sell wall is still held to the "LTV must not increase" rule.
+    ///      The CDP reads them through `lastLiquidationFills()` only when its
+    ///      whole-call check has failed. Written by `_stashLiquidationResult`.
+    uint256 internal transient _lrQueueRepaid;
+    uint256 internal transient _lrWallRepaid;
+    uint256 internal transient _lrWallSoldValue;
 
     /// @dev The two `remaining*` arrays are pushed in lockstep and always have
     ///      the SAME length, so one transient length serves both. `transient` is
@@ -1243,6 +1259,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         _lrFullyLiquidated = _collateralValueTotal(p) <= _residualDustValue;
         _lrTimerOnly = false;
         _lrValid = true;
+        // Q94: fills by source (see `lastLiquidationFills`).
+        _lrQueueRepaid = p.liqQueueRepayment;
+        _lrWallRepaid = p.wallRepaid;
+        _lrWallSoldValue = p.wallSoldValue;
 
         // [STEP 0: SC-5 — stamp the per-denom liquidation clock for LTVP-M-02.]
         // WHY HERE: `_stashLiquidationResult` is called from exactly ONE place —
@@ -1346,6 +1366,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             remainingDenoms,
             remainingAmounts
         );
+    }
+
+    /// @inheritdoc ILiquidationEngine
+    /// @dev    Q94. Zeros unless a full cascade completed in THIS transaction
+    ///         and was not a timer-only call, so a value from an earlier
+    ///         liquidation in the same transaction can never be read for a
+    ///         later one. Transient, like `lastLiquidationResult`.
+    function lastLiquidationFills()
+        external
+        view
+        override
+        returns (uint256 queueRepaid, uint256 wallRepaid, uint256 wallSoldValue)
+    {
+        if (!_lrValid || _lrTimerOnly) return (0, 0, 0);
+        return (_lrQueueRepaid, _lrWallRepaid, _lrWallSoldValue);
     }
 
     /// @notice SC-5 / LTVP-M-02 — unix timestamp of the most recent COMPLETED
@@ -2254,6 +2289,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         }
         if (additional > 0) {
             p.totalRepaid += additional;
+            p.wallRepaid += additional; // Q94: by source
 
             // [STEP 1: expand `additional` per asset proportionally to
             //          `cAssetRatios`. This preserves the per-asset
@@ -2291,6 +2327,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                                 p.collateralAmounts[i] = collConsumed >= p.collateralAmounts[i]
                                     ? 0
                                     : p.collateralAmounts[i] - collConsumed;
+                                // Q94: the wall's own leg, by source.
+                                p.wallSoldValue += MembraneMath.mulRatio(
+                                    p.cAssetPrices[i], collConsumed, MembraneConstants.DECIMAL_FRACTIONAL
+                                );
                             }
                         }
                     }
@@ -2385,6 +2425,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                         saT[i] = 0;
                     } else {
                         p.collateralAmounts[j] = saT[i] >= p.collateralAmounts[j] ? 0 : p.collateralAmounts[j] - saT[i];
+                        // Q94: what the wall sold, at the oracle price. Same
+                        // prices and same unit as the CDP's collateral value.
+                        p.wallSoldValue +=
+                            MembraneMath.mulRatio(p.cAssetPrices[j], saT[i], MembraneConstants.DECIMAL_FRACTIONAL);
                     }
                     break;
                 }
@@ -2395,6 +2439,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // wall can't push totalRepaid past repayTarget and over-liquidate.
         if (realized > remaining) realized = remaining;
         p.totalRepaid += realized;
+        p.wallRepaid += realized; // Q94: by source
         p.sellWallDenoms = sdT;
         p.sellWallAmounts = saT;
         emit SellWallAbsorbed(p.positionId, realized);

@@ -2964,17 +2964,30 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //         armed a timer in this call. After a real cascade that is only
         //         the CONTINUATION timer of a work-capped call: the queue repaid
         //         part of the target and the next call resumes.
-        //         ⚠ Q89 CONFLICT, REPORTED, NOT RESOLVED: `master`'s rule above
-        //         (LTV must not increase, 2026-09-17) and PR #37's pay-as-bid
-        //         queue with no premium bound (owner rulings 2026-11-12: H6, "no
-        //         bound", "a liquidation must never stall") contradict whenever a
-        //         fill at a premium above 1 - LTV does not close the debt: such a
-        //         fill RAISES the LTV. As merged, that call reverts here unless
-        //         the engine armed a continuation timer for it (a work-capped
-        //         call, or a call that met its target through the queue and is
-        //         still above max LTV — `LiquidationEngine._runLiquidation`).
-        //         A continuation call is therefore NOT covered by `master`'s
-        //         barrier. Owner decision pending (board Q89, register row L11).
+        //
+        //         Q94 — OWNER RULING 2026-11-19 (board Q89 decision D1, option
+        //         B): "B, can't have liquidations waiting for better bids."
+        //         A liquidation MAY raise the LTV when the fill comes from the
+        //         liquidation queue. The queue is pay-as-bid with no bound on
+        //         the premium (owner 2026-11-12), so a fill at a premium above
+        //         1 - LTV raises the LTV. Before this ruling such a call
+        //         reverted here unless the engine armed a continuation timer,
+        //         and it reverted the same way on every retry.
+        //         WHAT IS NOT JUDGED: the queue's fill, and the caller fee of a
+        //         call that the queue filled.
+        //         WHAT IS STILL JUDGED: the sell wall. In a call with a queue
+        //         fill the wall's own leg must not sell collateral for less
+        //         CDT than the position's LTV at the start of the call:
+        //         wallRepaid / wallSoldValue >= debtPre / cvPre. That is the
+        //         same line the whole-call check draws for a wall-only call, so
+        //         a keeper cannot post one small bid to get an unchecked
+        //         sandwich of the wall. A call with NO queue fill is checked
+        //         exactly as before (whole call, fee included).
+        //         The engine is asked for the fills only when the whole-call
+        //         check has failed, so the usual liquidation pays no gas for it.
+        //         WHAT BOUNDS THE RISE: only the queue's own premium grid
+        //         (`LiqQueue.MAX_PREMIUM`, 50 %) and the collateral that is on
+        //         the position. No rule stops a queue fill at 100 % LTV.
         if (
             p.exists && !frozen && !timerOnlyLane
                 && !(
@@ -2985,7 +2998,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             CdpInternal.Position memory mpPost = _loadMemPosition(p);
             uint256 debtPost = CdpInternal.totalPositionDebt(mpPost);
             if (debtPost * cvPre > debtPre * CdpInternal.collateralValue(mpPost, _resolvePrices(p))) {
-                revert LiquidationRaisedLtv(positionId);
+                (uint256 queueRepaid, uint256 wallRepaid, uint256 wallSoldValue) =
+                    liquidationEngine.lastLiquidationFills();
+                if (queueRepaid == 0 || wallRepaid * cvPre < debtPre * wallSoldValue) {
+                    revert LiquidationRaisedLtv(positionId);
+                }
             }
         }
 
