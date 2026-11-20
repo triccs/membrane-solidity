@@ -22,11 +22,50 @@ contract DebtHandler is Test {
         gov = gov_;
     }
 
+    // R92 ghosts. A mint that fits the NET room of the window must not be
+    // refused for the quota. `quotaRevertsWithRoom` counts every such refusal.
+    uint256 public quotaRevertsWithRoom;
+    uint256 public mintsLanded;
+    uint256 public quotaReverts;
+    uint256 public retires;
+
     function mintBorrow(address recipient, uint256 amount) external {
-        amount = bound(amount, 1, 1e21);
+        // Up to 40 % of the 100,000e18 quota of this suite, so the quota binds
+        // inside one run. (With the former 1e21 bound it could never bind.)
+        amount = bound(amount, 1, 4e22);
         if (recipient == address(0)) recipient = address(0xCAFE);
+
+        // The room this mint has, by the ruled bound
+        // `outstanding <= outstanding at window start + quota`.
+        (uint256 minted,, uint256 cap,,,,) = debt.basket();
+        (uint64 ws, uint256 start,) = debt.borrowWindow();
+        uint256 quota = debt.windowQuota();
+        if (block.timestamp >= uint256(ws) + MembraneConstants.DAILY_WINDOW_S) {
+            // The mint rolls the window first.
+            start = minted;
+            quota = start == 0 ? cap : start * debt.borrow_limit_pct() / 1e18;
+        }
+        bool hasRoom = minted + amount <= start + quota;
+
         vm.prank(cdp);
-        try debt.mintBorrow(recipient, amount) {} catch {}
+        try debt.mintBorrow(recipient, amount) {
+            ++mintsLanded;
+        } catch (bytes memory err) {
+            if (bytes4(err) == Debt.DailyQuotaExceeded.selector) {
+                ++quotaReverts;
+                if (hasRoom) ++quotaRevertsWithRoom;
+            }
+        }
+    }
+
+    /// @dev R92: every debt reduction the CDP orchestrates (repay, close,
+    ///      liquidation, write-off). Without this action the suite could not
+    ///      reach a state where minted debt had been repaid.
+    function decreaseOutstanding(uint256 amount) external {
+        amount = bound(amount, 0, 4e22);
+        vm.prank(cdp);
+        debt.decreaseOutstanding(amount);
+        ++retires;
     }
 
     /// @dev The CDP pushes the per-position discounted interest figure it
@@ -120,6 +159,26 @@ contract DebtInvariantsTest is Test {
             interest_rate: base_interest_rate,
             borrow_limit_pct: debt.borrow_limit_pct()
         });
+    }
+
+    /// @dev R92, two-sided (N10).
+    ///      Upper side. Attacker direction: outstanding debt above
+    ///      start + quota inside one window (a mint bug that outruns the limit).
+    ///      Lower side. Attacker direction: a full window for free, so that an
+    ///      honest mint with net room is refused (the flash-loan grief).
+    function invariant_R92_net_window_two_sided() public view {
+        (uint256 cdt_minted,,,,,,) = debt.basket();
+        (, uint256 start,) = debt.borrowWindow();
+        assertLe(cdt_minted, start + debt.windowQuota(), "outstanding above window start + quota");
+        assertEq(handler.quotaRevertsWithRoom(), 0, "a mint with net room was refused for the quota");
+    }
+
+    /// @dev Landing rates, so a green run can be told from a run that never
+    ///      reached the quota (validation-and-qa 7.4).
+    function afterInvariant() public {
+        emit log_named_uint("R92 mints landed", handler.mintsLanded());
+        emit log_named_uint("R92 quota reverts (no net room)", handler.quotaReverts());
+        emit log_named_uint("R92 retire calls", handler.retires());
     }
 
     function invariant_debt_under_cap() public view {
