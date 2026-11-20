@@ -7,6 +7,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {FounderRevenue} from "../contracts/FounderRevenue.sol";
+import {ProtocolTreasury} from "../contracts/ProtocolTreasury.sol";
 import {Oracle} from "../contracts/Oracle.sol";
 import {OracleTemplateFactory} from "../contracts/oracle/OracleTemplateFactory.sol";
 import {TwalOracle} from "../contracts/TwalOracle.sol";
@@ -199,11 +200,16 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 //    _assertConformance() block + CI `Deploy conformance (sim)` step must stay
 //    green.
 //
-// K. PROTOCOL TREASURY — set PROTOCOL_TREASURY env to the account that receives
-//    an unsold frozen custody clone (`Cdp.routeFrozenToBadDebt`). It can claim
-//    the clone's tokens if the issuer lifts the freeze. The script default is a
-//    placeholder. The slot cannot be changed after the owner renounces (R75).
-//    On chain id 1 the gate refuses the placeholder, and the FOUNDER placeholder.
+// K. PROTOCOL TREASURY — nothing to set. The script CREATES the treasury
+//    (`ProtocolTreasury`), a contract that nobody owns (owner ruling
+//    2026-11-19, R75). It receives an unsold frozen custody clone
+//    (`Cdp.routeFrozenToBadDebt`). There is no PROTOCOL_TREASURY env value.
+//    BEFORE STEP F, DECIDE THE SINK: `ProtocolTreasury.setSink` can be called
+//    once, only by the Cdp owner. If no sink is set before the renounce,
+//    tokens in detached clones can never be claimed (board Q94, D-R75).
+//    FOUNDER — set the FOUNDER env. On chain id 1 the gate refuses the
+//    placeholder. The founder can move itself later in two steps
+//    (`Vesting.proposeFounderTransfer`, `FounderRevenue.proposeOwnerTransfer`).
 // ===========================================================================
 contract DeployFullSystem is Script {
     uint256 internal constant DECIMAL = 1e18;
@@ -336,6 +342,7 @@ contract DeployFullSystem is Script {
         TwalOracle twal;
         Collateral collateral;
         FounderRevenue founderRevenue;
+        ProtocolTreasury protocolTreasury;
         RevenueDistributor revdist;
         SystemDiscounts discounts;
         Debt debt;
@@ -1065,12 +1072,12 @@ contract DeployFullSystem is Script {
         // is zero and `PositionCustody.detach` reverts on zero, so a frozen
         // position that no auction sold could never be written off. The
         // setter is `onlyOwner`, so it must be called HERE.
-        // The recipient claims the clone's tokens with `PositionCustody.claim`
-        // if the issuer ever lifts the freeze, so it must be an account that
-        // can send a transaction. PROTOCOL_TREASURY selects it. The default is
-        // a representative non-zero address for the simulation, like FOUNDER.
-        // Set the REAL address before mainnet (checklist item K).
-        s.cdp.setProtocolTreasury(vm.envOr("PROTOCOL_TREASURY", SIM_TREASURY));
+        // Owner ruling 2026-11-19: "the Treasury address should be created at
+        // deploy since no one owns it." So the script creates the treasury and
+        // reads NO environment value for it. `ProtocolTreasury` has no owner.
+        // Its claim path stays shut until a sink is attached (checklist K).
+        s.protocolTreasury = new ProtocolTreasury(address(s.cdp));
+        s.cdp.setProtocolTreasury(address(s.protocolTreasury));
 
         // NOTE — no per-denom custody call here, and none is needed any more.
         // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
@@ -1529,20 +1536,31 @@ contract DeployFullSystem is Script {
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
     ///      deploy SIM instead of mainnet (bug-to-hardening). Each unit/integration
     ///      test wires its own stack, so only this gate sees the real graph.
-    /// @dev Simulation defaults of the FOUNDER and PROTOCOL_TREASURY env values.
+    /// @dev Simulation default of the FOUNDER env value.
     address internal constant SIM_FOUNDER = address(0xF04D);
-    address internal constant SIM_TREASURY = address(0x7EA5);
 
     /// @notice R75 class detector. On chain id 1 the founder (1 % revenue skim,
-    ///         9 % vest) and the protocol treasury (frozen custody clones) must
-    ///         not be the simulation defaults. Both are permanent after the
-    ///         owner renounces. Other chains (anvil, the CI sim) keep the defaults.
-    function _requireRealRecipients(uint256 chainId, address founder, address treasury) internal pure {
+    ///         9 % vest) must not be the simulation default. Other chains
+    ///         (anvil, the CI sim) keep the default. The founder can move
+    ///         itself later in two steps, so a real address is enough.
+    ///         The protocol treasury is NOT a named recipient any more: the
+    ///         script creates it (`_requireOwnerlessTreasury`).
+    function _requireRealRecipients(uint256 chainId, address founder) internal pure {
         if (chainId != 1) return;
         require(founder != SIM_FOUNDER, "DEPLOY: FOUNDER env unset -- founder is the simulation placeholder");
-        require(
-            treasury != SIM_TREASURY, "DEPLOY: PROTOCOL_TREASURY env unset -- treasury is the simulation placeholder"
-        );
+    }
+
+    /// @notice R75 class detector, owner ruling 2026-11-19. The treasury must
+    ///         be the `ProtocolTreasury` this script created for this Cdp, and
+    ///         it must answer no `owner()`. An account named by a person, or a
+    ///         contract with an owner, fails on every chain.
+    function _requireOwnerlessTreasury(address cdp, address treasury, address expected) internal view {
+        require(treasury != address(0), "DEPLOY: cdp.protocolTreasury unset -- routeFrozenToBadDebt reverts ZeroAddress after renounce");
+        require(treasury == expected, "DEPLOY: cdp.protocolTreasury is not the ProtocolTreasury this deploy created");
+        require(treasury.code.length != 0, "DEPLOY: cdp.protocolTreasury is not a contract");
+        require(ProtocolTreasury(treasury).cdp() == cdp, "DEPLOY: ProtocolTreasury is bound to another Cdp");
+        (bool ok, bytes memory ret) = treasury.staticcall(abi.encodeWithSignature("owner()"));
+        require(!(ok && ret.length == 32), "DEPLOY: the protocol treasury has an owner");
     }
 
     function _assertConformance(Sys memory s) internal {
@@ -1582,11 +1600,9 @@ contract DeployFullSystem is Script {
             s.cdp.usdcCustodyImpl() == address(s.positionCustodyImpl),
             "DEPLOY: cdp.usdcCustodyImpl must be the deployed PositionCustody"
         );
-        // R75 — unset, the frozen write-off path reverts after renounce.
-        require(
-            s.cdp.protocolTreasury() != address(0),
-            "DEPLOY: cdp.protocolTreasury unset -- routeFrozenToBadDebt reverts ZeroAddress after renounce"
-        );
+        // R75 — unset, the frozen write-off path reverts after renounce. And
+        // nobody may own the treasury (owner ruling 2026-11-19).
+        _requireOwnerlessTreasury(address(s.cdp), s.cdp.protocolTreasury(), address(s.protocolTreasury));
         // The clone factory/recycler on Collateral. Unwired, the CDP silently
         // falls back to local minting and never recycles, so every closed or
         // demoted position strands a permanently un-reclaimable clone.
@@ -1845,9 +1861,9 @@ contract DeployFullSystem is Script {
         );
         require(s.vesting.founder() != address(0), "DEPLOY: vesting.founder unset");
         require(s.founderRevenue.owner() == s.vesting.founder(), "DEPLOY: founderRevenue.owner != founder");
-        // R75 class: neither recipient can be changed once the owner renounces,
-        // and both have a simulation default. A mainnet deploy must name both.
-        _requireRealRecipients(block.chainid, s.vesting.founder(), s.cdp.protocolTreasury());
+        // R75 class: the founder has a simulation default. A mainnet deploy
+        // must name the real one. (The treasury is created, not named.)
+        _requireRealRecipients(block.chainid, s.vesting.founder());
 
         // Curator layer (PORT-ONLY, W2): the registry must be initialized with
         // the factory + revdist wiring, and allowlisted as a RevenueDistributor
@@ -2085,6 +2101,7 @@ contract DeployFullSystem is Script {
         console2.log("TwalOracle", address(s.twal));
         console2.log("Collateral", address(s.collateral));
         console2.log("FounderRevenue", address(s.founderRevenue));
+        console2.log("ProtocolTreasury (no owner, sink unset)", address(s.protocolTreasury));
         console2.log("RevenueDistributor", address(s.revdist));
         console2.log("SystemDiscounts", address(s.discounts));
         console2.log("Debt", address(s.debt));

@@ -5,6 +5,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 
 import {DeployFullSystem} from "../../script/DeployFullSystem.s.sol";
 import {Cdp} from "../../contracts/Cdp.sol";
+import {ProtocolTreasury} from "../../contracts/ProtocolTreasury.sol";
 import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 import {DeployFullSystemAtSender} from "./DeployPegBorrowWiring.t.sol";
 
@@ -165,23 +166,43 @@ contract DeployQ93ConformanceTest is Test {
         assertEq(s.cdp.protocolTreasury(), treasury, "treasury survives the renounce");
     }
 
-    /// @dev The class: a recipient that is permanent after renounce and has
-    ///      a simulation default. On chain id 1 the gate refuses each default.
-    function test_R75_MainnetGate_RefusesThePlaceholderFounderAndTreasury() public {
+    /// @dev The class: a recipient that has a simulation default. On chain id
+    ///      1 the gate refuses the default founder. Q94 (owner 2026-11-19):
+    ///      the treasury is no longer a named recipient. The deploy creates
+    ///      it, and `DeployQ94Conformance.t.sol` pins that.
+    function test_R75_MainnetGate_RefusesThePlaceholderFounder() public {
         RecipientGateHarness h = new RecipientGateHarness();
         address real = address(0xBEEF);
-        // The deploy under test used the defaults, so these are the live placeholders.
+        // The deploy under test used the default, so this is the live placeholder.
         address simFounder = s.vesting.founder();
-        address simTreasury = s.cdp.protocolTreasury();
         assertEq(simFounder, h.simFounder(), "sim founder is the default");
-        assertEq(simTreasury, h.simTreasury(), "sim treasury is the default");
 
-        h.gate(31337, simFounder, simTreasury); // sims keep the defaults
-        h.gate(1, real, real);
+        h.gate(31337, simFounder); // sims keep the default
+        h.gate(1, real);
         vm.expectRevert(bytes("DEPLOY: FOUNDER env unset -- founder is the simulation placeholder"));
-        h.gate(1, simFounder, real);
-        vm.expectRevert(bytes("DEPLOY: PROTOCOL_TREASURY env unset -- treasury is the simulation placeholder"));
-        h.gate(1, real, simTreasury);
+        h.gate(1, simFounder);
+    }
+
+    /// @dev Q94 class detector: the gate refuses a treasury that a person
+    ///      named, a treasury with an owner, and a treasury of another Cdp.
+    function test_R75_TreasuryGate_RefusesANamedOrOwnedTreasury() public {
+        RecipientGateHarness h = new RecipientGateHarness();
+        address cdp = address(s.cdp);
+        address treasury = s.cdp.protocolTreasury();
+        h.treasuryGate(cdp, treasury, treasury); // the deployed one passes
+
+        vm.expectRevert(bytes("DEPLOY: cdp.protocolTreasury is not the ProtocolTreasury this deploy created"));
+        h.treasuryGate(cdp, address(0xBEEF), treasury);
+        vm.expectRevert(bytes("DEPLOY: cdp.protocolTreasury is not a contract"));
+        h.treasuryGate(cdp, address(0xBEEF), address(0xBEEF));
+        // A contract with an owner (the founder vault is one).
+        address owned = address(s.founderRevenue);
+        vm.expectRevert();
+        h.treasuryGate(cdp, owned, owned);
+        // A real ProtocolTreasury of ANOTHER Cdp.
+        address other = address(new ProtocolTreasury(address(0xC0FFEE)));
+        vm.expectRevert(bytes("DEPLOY: ProtocolTreasury is bound to another Cdp"));
+        h.treasuryGate(cdp, other, other);
     }
 
     // -----------------------------------------------------------------
@@ -219,17 +240,17 @@ contract DeployQ93ConformanceTest is Test {
     }
 }
 
-/// @dev Exposes the script's mainnet recipient gate.
+/// @dev Exposes the script's recipient gates.
 contract RecipientGateHarness is DeployFullSystem {
-    function gate(uint256 chainId, address founder, address treasury) external pure {
-        _requireRealRecipients(chainId, founder, treasury);
+    function gate(uint256 chainId, address founder) external pure {
+        _requireRealRecipients(chainId, founder);
+    }
+
+    function treasuryGate(address cdp, address treasury, address expected) external view {
+        _requireOwnerlessTreasury(cdp, treasury, expected);
     }
 
     function simFounder() external pure returns (address) {
         return SIM_FOUNDER;
-    }
-
-    function simTreasury() external pure returns (address) {
-        return SIM_TREASURY;
     }
 }
