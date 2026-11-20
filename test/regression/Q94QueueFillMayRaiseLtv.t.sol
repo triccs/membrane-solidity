@@ -141,29 +141,39 @@ contract Q94QueueFillMayRaiseLtvTest is Q68E2EFixture {
     /// Red before the fix: the first call reverts `LiquidationRaisedLtv(1)`.
     function test_Q94_highPremiumBidsOneAfterAnother_liquidationRunsToTheEnd() public {
         _deployAll();
-        _wall(1e16);
+        Q94SlippingWall w = _wall(1e16);
+        uint256 wallCdt0 = cdt.balanceOf(address(w));
         uint256 pid = _openUnderwater(1_144_000e18, 772_200e18, PRICE);
         uint256 debt0 = cdp.positionDebt(pid);
         uint256 worst = _ltv(pid);
         uint256 calls;
-        uint256 repaid;
+        uint256 bidsPlaced;
         // 70 % is the maximum LTV of the fixture asset.
         while (cdp.positionDebt(pid) != 0 && _ltv(pid) > 70e16 && calls < 40) {
             _escrowBid(_slot(5000), 100_000e18);
+            bidsPlaced += 100_000e18;
             (, uint256 r) = _liq(pid);
-            assertGt(r, 0, "a call with a bid in the queue must repay debt");
-            repaid += r;
+            assertGt(r, 0, "a call with a bid in the queue must reduce the debt");
             ++calls;
             if (cdp.positionDebt(pid) != 0 && _ltv(pid) > worst) worst = _ltv(pid);
         }
         assertLt(calls, 40, "the liquidation ended");
         assertGt(calls, 1, "it took more than one call");
+
+        // Money that really repaid debt: the bids the queue spent and the CDT
+        // the wall paid. The rest of the debt was written off as bad debt.
+        uint256 byQueue = bidsPlaced - queue.totalBidSupply(ATOM);
+        uint256 byWall = wallCdt0 - cdt.balanceOf(address(w));
+        assertEq(cdp.positionDebt(pid), 0, "the position is closed at the end");
+        assertLt(byQueue + byWall, debt0, "bad debt remains");
         // What bounds the rise: the premium grid (50 % at most) and the
         // collateral itself. Nothing stops the LTV at 100 %.
+        assertGt(worst, 1e18, "the LTV passed 100 % while the position was open");
         emit log_named_uint("calls", calls);
         emit log_named_uint("debt at start", debt0);
-        emit log_named_uint("debt repaid in all calls", repaid);
-        emit log_named_uint("debt left on the position", cdp.positionDebt(pid));
+        emit log_named_uint("repaid by the queue", byQueue);
+        emit log_named_uint("repaid by the sell wall", byWall);
+        emit log_named_uint("written off as bad debt (start - queue - wall)", debt0 - byQueue - byWall);
         emit log_named_uint("highest LTV seen while open (1e18 = 100 %)", worst);
     }
 
