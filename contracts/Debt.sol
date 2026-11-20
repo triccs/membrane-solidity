@@ -47,7 +47,10 @@ contract Debt is MembraneAccessControl {
     struct BorrowWindow {
         uint64 window_start; // 0 means "fresh" — first MintBorrow rolls the window
         uint256 minted_at_window_start; // basket.cdt_minted at window roll
-        uint256 minted_in_window; // sum of mints since window roll
+        // R92: NET growth of `cdt_minted` since the window roll, as of the
+        // last mint. It was the gross sum of mints. `windowNetMinted()` is the
+        // live value (a repayment lowers it without a write here).
+        uint256 minted_in_window;
     }
 
     /// @dev GAS (N3a) — PACKED STORAGE IMAGE of `Basket` plus the former
@@ -335,6 +338,19 @@ contract Debt is MembraneAccessControl {
     /// @notice Mint `amount` CDT for `recipient` against the daily quota.
     /// @dev    Window rolls if expired; daily cap enforced;
     ///         `cdt_minted + amount ≤ debt_cap` enforced.
+    /// @dev    R92 (board RESULT Q87; owner 2026-11-19: the daily mint limit
+    ///         stays): the window is NET. The bound is
+    ///         `cdt_minted + amount <= minted_at_window_start + quota`.
+    ///         It was gross (`Σ mints in the window <= quota`), so one
+    ///         transaction that borrowed the quota and repaid it closed
+    ///         minting for everyone until the window rolled, at the cost of
+    ///         gas. A mint that is repaid now uses nothing.
+    ///         The upper side is unchanged: outstanding debt can never be more
+    ///         than `minted_at_window_start + quota` inside one window.
+    ///         KNOWN PROPERTY of a net bound: debt that others retire in the
+    ///         window (repayment, liquidation, bad-debt write-off) gives the
+    ///         same room back. The window bounds the growth of outstanding
+    ///         debt. It does not bound the gross amount minted in a day.
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade
     function mintBorrow(address recipient, uint256 amount) external onlyCdp {
         if (amount == 0) revert ZeroAmount();
@@ -351,10 +367,11 @@ contract Debt is MembraneAccessControl {
         }
 
         uint256 quota = _windowQuota();
-        uint256 newWindow = borrowWindow.minted_in_window + amount;
+        uint256 newMinted = _basket.cdt_minted + amount;
+        // R92: net growth of outstanding debt since the window opened.
+        uint256 newWindow = _netSince(newMinted, borrowWindow.minted_at_window_start);
         if (newWindow > quota) revert DailyQuotaExceeded(newWindow, quota);
 
-        uint256 newMinted = _basket.cdt_minted + amount;
         if (newMinted > _basket.debt_cap) revert DebtCapExceeded(newMinted, _basket.debt_cap);
 
         _basket.cdt_minted = newMinted;
@@ -429,8 +446,10 @@ contract Debt is MembraneAccessControl {
     ///         the Auction path, so it ratcheted up and corrupted the interest
     ///         base (:167) and `debt_cap` ceiling (:315).
     /// @dev    Saturating so a repay racing a bad-debt writeoff never underflows.
-    ///         Does NOT touch the daily mint window (that quota is an
-    ///         intentionally-gross anti-mint-exploit bound).
+    ///         R92: the daily mint window is NET (`mintBorrow`), so a
+    ///         decrease here gives its room back to the window. This function
+    ///         still writes nothing to `borrowWindow`: the window reads
+    ///         `cdt_minted` at the next mint.
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade.
     /// @dev PROPOSAL D10 (gas): NO `_checkInvariants()` here — the same
     ///      reasoning `recordAccruedInterest` and `settleRevenue` already use,
@@ -445,9 +464,10 @@ contract Debt is MembraneAccessControl {
     ///          `inv_borrow_limit_pct_capped` (`borrow_limit_pct <= 1e18`) —
     ///          config-only; neither field is read or written here.
     ///        * `inv_minted_in_window_under_quota`
-    ///          (`minted_in_window <= _windowQuota()`) — `minted_in_window` is
-    ///          untouched (this path deliberately does NOT move the daily mint
-    ///          window) and `_windowQuota()` reads only
+    ///          (net growth since the window opened `<= _windowQuota()`, R92)
+    ///          — the net growth is `cdt_minted - minted_at_window_start`
+    ///          floored at 0, so a decrease of `cdt_minted` moves it TOWARDS
+    ///          satisfaction. `_windowQuota()` reads only
     ///          `borrowWindow.minted_at_window_start`, `_basket.borrow_limit_pct`
     ///          and, on the zero-start carve-out, `_basket.debt_cap` — none of
     ///          which this function writes. `cdt_minted` is NOT an input to the
@@ -560,7 +580,8 @@ contract Debt is MembraneAccessControl {
         DebtInvariants.Basket memory b = DebtInvariants.Basket({
             cdt_minted: _basket.cdt_minted,
             debt_cap: _basket.debt_cap,
-            minted_in_window: borrowWindow.minted_in_window,
+            // R92: the LIVE net growth, not the value stored at the last mint.
+            minted_in_window: _netSince(_basket.cdt_minted, borrowWindow.minted_at_window_start),
             window_quota: _windowQuota(),
             window_start: uint256(borrowWindow.window_start),
             window_end: uint256(borrowWindow.window_start) + MembraneConstants.DAILY_WINDOW_S
@@ -613,6 +634,19 @@ contract Debt is MembraneAccessControl {
 
     function windowQuota() external view returns (uint256) {
         return _windowQuota();
+    }
+
+    /// @dev R92: growth of `minted` over `start`, floored at 0.
+    function _netSince(uint256 minted, uint256 start) internal pure returns (uint256) {
+        return minted > start ? minted - start : 0;
+    }
+
+    /// @notice R92: net growth of outstanding debt since the current window
+    ///         opened, floored at 0. This is what the daily quota bounds. It
+    ///         falls when debt is retired. (The window itself rolls only at a
+    ///         mint, so after 24 hours this still reads the old window.)
+    function windowNetMinted() external view returns (uint256) {
+        return _netSince(_basket.cdt_minted, borrowWindow.minted_at_window_start);
     }
 
     function windowEnd() external view returns (uint64) {

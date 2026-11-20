@@ -185,6 +185,23 @@ contract MockLiquidationEngine is ILiquidationEngine {
 
     function clearRecoveredTimer(uint256, address) external pure {}
 
+    /// @dev Q94: the fills by source that the CDP reads when a call left a
+    ///      higher LTV. Default zeros: no queue fill, so the CDP's "LTV must
+    ///      not increase" check applies to the whole call. `armFills` sets them.
+    uint256 internal _fQueue;
+    uint256 internal _fWallRepaid;
+    uint256 internal _fWallSold;
+
+    function armFills(uint256 queueRepaid, uint256 wallRepaid, uint256 wallSoldValue) external {
+        _fQueue = queueRepaid;
+        _fWallRepaid = wallRepaid;
+        _fWallSold = wallSoldValue;
+    }
+
+    function lastLiquidationFills() external view returns (uint256, uint256, uint256) {
+        return (_fQueue, _fWallRepaid, _fWallSold);
+    }
+
     address public cdpAddr;
     bytes32 public asset;
     uint256 public residualToRecord;
@@ -1821,6 +1838,68 @@ contract CdpTest is Test {
         cdp.liquidate(pid, ALICE);
         assertEq(cdp.positionDebt(pid), 50e18, "rolled back");
         assertEq(cdp.positionCollateralValue(pid), 60e18, "rolled back");
+    }
+
+    // -----------------------------------------------------------------
+    // Q94 — owner ruling 2026-11-19 (board Q89 decision D1, option B): a
+    // liquidation MAY raise the LTV when the fill comes from the queue. The
+    // sell wall is still judged, against the LTV at the start of the call.
+    // These are the CDP-side rule cases, with the engine's report set by hand.
+    // The real Cdp -> engine -> queue path is in
+    // `test/regression/Q94QueueFillMayRaiseLtv.t.sol`.
+    // Pre for all: 100 ATOM @ 0.6 = 60 value, debt 50 => LTV 83.3%.
+    // -----------------------------------------------------------------
+
+    /// Queue only. Repaid 5, seized 20 ATOM (the case that reverts above), but
+    /// the engine reports that all 5 came from the queue. It lands.
+    function test_Q94_QueueFill_RaisingLtv_Lands() public {
+        uint256 pid = _armLtvCase(5e18, 80e18);
+        mEngine.armFills(5e18, 0, 0);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 45e18, "repayment committed");
+        assertEq(cdp.positionCollateralValue(pid), 48e18, "seizure committed");
+        assertGt(uint256(45e18) * 60e18, uint256(50e18) * 48e18, "the point: the LTV is higher than before");
+    }
+
+    /// Queue fill plus a sell-wall leg BELOW the line. The wall sold 6 of
+    /// value (10 ATOM) for 4 CDT: 4 / 6 = 66.7% < 83.3%. Attacker direction: a
+    /// keeper posts a small bid so that its sandwich of the wall is not
+    /// checked. It reverts and nothing sticks.
+    function test_Q94_QueueFill_DoesNotExcuseABadWallLeg() public {
+        uint256 pid = _armLtvCase(5e18, 80e18);
+        mEngine.armFills(1e18, 4e18, 6e18);
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.LiquidationRaisedLtv.selector, pid));
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 50e18, "rolled back");
+        assertEq(cdp.positionCollateralValue(pid), 60e18, "rolled back");
+    }
+
+    /// Queue fill plus a sell-wall leg AT the line (5 CDT for 6 of value =
+    /// 83.3% exactly) and one wei above it. Both land. One wei below reverts.
+    function test_Q94_WallLeg_Boundary() public {
+        uint256 pid = _armLtvCase(6e18, 80e18);
+        // debtPre 50, cvPre 60: the line is wallRepaid * 60 >= 50 * wallSold.
+        mEngine.armFills(1e18, 5e18 - 1, 6e18);
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.LiquidationRaisedLtv.selector, pid));
+        cdp.liquidate(pid, ALICE);
+
+        mEngine.armFills(1e18, 5e18, 6e18);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+        assertEq(cdp.positionDebt(pid), 44e18, "lands at the line");
+    }
+
+    /// No queue fill: a fair wall report does not help. The whole call is
+    /// judged as before (fee and wall together).
+    function test_Q94_NoQueueFill_WholeCallStillJudged() public {
+        uint256 pid = _armLtvCase(5e18, 80e18);
+        mEngine.armFills(0, 5e18, 5e18);
+        vm.prank(LIQ);
+        vm.expectRevert(abi.encodeWithSelector(Cdp.LiquidationRaisedLtv.selector, pid));
+        cdp.liquidate(pid, ALICE);
     }
 
     /// Boundary: an LTV left EXACTLY unchanged is allowed ("must not increase").

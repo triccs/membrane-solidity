@@ -1847,3 +1847,26 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   neither, grants neither a mint role, and the deploy gate requires `auction.stakingContract == 0`.
   MBRN minters at deploy are Points and Vesting only (register R62). Do NOT flag "Staking has no
   deployed instance" as a wiring gap.
+
+## Q94 fix batch 2 (PORT-ONLY; board Q94; owner rulings 2026-11-19)
+
+- **A liquidation can leave a HIGHER LTV when the liquidation queue filled.** Looks like the
+  2026-09-17 barrier ("LTV must not increase") is broken. Intentional (owner 2026-11-19, board Q89
+  decision D1 option B: "can't have liquidations waiting for better bids"). The queue is pay-as-bid
+  with no premium bound, so a fill above `1 − LTV` raises the LTV. The sell wall is NOT excused: its
+  own leg must repay at least the start-of-call LTV per unit of collateral value sold, and a call
+  with no queue fill is judged whole, as before. Nothing but the premium grid (50 % at most) and the
+  collateral itself bounds the rise. Do not propose a premium bound (register row L3).
+  → Source: SPEC_MAP `Q94.port.liquidation_ltv_queue_fill`.
+- **The daily mint window is NET, not gross (PORT-ONLY divergence from `organs/debt.qnt` and the Rust
+  reference).** Looks like parity drift, and looks like the anti-mint bound was weakened. Intentional
+  (register R92): the gross counter let one borrow-and-repay transaction close minting for a day.
+  The bound on outstanding debt is unchanged (`≤ start + quota`). A net bound does not cap the gross
+  amount minted in a day; the automatic stop (not designed yet) is the planned cover.
+  → Source: SPEC_MAP `DBT.port.net_mint_window`.
+- **`ProtocolTreasury` has no owner and, at deploy, no way to move a token out.** Looks like funds
+  can be stuck. Intentional (register R75, owner 2026-11-19: "the Treasury address should be created
+  at deploy since no one owns it"). PORT-ONLY, no Rust analogue. The claim path opens only when a
+  sink is attached with `setSink` (once, by the Cdp owner, before the renounce). Where recovered
+  tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
+  → Source: SPEC_MAP `Q94.port.protocol_treasury`.

@@ -855,7 +855,15 @@
       "themselves make the justification evident belongs in",
       "`_pending_classification` instead, where it stays RED until a human",
       "judges it. Adding an invented rationale here is how the gate starts lying."
-    ]
+    ],
+    "ProtocolTreasury.claim(address,address)": {
+      "rationale": "Q94 / R75 (owner 2026-11-19: the treasury is a contract nobody owns). Anyone may move a detached custody clone's token balance to the treasury's set-once sink. The caller chooses neither the destination nor the amount.",
+      "preconditions": "reverts SinkUnset while no sink is attached, contracts/ProtocolTreasury.sol:101; destination is the stored `sink` only; the clone obeys only its owner (PositionCustody.claim is onlyOwner), so a clone this contract does not own reverts; this contract holds no tokens and gives no allowance"
+    },
+    "ProtocolTreasury.sweep(address)": {
+      "rationale": "Q94 / R75. Anyone may move a token that was sent to the treasury itself to the set-once sink. No destination and no amount argument.",
+      "preconditions": "reverts SinkUnset while no sink is attached, contracts/ProtocolTreasury.sol:112; destination is the stored `sink` only"
+    }
   },
   "waivers": {
     "_README": [

@@ -28,7 +28,7 @@ CapControllerInvariants	57
 CarryLens	15033
 CarryStage5ProvenanceManifest	12128
 CarryWithdrawalWindow	57
-Cdp	64430
+Cdp	64602
 CdpInternal	57
 CdpInvariants	57
 CdpRouter	9501
@@ -54,7 +54,7 @@ CuratorVault	24461
 CuratorVaultFactory	22198
 CuratorVaultInitCodeStore	57
 CuratorYieldLiabilityLedger	4015
-Debt	7193
+Debt	7292
 DebtInvariants	57
 DecimalNormalizer	57
 DenomResolver	57
@@ -104,7 +104,7 @@ LenderYieldAllocationLedger	9485
 LiqQueue	24130
 LiqQueueEagerReference	22983
 LiqQueueInvariants	57
-LiquidationEngine	22488
+LiquidationEngine	22768
 LiquidationEngineInvariants	57
 LiquidationEscrow	3057
 LiquidationGasSnapshot	57
@@ -138,7 +138,7 @@ MockDeploymentVaultProvenance	356
 MockDiscoOracle	124
 MockDiscoQ	116
 MockERC20	1671
-MockEngineM	419
+MockEngineM	469
 MockExternalVenue	5056
 MockFiatToken	2144
 MockGhostFreezeToken	2204
@@ -166,6 +166,7 @@ PointsSystem	10010
 PointsSystemInvariants	57
 PositionCarryExposureLedger	3263
 PositionCustody	5839
+ProtocolTreasury	1347
 PushStreaming4626	13531
 PushStreaming4626Factory	3496
 PushStreaming4626Hash	57

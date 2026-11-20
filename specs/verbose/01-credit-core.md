@@ -247,7 +247,7 @@ Participates in invariants: `inv_credit_minted_nonneg`,
 | `basket.circuit_breaker` | `bool` | `false` | Governance trip; blocks `mintBorrow`. |
 | `borrowWindow.window_start` | `uint64` | `block.timestamp` | Start of the 24h flow window. |
 | `borrowWindow.minted_at_window_start` | `uint256` | `initial.cdt_minted` | Snapshot at window roll. |
-| `borrowWindow.minted_in_window` | `uint256` | `0` | Sum of mints since roll. |
+| `borrowWindow.minted_in_window` | `uint256` | `0` | R92 (2026-11-19): NET growth of `cdt_minted` since the roll, as of the last mint. It was the gross sum of mints. Live value: `windowNetMinted()`. |
 | `borrow_limit_pct` | `uint256` | constructor | ≤ `MAX_DAILY_BORROW_PCT`. |
 | `cdpContract` | `address` (immutable) | constructor | Sole authorised caller of state-mutating entrypoints. |
 | `cdt` | `IERC20` (immutable) | constructor | The CDT ERC20 token. |
@@ -979,6 +979,20 @@ row Q85.FD-2. No floor-loan module logic lives in the Cdp.]
     open above `maxLtv` on purpose (the frozen entry is unseizable and priced
     0), so asserting live-price solvency there would revert the very call
     that made progress.
+    **Q94 (owner ruling 2026-11-19, board Q89 decision D1, option B — "can't
+    have liquidations waiting for better bids"):** a liquidation MAY raise the
+    LTV when the fill comes from the liquidation queue. When the whole-call
+    check above fails, the CDP reads
+    `LiquidationEngine.lastLiquidationFills() → (queueRepaid, wallRepaid,
+    wallSoldValue)`. With `queueRepaid == 0` the call reverts as before. With a
+    queue fill, the queue's leg and the caller fee are NOT judged. Only the
+    sell wall's own leg is: the call reverts iff
+    `wallRepaid × cvPre < debtPre × wallSoldValue` (the wall sold collateral
+    for less CDT per unit of value than the LTV at the start of the call). So
+    one small bid cannot switch the check off for a sandwiched wall. The engine
+    is asked only on the failing path. What bounds the rise: the queue's
+    premium grid (`LiqQueue.MAX_PREMIUM`, 50 %) and the collateral on the
+    position. No rule stops a queue fill at 100 % LTV.
   - **STEP 7 (auto-handoff, owner ruling 2026-08-27):** `if (frozen && p.exists
     && auctionContract.code.length != 0)`, `try IBlacklistAuctionStarter(auctionContract).startBlacklistAuction(positionId) {} catch {}`.
     Opens the blacklist auction in the SAME transaction that discovered (or
@@ -1338,7 +1352,9 @@ new_interest`), so with the CDP pushing exactly that figure,
 (Debt.sol:177-204.) `onlyCdp`. Preconditions: `amount > 0`,
 `!basket.circuit_breaker`. Rolls the window when
 `now >= window_start + DAILY_WINDOW_S`. Enforces
-`borrowWindow.minted_in_window + amount <= _windowQuota()` and
+`cdt_minted + amount <= minted_at_window_start + _windowQuota()` (R92: the
+window is NET — it was `minted_in_window + amount <= _windowQuota()` on a gross
+counter, so a borrow that was repaid still used the quota) and
 `basket.cdt_minted + amount <= basket.debt_cap`. Mints CDT via
 `Tokenfactory.mint(cdt, recipient, amount)`. Invariant guard at end.
 
@@ -1385,9 +1401,11 @@ decrease-only path, the same treatment `recordAccruedInterest` and
 `settleRevenue` already have. The function mutates exactly one field,
 `cdt_minted`, and only downwards, so: `inv_debt_under_cap` moves towards
 satisfaction; `inv_interest_rate_capped` and `inv_borrow_limit_pct_capped` are
-config-only; `inv_minted_in_window_under_quota` reads `minted_in_window` and
-`_windowQuota()` (`minted_at_window_start`, `borrow_limit_pct`, and `debt_cap`
-on the zero-start carve-out) — `cdt_minted` is not an input to either side;
+config-only; `inv_minted_in_window_under_quota` reads the net growth
+`max(0, cdt_minted − minted_at_window_start)` (R92) and `_windowQuota()`
+(`minted_at_window_start`, `borrow_limit_pct`, and `debt_cap` on the zero-start
+carve-out) — a decrease of `cdt_minted` moves the left side towards
+satisfaction and is not an input to the right side;
 `inv_window_wellformed` depends only on `window_start`; and
 `inv_no_unilateral_capital_loss_path_DBT` is the conjunction of the first
 three. What is lost is a defence-in-depth tripwire on a path that cannot trip
@@ -2088,7 +2106,7 @@ clone recycling".
 | `inv_debt_under_cap` | `basket.cdt_minted ≤ basket.debt_cap` | `mintBorrow` reverts if violated; config change rejects shrink below current | cheap | revert |
 | `inv_interest_rate_capped` | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` (1e18) | constructor + config change | cheap | revert |
 | `inv_borrow_limit_pct_capped` | `borrow_limit_pct ≤ MAX_BORROW_LIMIT_PCT` (1e18) | constructor + config change | cheap | revert |
-| `inv_minted_in_window_under_quota` | `minted_in_window ≤ window_quota` | `mintBorrow` reverts on `newWindow > quota` | cheap | revert |
+| `inv_minted_in_window_under_quota` | `max(0, cdt_minted − minted_at_window_start) ≤ window_quota` (R92: net, live) | `mintBorrow` reverts on `newWindow > quota` | cheap | revert |
 | `inv_window_wellformed` | `window_start ≤ window_end` (= window_start + DAILY_WINDOW_S) | trivial; window rolls forward | cheap | revert |
 | `inv_no_unilateral_capital_loss_path_DBT` | composite of `inv_debt_under_cap ∧ inv_interest_rate_capped ∧ inv_borrow_limit_pct_capped` | composite | cheap | revert |
 
@@ -2958,7 +2976,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-D-01 | `basket.cdt_minted ≤ basket.debt_cap` at every reachable state | `mintBorrow`, `_applyConfigChange("debt.debt_cap")` | trivial |
 | V-D-02 | `basket.base_interest_rate ≤ MAX_INTEREST_RATE` at every state | constructor, config change | trivial |
 | V-D-03 | `borrow_limit_pct ≤ MAX_DAILY_BORROW_PCT` at every state | constructor, config change | trivial |
-| V-D-04 | `borrowWindow.minted_in_window ≤ _windowQuota()` always | `mintBorrow` | structural |
+| V-D-04 | `cdt_minted ≤ borrowWindow.minted_at_window_start + _windowQuota()` after every mint (R92: the window is NET; debt retired in the window gives its room back) | `mintBorrow`; `test/invariants/DebtInvariants.t.sol::invariant_R92_net_window_two_sided` | structural |
 | V-D-05 | `borrowWindow.window_start ≤ borrowWindow.window_start + DAILY_WINDOW_S` (i.e. window is well-formed) | trivial | trivial |
 | V-D-06 | [deprecated 2026-08-10 — MINT-on-pull → COLLECT-on-repay: `accrueInterest(elapsed)` DELETED; the aggregate `cdt_minted*rate*elapsed` ledger no longer exists. Superseded by V-D-11.] | — | — |
 | V-D-07 | [deprecated 2026-08-10 — `takeRevenue` DELETED (it MINTED revenue). Interest now arrives as real repaid CDT; superseded by V-D-12.] | — | — |
@@ -2969,6 +2987,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-D-12 | `settleRevenue(amount)` returns `settled == min(amount, pending_revenue_pre)` (saturating), sets `pending_revenue -= settled`, mints/burns NOTHING, and never reverts for `amount ≥ 0` | `settleRevenue` | trivial |
 | V-D-13 | `basket.distribute_revenue` is TRUE at construction; only `_applyConfigChange("debt.distribute_revenue")` mutates it. It gates ONLY the CDP-side forward-vs-burn choice for a collected interest slice — it never changes `pending_revenue` or `cdt_minted` accounting | `_applyConfigChange`, `Cdp` interest-forward path | structural |
 | V-CDP-B2 | [new 2026-09-17 — owner ruling] **`liquidate` post-check is MONOTONE, not full-solvency**: when the position still exists, is not frozen and the call was not timer-only, `debtPost × cvPre ≤ debtPre × cvPost` (LTV did not increase) or the call reverts `LiquidationRaisedLtv`. `liquidate` is therefore REMOVED from Invariant B's op list below. | `Cdp.liquidate` STEP 6 | structural |
+| V-CDP-B3 | [new 2026-11-19 — owner ruling, board Q89 D1 option B] **A queue fill may raise the LTV.** When V-CDP-B2's whole-call check fails and the engine reports `queueRepaid > 0`, the call lands unless the sell wall's own leg is below the line: `wallRepaid × cvPre ≥ debtPre × wallSoldValue`. With `queueRepaid == 0` V-CDP-B2 applies unchanged. | `Cdp.liquidate` STEP 6; `LiquidationEngine.lastLiquidationFills`; `test/regression/Q94QueueFillMayRaiseLtv.t.sol`, `test/Cdp.t.sol::test_Q94_*` | structural |
 | V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`, NO-WORSE FORM since 2026-09-22**: at the END of `deposit`, `withdraw`, `increaseDebt`, `repay` and a partial `closePosition` (NOT `liquidate` since 2026-09-17, see V-CDP-B2; NOT `accrue` since 2026-09-22), a touched position reverts `PositionUnsolventPostOp` iff it is under-collateralized under LIVE oracle + LIVE `currentMaxLTV` reads AND the operation raised `debt/backing` versus the pre-op reading taken by `_solvencyPair`. Still complements the pre-mint cap formula by re-deriving solvency from a different path, and still catches cap-formula bugs in `increaseDebt` — that caller worsens by construction, so its behaviour is unchanged. | `_assertPositionSolventPostOp(p, preDebt, preColl)`, `_ratioWorsened`, `_solvencyPair` | structural |
 | V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
 | V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |

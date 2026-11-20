@@ -79,6 +79,12 @@ contract S4MockEngine is ILiquidationEngine {
 
     function clearRecoveredTimer(uint256, address) external pure {}
 
+    /// @dev Q94: this double reports no fill by source, so the CDP's
+    ///      "LTV must not increase" check applies to the whole call.
+    function lastLiquidationFills() external pure returns (uint256, uint256, uint256) {
+        return (0, 0, 0);
+    }
+
     address public cdpAddr;
     function setCdp(address c) external { cdpAddr = c; }
     function liquidate(uint256 _mpid, address _mowner, address) external { this.liquidate(_mpid, _mowner); } // Min-2: 3-arg overload

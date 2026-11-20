@@ -212,6 +212,78 @@ contract DebtTest is Test {
         seeded.mintBorrow(ALICE, 100e18);
     }
 
+    // R92 — the daily mint window is NET (board RESULT Q87; register row R92).
+    // Bound: cdt_minted <= minted_at_window_start + quota.
+
+    function _seededDebt() internal returns (Debt seeded) {
+        Debt.Basket memory initial = Debt.Basket({
+            cdt_minted: 1_000e18,
+            pending_revenue: 0,
+            debt_cap: 1_000_000e18,
+            base_interest_rate: 5e16,
+            last_accrued: uint64(block.timestamp),
+            circuit_breaker: false,
+            distribute_revenue: true
+        });
+        seeded = new Debt(OWNER, GOV, CDP, IERC20(address(cdt)), initial, 1e17);
+        bytes32 minterRole = cdt.MINTER_ROLE();
+        vm.prank(OWNER);
+        cdt.grantRole(minterRole, address(seeded));
+    }
+
+    /// A mint that is repaid uses nothing. Attacker direction: a griefer
+    /// wants the window full for free. Before the fix the second mint
+    /// reverted `DailyQuotaExceeded(200e18, 100e18)`.
+    function test_R92_MintBorrow_RepaidMintFreesTheWindow() public {
+        Debt seeded = _seededDebt();
+        vm.startPrank(CDP);
+        seeded.mintBorrow(ALICE, 100e18); // the whole quota (10 % of 1000)
+        assertEq(seeded.windowNetMinted(), 100e18, "window full");
+        vm.expectRevert(abi.encodeWithSelector(Debt.DailyQuotaExceeded.selector, 100e18 + 1, 100e18));
+        seeded.mintBorrow(ALICE, 1);
+
+        seeded.decreaseOutstanding(100e18); // the same debt is repaid
+        assertEq(seeded.windowNetMinted(), 0, "the window is empty again");
+
+        uint256 before = cdt.balanceOf(BOB);
+        seeded.mintBorrow(BOB, 100e18);
+        vm.stopPrank();
+        assertEq(cdt.balanceOf(BOB) - before, 100e18, "the next borrower minted");
+    }
+
+    /// The other side. Attacker direction: outstanding debt above
+    /// start + quota inside one window. Mint and repay in any order never
+    /// opens more than the quota above the window's start.
+    function test_R92_MintBorrow_OutstandingNeverAboveStartPlusQuota() public {
+        Debt seeded = _seededDebt();
+        vm.startPrank(CDP);
+        for (uint256 i = 0; i < 5; ++i) {
+            seeded.mintBorrow(ALICE, 100e18);
+            (uint256 minted,,,,,,) = seeded.basket();
+            assertEq(minted, 1_100e18, "at the bound, never above it");
+            vm.expectRevert(abi.encodeWithSelector(Debt.DailyQuotaExceeded.selector, 100e18 + 1, 100e18));
+            seeded.mintBorrow(ALICE, 1);
+            seeded.decreaseOutstanding(100e18);
+        }
+        vm.stopPrank();
+    }
+
+    /// The known property of a net bound: debt from BEFORE the window that
+    /// is retired in the window gives the same room back. Outstanding still
+    /// cannot pass start + quota.
+    function test_R92_MintBorrow_RetiredOldDebtGivesItsRoomBack() public {
+        Debt seeded = _seededDebt();
+        vm.startPrank(CDP);
+        seeded.decreaseOutstanding(300e18); // 1000 -> 700, below the window start
+        assertEq(seeded.windowNetMinted(), 0, "floored at zero");
+        seeded.mintBorrow(ALICE, 400e18); // back to 1100 = start + quota
+        (uint256 minted,,,,,,) = seeded.basket();
+        assertEq(minted, 1_100e18, "start + quota");
+        vm.expectRevert(abi.encodeWithSelector(Debt.DailyQuotaExceeded.selector, 100e18 + 1, 100e18));
+        seeded.mintBorrow(ALICE, 1);
+        vm.stopPrank();
+    }
+
     // ---------------------------------------------------------------
     // recordAccruedInterest
     //

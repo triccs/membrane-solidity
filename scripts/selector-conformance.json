@@ -540,13 +540,16 @@
     ],
     "IShareTimeLedger": [
       "TrancheShareHistory"
+    ],
+    "ICdpOwnerView": [
+      "Cdp"
     ]
   },
   "external": {
     "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
     "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
     "ICarryLensToken": "The paired ERC20 discovered from a canonically bound curator bond escrow.",
-    "IERC20Decimals": "Any ERC20. Read in Erc4626UnwrapAdapter's constructor off the vault's `asset()` — the underlying token is caller/venue-supplied, not an in-repo contract.",
+    "IERC20Decimals": "Any ERC20. Read in Erc4626UnwrapAdapter's constructor off the vault's `asset()` \u2014 the underlying token is caller/venue-supplied, not an in-repo contract.",
     "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
     "IERC20DecimalsMin": "Any ERC20. Cdp supply-cap decimals probe (setAssetToken); same duck-typed shape as IERC20DecimalsLite, distinct name to avoid an import collision with LtvDisco's file-level declaration.",
     "IERC20Permit": "EIP-2612 on arbitrary ERC20s (CdpRouter permit path). MembraneToken satisfies it, but the call target is user-supplied.",

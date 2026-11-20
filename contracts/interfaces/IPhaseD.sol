@@ -252,6 +252,19 @@ interface ILiquidationEngine {
     ///         (currentLtv <= avgMaxLtv), clear the timer, emit the stat.
     ///         No accrual, no venue recall, no cascade.
     function clearRecoveredTimer(uint256 positionId, address owner) external;
+    /// @notice Q94 (owner ruling 2026-11-19, board Q89 decision D1, option B):
+    ///         the fills of the last completed liquidation in this
+    ///         transaction, by SOURCE. `queueRepaid` is the CDT the liquidation
+    ///         queue repaid. `wallRepaid` is the CDT the sell wall repaid.
+    ///         `wallSoldValue` is the collateral the sell wall sold, valued at
+    ///         the oracle price in the unit of `Cdp.positionCollateralValue`.
+    ///         All zero when no cascade completed, or on a timer-only call.
+    /// @dev    Read by `Cdp.liquidate` STEP 6 only when the call left a higher
+    ///         LTV: a queue fill may do that, a sell-wall fill may not.
+    function lastLiquidationFills()
+        external
+        view
+        returns (uint256 queueRepaid, uint256 wallRepaid, uint256 wallSoldValue);
 }
 
 // ---------------------------------------------------------------------
