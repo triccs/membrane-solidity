@@ -527,6 +527,14 @@ issuer-freeze / blacklist auction". Cross-organ threading (STEP 2.5/4.4/6/7 in
   good collateral to the cascade. Bad debt keyed to the frozen denom; with
   several, split equally (keeps the last-resort path free of oracle-revert
   risk). Clone (if any) → protocol treasury.
+  **The protocol treasury is `contracts/ProtocolTreasury.sol` (board Q94,
+  owner ruling 2026-11-19: "created at deploy since no one owns it").** It has
+  no owner. `DeployFullSystem` creates it and sets `Cdp.protocolTreasury`.
+  `claim(clone, token)` and `sweep(token)` are permissionless and pay a
+  set-once `sink` only. Both revert `SinkUnset` until `setSink` runs: once, by
+  the Cdp's current owner, never after the renounce. Where recovered tokens
+  go (the sink) is an open owner decision. With no sink, tokens in a detached
+  clone stay there.
   **The frozen-only lot does NOT change when this guard's state is
   reachable.** `Auction.concludeUnsoldBlacklistAuction` is the sole caller
   (`onlyAuction`, `Auction.sol:1208`) and it runs INSTEAD OF

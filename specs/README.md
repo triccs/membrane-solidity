@@ -260,6 +260,9 @@ Key design choices:
 - `borrow_limit_pct` (config) — capped at `MAX_DAILY_BORROW_PCT = 10%/day`. Admin can never exceed.
 - `BorrowWindow { window_start, minted_at_window_start, minted_in_window }` — rolls forward on first mint after `DAILY_WINDOW_S` elapsed.
 - `MintBorrow(amount)` reverts when `minted_in_window + amount > borrow_limit_pct × minted_at_window_start`.
+  PORT DIVERGENCE (R92, board Q94, 2026-11-19): the Solidity window is NET. `mintBorrow` reverts when
+  `cdt_minted + amount > minted_at_window_start + quota`, so a mint that is repaid uses nothing. The Quint
+  module keeps the gross counter (SPEC_MAP `DBT.port.net_mint_window`).
 
 Effect: even with a compromised admin, the protocol cannot mint more than ~10% of outstanding CDT in 24 hours. Buys monitoring + governance time to react.
 
