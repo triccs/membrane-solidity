@@ -863,10 +863,6 @@
     "ProtocolTreasury.sweep(address)": {
       "rationale": "Q94 / R75. Anyone may move a token that was sent to the treasury itself to the set-once sink. No destination and no amount argument.",
       "preconditions": "reverts SinkUnset while no sink is attached, contracts/ProtocolTreasury.sol:112; destination is the stored `sink` only"
-    },
-    "ProtocolTreasury.setSink(address)": {
-      "rationale": "Q94 / R75. Not permissionless: the caller must be the Cdp's CURRENT owner (`ICdpOwnerView(cdp).owner()`), read inline, so the gate's modifier scan does not see it. Set-once launch wiring. Closed for ever after `Cdp.renounceOwnership` (owner is zero and matches nobody).",
-      "preconditions": "msg.sender == Cdp.owner() != 0, contracts/ProtocolTreasury.sol:86-87; one-shot (SinkAlreadySet), :83; the sink must be a contract, :85. Test: test/regression/R75OwnerlessTreasury.t.sol"
     }
   },
   "waivers": {
