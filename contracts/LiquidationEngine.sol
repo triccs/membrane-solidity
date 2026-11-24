@@ -2271,6 +2271,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // leftover collateral → CDT via the CDP's pluggable router and credit the
         // REALIZED proceeds. Mirrors Rust Collateral::AuthorizedSellCollateral.
         if (address(feeExtractor) != address(0)) {
+            // R124: the CDP reports 0 here when it has no sell-wall router
+            // (`Cdp.sellWallAbsorb`). `sellCollateralViaWall` then sells
+            // nothing and returns 0. Debiting the position for that "sale"
+            // took collateral off its record that never left the CDP: the
+            // position closed, the collateral stayed behind with no owner and
+            // the whole debt became bad debt. Skip the wall instead. The
+            // collateral stays on the position for the queue or a later call.
+            ILiquidationPositionView pv = positionView;
+            if (address(pv) != address(0) && pv.sellWallAbsorb(p.positionId, p.positionOwner) == 0) return p;
             return _executeSellWall(p);
         }
 
