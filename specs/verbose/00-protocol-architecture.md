@@ -1249,6 +1249,28 @@ From `audit/PHASE-N0-REENTRANCY.md`:
 > modifier already prevents reentrancy by external attackers and adding
 > a guard would deadlock the cross-organ cascade."
 
+R125 (2026-11-23) is an instance of (b) that the rule missed.
+`Auction.startMBRNSale` carried `nonReentrant` although it is a callback
+behind the LtvDisco gate. `Auction.concludeUnsoldBlacklistAuction` →
+`Cdp.routeFrozenToBadDebt` → `LtvDisco.queueAuction` → `Auction.startMBRNSale`
+re-enters the Auction, so the guard deadlocked every frozen write-off of an
+asset with Disco stake. The guard is removed. No test saw it before because
+the frozen-route suites used a mock Disco that never called back.
+
+### 6.1a The supply-cap vote and its hook (R136, 2026-11-23)
+
+`DiscoCapVoting` no longer reads a voter list. It keeps, for each
+(asset, LTV slot, slot epoch), `sumVtCap = Σ vt × cap` and `sumVt = Σ vt` over
+the counted deposits, in vault tokens. The applied target is
+`Σ_s floor(sumVtCap_s × mbrn_s / vt_s) / Σ_s floor(sumVt_s × mbrn_s / vt_s)`
+over the occupied slots (at most 100). The gas of `applyCap` does not depend on
+the number of voters, so R61 stays fixed with no bound on who may vote. A slash
+changes `mbrn_s` only. A wipe bumps the slot epoch and orphans its sums.
+`LtvDisco` reports every change of a deposit's voting stake, slot or owner
+through `capVoteHook.onDepositChange` in the same transaction: a `try` with no
+gas limit, a starvation check, and a permissionless `sync` as the repair path.
+The class detector is `test/invariants/DiscoCapVotingInvariants.t.sol`.
+
 ### 6.2 Counts
 
 - 172 mutating externals total across 17 contracts.

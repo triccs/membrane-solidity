@@ -326,6 +326,9 @@ Deposit-pro-rata supply-cap voting — **no Rust / CosmWasm analogue** (honey-po
   mirroring `LtvDisco.targetAverageLTV` — a true stake-weighted average only since Q83, 2026-11-13; before
   that `queryAverageLTV` was `MBRN/VT` and this sentence was wrong — and `CuratorRegistry.avoidanceRate`). Do NOT flag the extra contract,
   the CDP seam, or the off-chain-fed voter set as missing-Rust or an incomplete wire. → Source: HP-41; §A7.
+  AMENDED 2026-11-23 (register R136): "LtvDisco's bytecode is unchanged" and "append-only voter set" no
+  longer hold. LtvDisco calls the vote on deposit changes (`capVoteHook`, SET-ONCE), and the voter set
+  is deleted: the vote keeps running sums per LTV slot. See the R136 entries near the end of this file.
 
 - **A fresh or exiting deposit confers ZERO cap-vote weight; EVERY cap move — up OR down — is bounded by a
   continuously-accruing glide allowance; and a voted value above `MembraneConstants.SUPPLY_CAP_SANITY_BOUND`
@@ -1819,12 +1822,31 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   eviction in `proposeRouteAndVote`. DO flag any new loop over `_routes[asset]` (the append-only id
   list) on a path a staker needs to leave.
   → Source: SPEC_MAP `Q93.port.route_live_set`; `test/regression/R60RoutesCannotLockDiscoExits.t.sol`.
-- **A cap vote counts the deposits the voter held when it LAST VOTED.** Looks like stale vote weight:
-  a deposit added after the vote is not counted until the next `castVote`. Intentional (register R61,
-  owner 2026-11-15: "bound the voter set"): the counted deposits of an asset's voters sum to at most
-  512, which bounds `applyCap`. Stake that LEAVES still drops out at once (weight is read live per
-  counted deposit). `castVoteEvicting` and the permissionless `pruneVoter` are the ways into a full
-  set. → Source: SPEC_MAP `Q93.port.cap_vote_counted_deposits`.
+- **A cap vote counts a deposit that aged AFTER its owner voted only after a sync.** Looks like stale
+  vote weight: the tally undercounts that voter until `castVote`, `syncVoter` or `sync` runs. Intentional
+  (register R136, owner 2026-11-23: "The 512 vote cap is clearly a bug no, we'll always have more voters
+  than that"): the vote keeps running sums per (asset, LTV slot, slot epoch) and reads no voter list, so
+  `applyCap` cannot grow with the number of voters (R61 stays fixed) and no staker is shut out. The
+  undercount harms only the voter concerned, and `syncVoter` / `sync` are permissionless. Stake that
+  LEAVES or asks to leave drops out in the same transaction (LtvDisco calls `onDepositChange`). Do NOT
+  flag the missing voter list, the missing bound, or `sync` being permissionless. DO flag any path that
+  lowers a deposit's voting stake, moves its slot or changes its owner without `_capVoteSync`.
+  SUPERSEDES the 2026-11-15 entry "a cap vote counts the deposits the voter held when it LAST VOTED"
+  (the 512 bound, `castVoteEvicting`, `pruneVoter`: all deleted).
+  → Source: SPEC_MAP `Q97.port.cap_vote_slot_tally`, `Q97.port.disco_cap_vote_hook`;
+  `test/invariants/DiscoCapVotingInvariants.t.sol`.
+- **A reverting cap-vote hook does not block a Disco exit, and a starved one does.** Looks
+  inconsistent. Intentional (owner rule 2026-11-17: a hook must not brick a transaction, fallback not
+  a hard gas cap; register R136): `LtvDisco._capVoteSync` calls the hook in a `try` with no gas limit.
+  A revert is logged (`CapVoteHookFailed`) and repaired by `DiscoCapVoting.sync`. But a call that
+  fails with less than `CAP_VOTE_HOOK_MIN_GAS / 63` gas left reverts (`CapVoteHookStarved`), because
+  the caller chose the gas and could otherwise keep its stake counted after leaving.
+  → Source: SPEC_MAP `Q97.port.disco_cap_vote_hook`.
+- **Stake in Disco slots 91 to 100 does not raise an asset's LTV above 90 %.** Looks like a dead
+  range. Intentional for now (register R134, owner 2026-11-17: "Slot range 1 to 100"): the slot is a
+  vote and a loss rank. `LtvDisco.targetAverageLTV` still clamps the reading to `MAX_LTV_HARD_CAP`,
+  and Collateral clamps to the listing cap. Whether the 90 % clamp on the reading also goes is an
+  open owner question (board Q97). → Source: SPEC_MAP `Q97.port.disco_slot_range`.
 - **A Transmuter exit request expires 2 days after its notice and follows the shares.** Looks like a
   user can lose a right they waited 14 days for. Intentional (register R25 / section 16, owner
   2026-11-15: "Every unstake/exit intent expires after 2 days. The Transmuter exit budget with no
