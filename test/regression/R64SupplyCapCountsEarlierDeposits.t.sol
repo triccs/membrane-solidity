@@ -38,6 +38,9 @@ contract R64SupplyCapCountsEarlierDepositsTest is AutonomousCollateralWiringFixt
         capVoting = new DiscoCapVoting(address(disco), address(cdp));
         vm.prank(OWNER);
         cdp.setSupplyCapVoter(address(capVoting));
+        // R136: the LtvDisco reports deposit changes to the vote.
+        vm.prank(OWNER);
+        disco.setCapVoteHook(address(capVoting));
 
         // The rest is `AutonomousCollateralWiringFixture.setUp`.
         newAsset = new MembraneToken("New Asset", "NEW", OWNER);

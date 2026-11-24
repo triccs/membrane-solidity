@@ -71,6 +71,13 @@ interface ICollateralPeerView {
     function peersForOnboarding(bytes32 newAsset) external view returns (bytes32[] memory);
 }
 
+/// @notice R136 — the supply-cap vote (`contracts/DiscoCapVoting.sol`). LtvDisco
+///         tells it when a deposit's voting stake, slot or owner changes, so
+///         the vote stops counting stake in the transaction it leaves.
+interface IDiscoCapVoteHook {
+    function onDepositChange(bytes32 asset, bytes32 key, address owner) external;
+}
+
 /// @title  LtvDisco
 /// @notice Solidity port of `specs/quint/organs/ltv_disco.qnt` (1488 lines).
 ///         Implements the depositor-funded MBRN auction from
@@ -1016,6 +1023,10 @@ contract LtvDisco is
             _syncVotesToStake(asset, msg.sender, stakeBefore, _stakeOf(msg.sender, asset, true));
         }
         // [/STEP 5]
+
+        // [STEP 6: R136 — the reserved stake leaves the supply-cap vote now.]
+        _capVoteSync(asset, depositKey, msg.sender);
+        // [/STEP 6]
     }
 
     /// @notice qnt:399-469 / Rust execute.rs:699-876 CompleteUnstake —
@@ -1133,6 +1144,8 @@ contract LtvDisco is
 
         _ltvReseat(asset);
         if (live) _assertSlotRate(asset, p);
+        // R136: a removed deposit reads as owner zero (its row was deleted).
+        _capVoteSync(asset, dkey, d.user);
     }
 
     /// @notice qnt:472-495 CancelUnstake. Also the "restake" primitive — it has
@@ -1169,6 +1182,8 @@ contract LtvDisco is
             depositPendingVt[depositKey] = _sat(depositPendingVt[depositKey], vtAmount);
             pendingUnstakeVt[user][asset] = _sat(pendingUnstakeVt[user][asset], vtAmount);
             _syncVotesToStake(asset, d.user, stakeBefore, _stakeOf(d.user, asset, true));
+            // R136: the released stake counts in the supply-cap vote again.
+            _capVoteSync(asset, depositKey, d.user);
         }
 
         emit UnstakeCancelled(requestKey, user);
@@ -1214,6 +1229,8 @@ contract LtvDisco is
 
         _ltvReseat(asset);
         if (live) _assertSlotRate(asset, p);
+        // R136: the clawed-back stake leaves the supply-cap vote now.
+        _capVoteSync(asset, depositKey, d.user);
     }
 
     // -----------------------------------------------------------------
@@ -1394,6 +1411,9 @@ contract LtvDisco is
         _ltvReseat(asset);
         _assertSlotRate(asset, ps);
         _assertSlotRate(asset, pd);
+        // R136: the supply-cap vote keeps its sums per slot. Move this
+        // deposit's part from the old slot's sums to the new slot's.
+        _capVoteSync(asset, key, d.user);
         // [/STEP MV-4]
     }
 
@@ -2545,6 +2565,9 @@ contract LtvDisco is
                     _clearVoterVotes(asset, oldOwner);
                     _recomputeActiveSet(asset);
                 }
+                // R136: the stake stops counting for the old owner's cap
+                // proposal now. It counts for the new owner's, if it has one.
+                _capVoteSync(asset, depositKey, newOwner);
             }
         }
         // [/STEP 2]
@@ -3881,4 +3904,71 @@ contract LtvDisco is
         return DecimalNormalizer.fromCanonical(canonicalAmount, d);
     }
 
+    // -----------------------------------------------------------------
+    // R136 — the supply-cap vote hook
+    // -----------------------------------------------------------------
+
+    /// @notice R136 — the supply-cap vote contract (`DiscoCapVoting`). It
+    ///         keeps running sums of the voting stake. LtvDisco calls it on
+    ///         every path that changes a deposit's voting stake, its slot or
+    ///         its owner. Zero ⇒ no call.
+    address public capVoteHook;
+
+    /// @notice R136 — gas the hook must have been given before its failure is
+    ///         accepted. See `_capVoteSync`. Not a cap on the hook: the call
+    ///         forwards all gas.
+    uint256 internal constant CAP_VOTE_HOOK_MIN_GAS = 300_000;
+
+    error CapVoteHookAlreadySet();
+    error CapVoteHookNotAContract();
+    /// @notice R136 — the hook failed and the caller gave too little gas to
+    ///         tell a real failure from a starved call. Send more gas.
+    error CapVoteHookStarved();
+
+    event CapVoteHookSet(address indexed hook);
+    /// @notice R136 — the hook reverted. The deposit change went through. The
+    ///         vote's record of this deposit is stale until anyone calls
+    ///         `DiscoCapVoting.sync(asset, [key])`.
+    event CapVoteHookFailed(bytes32 indexed asset, bytes32 indexed key);
+
+    /// @notice R136 — wire the supply-cap vote. Owner-only and SET-ONCE, so it
+    ///         is fixed at the launch renounce. PORT-ONLY (N4).
+    function setCapVoteHook(address hook) external onlyOwner {
+        if (hook.code.length == 0) revert CapVoteHookNotAContract();
+        if (capVoteHook != address(0)) revert CapVoteHookAlreadySet();
+        capVoteHook = hook;
+        emit CapVoteHookSet(hook);
+    }
+
+    /// @dev R136 — tell the cap vote that deposit `key` changed. `owner` is
+    ///      the deposit's owner AFTER the change (zero when it was removed).
+    ///      Call it after every state write of the change: the hook reads the
+    ///      deposit back through the public getters.
+    ///
+    ///      The hook must not be able to block an exit (owner rule
+    ///      2026-11-17: a hostile hook cannot brick a transaction, and a
+    ///      fallback is better than a hard gas cap). So the call sits in a
+    ///      `try`, with no gas limit. A revert in the hook is logged and the
+    ///      exit goes on. The vote's record of that one deposit is then stale
+    ///      until anyone calls `DiscoCapVoting.sync`.
+    ///
+    ///      One failure is NOT accepted: the caller starving the hook. A call
+    ///      gets at most 63/64 of the gas left (EIP-150). A caller could pick
+    ///      a gas limit that lets the hook run out and still finish the exit
+    ///      on the last 1/64, and so keep its stake counted after it left. If
+    ///      the hook failed and less than 1/63 of CAP_VOTE_HOOK_MIN_GAS is
+    ///      left, the hook had less than CAP_VOTE_HOOK_MIN_GAS: revert, and
+    ///      the caller sends more gas. A hook that fails with that much gas
+    ///      is a broken hook, and it does not block.
+    function _capVoteSync(bytes32 asset, bytes32 key, address owner) private {
+        address hook = capVoteHook;
+        // LOAD-BEARING: a high-level call to an address with no code reverts
+        // outside the `try`. Zero has no code, so this is also the unset case.
+        if (hook.code.length == 0) return;
+        try IDiscoCapVoteHook(hook).onDepositChange(asset, key, owner) {}
+        catch {
+            if (gasleft() < CAP_VOTE_HOOK_MIN_GAS / 63) revert CapVoteHookStarved();
+            emit CapVoteHookFailed(asset, key);
+        }
+    }
 }

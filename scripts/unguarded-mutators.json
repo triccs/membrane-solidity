@@ -454,20 +454,24 @@
       "preconditions": "records msg.sender's own intent, contracts/vaults/DeploymentVaultBase.sol:872"
     },
     "DiscoCapVoting.applyCap(bytes32)": {
-      "rationale": "NatSpec: \"Permissionless crank: recompute the deposit-weighted cap for\" (contracts/DiscoCapVoting.sol:210)",
-      "preconditions": "stated in the cited NatSpec block, contracts/DiscoCapVoting.sol:210-219"
+      "rationale": "NatSpec: \"Permissionless crank: recompute the deposit-weighted cap for\" (contracts/DiscoCapVoting.sol `applyCap`)",
+      "preconditions": "stated in the cited NatSpec block of `applyCap`; reads occupied slots only, never voters (R136)"
     },
     "DiscoCapVoting.castVote(bytes32,uint256)": {
-      "rationale": "Self-keyed: casts or overwrites the caller's own supply-cap proposal. The sender checks moved into the internal helpers `_requireCapAndWeight` and `_castVote` (R61, Q93), so the gate no longer sees them in this body.",
-      "preconditions": "cap in (0, MAX_VOTE_PROPOSAL]; committedWeight(msg.sender, asset) > 0; the vote may not take the asset's counted deposits above MAX_COUNTED_DEPOSITS (contracts/DiscoCapVoting.sol `_requireCapAndWeight`, `_castVote`)"
+      "rationale": "Self-keyed: casts or overwrites the caller's own supply-cap proposal and counts the caller's own committed deposits (R136).",
+      "preconditions": "cap in (0, MAX_VOTE_PROPOSAL]; LtvDisco.capVoteHook == this contract (HookNotWired); the caller's counted weight after the sync is > 0, else NoCommittedStake (contracts/DiscoCapVoting.sol `castVote`, `_syncVoter`)"
     },
     "DiscoCapVoting.clearVote(bytes32)": {
-      "rationale": "Self-keyed: withdraws the caller's own live proposal for `asset` (SCA-T8).",
-      "preconditions": "operates on the caller's own vote, contracts/DiscoCapVoting.sol:205"
+      "rationale": "Self-keyed: withdraws the caller's own live proposal for `asset` and takes the caller's deposits out of the tally (SCA-T8, R136).",
+      "preconditions": "operates on the caller's own vote and the caller's own deposits, contracts/DiscoCapVoting.sol `clearVote`"
     },
-    "DiscoCapVoting.pruneVoter(bytes32,address)": {
-      "rationale": "NatSpec: \"R61 — remove a voter whose counted weight is zero ... Permissionless.\" A permissionless prune is what keeps a voter without stake from holding a place in the bounded voter set.",
-      "preconditions": "the voter is in the asset's voter set and its counted committed weight is zero, else reverts NotAVoter / VoterStillLive (contracts/DiscoCapVoting.sol `pruneVoter`)"
+    "DiscoCapVoting.sync(bytes32,bytes32[])": {
+      "rationale": "NatSpec: \"R136 — the same for named deposits. Permissionless.\" It makes the record of each named deposit equal to what LtvDisco holds now. It is the repair path for a failed hook call, so it must not depend on any caller.",
+      "preconditions": "LtvDisco.capVoteHook == this contract, else reverts HookNotWired; a deposit is counted only when it exists under the asset, is 14 days old, its owner has a proposal and it has voting MBRN (contracts/DiscoCapVoting.sol `sync`, `_syncDeposit`)"
+    },
+    "DiscoCapVoting.syncVoter(bytes32,address)": {
+      "rationale": "NatSpec: \"R136 — bring the tally in line with the deposits of `voter` ... Permissionless: it only ever makes the tally equal to what LtvDisco holds now.\" Anyone counts a voter's deposit that aged after the vote.",
+      "preconditions": "LtvDisco.capVoteHook == this contract, else reverts HookNotWired; at most MAX_USER_DEPOSITS_PER_ASSET (100) deposits are read (contracts/DiscoCapVoting.sol `syncVoter`, `_syncVoter`)"
     },
     "DiscoVault.applyCuratorFee()": {
       "rationale": "NatSpec: \"Finalize a matured curator-fee increase. Permissionless.\" (contracts/vaults/AlignedVaultBase.sol:286)",
