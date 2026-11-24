@@ -419,6 +419,7 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 - `address pointsSystemContract`      — optional sink.
 - `address collateralContract`        — sole caller of `markAssetsBootstrapped`.
 - `address public liqQueueContract` — PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LtvDisco.sol:422`). The LiqQueue this disco self-wires during autonomous onboarding (STEP BA-7 `addQueue` leg). Owner-set via `setLiqQueueContract` (`onlyOwner`, launch-window only — dies at renounce); zero ⇒ the queue leg of BA-7 is skipped. The LiqQueue must grant this disco reciprocally via `LiqQueue.setLtvDiscoContract`. See `specs/AUTONOMOUS_COLLATERAL.md` §12.
+- `address public capVoteHook` — PORT-ONLY (R136, 2026-11-23). The supply-cap vote (`DiscoCapVoting`). SET-ONCE by the owner through `setCapVoteHook` (launch window; must be a contract). LtvDisco calls `IDiscoCapVoteHook(capVoteHook).onDepositChange(asset, key, owner)` after every change of a deposit's voting stake, slot or owner. Declared LAST in the contract so no earlier storage slot moves. Zero ⇒ no call.
 
 **Cross-organ — Phase O.1.B genesis-asset votability flip:**
 
@@ -1189,7 +1190,7 @@ check, and outer atomic rollback remain the safety boundary
   (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
   manager machinery removed from the base organs). Preconditions:
   `amount ≥ config.minimumDeposit`, `¬assetAuction[asset].active`,
-  and (Q83) `slot` enterable: `1 ≤ slot ≤ MAX_DISCO_SLOT (90)`, and inside
+  and (Q83) `slot` enterable: `1 ≤ slot ≤ MAX_DISCO_SLOT (100; R134, was 90 until 2026-11-23)`, and inside
   the queue band with `assetQueue.active` if a queue exists (else
   `InvalidSlot` / `AssetQueueInactive`). `slot` is the deposit's LTV vote
   in whole percent. ERC-4626-style mint AT THE SLOT RATE:
@@ -1453,6 +1454,22 @@ Stream 1 setters:
   `LtvDisco.sol:684`). Wires the LiqQueue the disco self-wires at STEP BA-7.
   Launch-window only (dies at renounce); event `LiqQueueContractUpdated`. The
   LiqQueue must grant this disco reciprocally via `LiqQueue.setLtvDiscoContract`.
+- `setCapVoteHook(address hook) onlyOwner` — PORT-ONLY (R136). SET-ONCE:
+  reverts `CapVoteHookNotAContract` when `hook` has no code and
+  `CapVoteHookAlreadySet` on a second call. Event `CapVoteHookSet`.
+- **The cap-vote hook, `_capVoteSync(asset, key, owner)` (private, R136).**
+  Called AFTER the state writes of: `requestUnstake` (STEP 6),
+  `completeUnstake` (last line; a removed deposit reads as owner zero),
+  `_cancelUnstake` (when the deposit exists), `acquisitionUnstake` (last line),
+  `_moveDepositSlot` (STEP MV-4) and the owner change in `updateDeposit`.
+  Behaviour: no code at `capVoteHook` ⇒ return. Else
+  `try hook.onDepositChange(asset, key, owner)` with NO gas limit. On a revert:
+  if `gasleft() < CAP_VOTE_HOOK_MIN_GAS / 63` (300,000 / 63) the whole call
+  reverts `CapVoteHookStarved` (EIP-150: the caller chose the gas and could
+  otherwise starve the hook and keep its stake counted); otherwise emit
+  `CapVoteHookFailed(asset, key)` and go on. So a reverting hook never blocks
+  an unstake, a move or a transfer (owner rule 2026-11-17).
+  `DiscoCapVoting.sync(asset, [key])` repairs the vote's record afterwards.
 
 ### 2.3 RevenueDistributor — externals
 
@@ -1724,6 +1741,13 @@ active allocation (AUC-M-01 / A-D-04) in try/catch (admin priority
 over misbehaving sink), then deletes everything.
 
 #### 2.4.4 `startMBRNSale(uint256 maxCdt, bytes32 asset, uint256 mbrnAllocation)` (`:L517`)
+
+- **Reentrancy (R125, 2026-11-23):** NOT `nonReentrant`. It is an
+  intra-protocol callback behind the LtvDisco caller gate.
+  `concludeUnsoldBlacklistAuction` holds this contract's guard while
+  `Cdp.routeFrozenToBadDebt` runs the waterfall, and the waterfall's Disco step
+  opens the MBRN sale here. With the guard every frozen write-off reverted
+  `ReentrancyGuardReentrantCall` when the asset had any Disco stake.
 
 - **Auth:** `msg.sender == ltvDiscoContract`. `maxCdt > 0 ∧ mbrnAllocation > 0`.
 - **State writes:**
@@ -2409,7 +2433,7 @@ Owner ruling 2026-11-13 ("Disco obviously needs to be fixed"). Memo:
 Quint: `organs/ltv_disco.qnt:13-20, :243-257, :1181-1300`.
 
 ```
-slot                    — LTV vote in whole percent, 1..MAX_DISCO_SLOT (90)
+slot                    — LTV vote in whole percent, 1..MAX_DISCO_SLOT (100; R134)
 SlotPool{mbrn, vt, revPerVt, lastRate, epoch}   per (asset, slot)
 
 deposit:   vt := amount × p.vt / p.mbrn  (1:1 if p.vt == 0);  p.vt += vt; p.mbrn += amount
@@ -3174,6 +3198,10 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-63 | (Q83) `Σ slot shares ≤ amount` and a slot's share depends only on `(above, mbrn, total)` (split-invariance) | `_distributeRevenue` |
 | VO-64 | (Q83) a deposit whose slot epoch was wiped has effective balance 0, vote stake 0, and claims exactly the revenue accrued up to the wipe | `_depositMbrn`, `_pendingRevenue`, `_epochEndRevPerVt` |
 | VO-65 | (Q83, R70) while `Collateral.isAssetInOnboarding(a)`, `queryAverageLTV(a) == Collateral.assets(a).temp_ltv` (or 0 when that is 0) and `_ltvTrack[a].checkpointAt == onboarding_window_end`; `Collateral.currentMaxLTV(a)` is equal in the last second of the window and the first second after it | `_ltvReseat`, `_ltvPinToOnboarding`, `_ltvElapsed`, `_ltvCheckpoint` |
+| VO-66 | (R134) a deposit or a move may ENTER slot `s` iff `1 ≤ s ≤ 100` (and inside the queue band when a queue exists); every slot walk reaches slot 100; `targetAverageLTV ≤ MAX_LTV_HARD_CAP` for any stake distribution | `_requireEnterableSlot`, `_distributeRevenue`, `addDepositTokenRevenue`, `sendMBRNForSale`, `targetAverageLTV`; `test/regression/R134DiscoSlotRange.t.sol` |
+| VO-67 | (R136) after any call that changes `backingDeposits[k].vaultTokens`, `depositPendingVt[k]`, `depositSlotOf[k]` or `backingDeposits[k].user`, `_capVoteSync` has run for `k` in the same call (or the call reverted) | the six call sites of `_capVoteSync`; `test/invariants/DiscoCapVotingInvariants.t.sol` T2 |
+| VO-68 | (R136) a revert of the hook never reverts the Disco call when at least `CAP_VOTE_HOOK_MIN_GAS` reached the hook; no gas limit lets a `requestUnstake` land while the deposit's stake stays counted | `_capVoteSync`; `test/DiscoCapVoting.t.sol` `test_R136_revertingHook_cannotBlockAnExit_andASyncRepairs`, `test_R136_noGasLimit_keepsLeavingStakeCounted` |
+| VO-69 | (R125) `Auction.startMBRNSale` succeeds when called by the LtvDisco from inside `concludeUnsoldBlacklistAuction` | `startMBRNSale`; `test/regression/R125FrozenRouteCascade.t.sol` |
 
 ---
 

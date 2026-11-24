@@ -1300,7 +1300,9 @@ contract DeployFullSystem is Script {
     ///      HP-40 skin lens, and WRITES the guardrailed (time-committed weight /
     ///      continuous symmetric 20%-per-7d glide / overflow-sanity bound) cap
     ///      into the CDP.
-    ///      LtvDisco's bytecode is unchanged — the vote ledger lives here.
+    ///      The vote ledger lives here. R136: LtvDisco calls it on deposit
+    ///      changes (`setCapVoteHook`, SET-ONCE), so the vote can keep running
+    ///      sums and count every staker.
     ///      docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41.
     function _wireCapVoting(Sys memory s) internal {
         // FrontendLens is still deployed for its other read surfaces; the
@@ -1310,6 +1312,10 @@ contract DeployFullSystem is Script {
         s.capVoting = new DiscoCapVoting(address(s.disco), address(s.cdp));
         // SET-ONCE: the voting contract becomes the sole voted-cap writer.
         s.cdp.setSupplyCapVoter(address(s.capVoting));
+        // R136, SET-ONCE: the LtvDisco tells the vote when a deposit's voting
+        // stake, slot or owner changes. The vote keeps running sums and
+        // refuses to count anything until this is wired (`HookNotWired`).
+        s.disco.setCapVoteHook(address(s.capVoting));
     }
 
     /// @dev W7 (PORT-ONLY N4, docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A12
@@ -2004,6 +2010,8 @@ contract DeployFullSystem is Script {
         // the live disco, or cap votes cannot reach the CDP. (The manager-skin
         // lens wiring is DELETED per §6 RULED 2026-08-23.)
         require(s.cdp.supplyCapVoter() == address(s.capVoting), "DEPLOY: cdp.supplyCapVoter != capVoting");
+        // R136: without the hook the cap vote cannot follow stake that leaves.
+        require(s.disco.capVoteHook() == address(s.capVoting), "DEPLOY: disco.capVoteHook != capVoting");
         require(address(s.capVoting.disco()) == address(s.disco), "DEPLOY: capVoting.disco != disco");
         require(address(s.capVoting.cdp()) == address(s.cdp), "DEPLOY: capVoting.cdp != cdp");
 

@@ -8,7 +8,7 @@ AllowAllDeploymentVaultProvenance	240
 AssetFreezeList	57
 AsyncAdapterDescriptor	1930
 AsyncExitLedger	6088
-Auction	17273
+Auction	17268
 AuctionInvariants	57
 AuctionStreaming4626	16560
 AuctionStreaming4626Factory	3496
@@ -28,7 +28,7 @@ CapControllerInvariants	57
 CarryLens	15033
 CarryStage5ProvenanceManifest	12128
 CarryWithdrawalWindow	57
-Cdp	64602
+Cdp	64371
 CdpInternal	57
 CdpInvariants	57
 CdpRouter	9501
@@ -66,7 +66,7 @@ DeploymentVaultYearnV2	22413
 DirectVenueFamilyBinding	2258
 DirectVenueFamilyBindingHash	57
 DirectVenueFamilyFactory	5466
-DiscoCapVoting	5783
+DiscoCapVoting	6743
 DiscoVault	19888
 DiscoVaultFactory	22772
 E2E_Disco	118
@@ -104,7 +104,7 @@ LenderYieldAllocationLedger	9485
 LiqQueue	24130
 LiqQueueEagerReference	22983
 LiqQueueInvariants	57
-LiquidationEngine	22768
+LiquidationEngine	22923
 LiquidationEngineInvariants	57
 LiquidationEscrow	3057
 LiquidationGasSnapshot	57
@@ -114,7 +114,7 @@ LqBidderDeployer	21688
 LqBidderVault	17377
 LqProfileRegistry	22213
 LqProfileRegistryHarness	2491
-LtvDisco	55014
+LtvDisco	55485
 LtvDiscoInvariants	57
 LyingVenue	675
 Math	57

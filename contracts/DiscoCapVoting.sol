@@ -6,12 +6,8 @@ import {MembraneMath} from "./lib/Math.sol";
 
 /// @title  ILtvDiscoCapViews
 /// @notice Minimal read slice of `contracts/LtvDisco.sol` consumed by the
-///         cap-voting weight computation. Every function below is a public /
-///         external getter on the live LtvDisco (auto-getters for the public
-///         `backingDeposits` / `pendingUnstakeVt` mappings and the bounded
-///         per-(user,asset) deposit-key enumerators). Reading them lets this
-///         contract derive a voter's TIME-COMMITTED stake without LtvDisco
-///         knowing anything about the vote — LtvDisco's bytecode is unchanged.
+///         cap vote. Every function below is a public / external getter on
+///         the live LtvDisco.
 interface ILtvDiscoCapViews {
     function userDepositKeysLength(address user, bytes32 asset) external view returns (uint256);
     function userDepositKeysAt(address user, bytes32 asset, uint256 i) external view returns (bytes32);
@@ -31,6 +27,20 @@ interface ILtvDiscoCapViews {
     ///      VT reserved by its active unstake requests; 0 for a deposit whose
     ///      slot was wiped by a slash.
     function depositVotingBalanceOf(bytes32 key) external view returns (uint256);
+    function assetOfDeposit(bytes32 key) external view returns (bytes32);
+    function depositSlotOf(bytes32 key) external view returns (uint8 slot, uint64 epoch);
+    function depositPendingVt(bytes32 key) external view returns (uint256);
+    /// @dev One LTV slot pool: its MBRN, its vault tokens and its epoch. A
+    ///      slash lowers `mbrnAmount`. A slash that wipes the slot bumps
+    ///      `epoch` and zeroes `vt`.
+    function slotOf(bytes32 asset, uint256 slot)
+        external
+        view
+        returns (uint256 mbrnAmount, uint256 vt, uint256 revPerVt, uint64 epoch);
+    /// @dev Bit `s` is set when slot `s` of `asset` holds MBRN.
+    function slotBitmap(bytes32 asset) external view returns (uint256);
+    /// @dev R136: the contract LtvDisco calls when a deposit changes.
+    function capVoteHook() external view returns (address);
 }
 
 /// @title  ICdpCapSink
@@ -62,11 +72,28 @@ interface ICdpCapSink {
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A7 HP-41. No `.qnt` edit.
 ///
 ///         This is a SEPARATE contract by design: LtvDisco is EIP-170-red and
-///         has no on-chain per-entity CAP-proposal storage or depositor
-///         enumeration. The proposal ledger + voter set therefore live here;
-///         LtvDisco is only READ. (Q83 put the LTV slot ladder itself back
+///         has no on-chain per-entity CAP-proposal storage. The proposals and
+///         the tally live here. (Q83 put the LTV slot ladder itself back
 ///         on-chain in LtvDisco — port plan decision #4 is reversed — but a
 ///         cap proposal is a free number per voter, not a slot.)
+///
+///         R136 (owner 2026-11-23: "The 512 vote cap is clearly a bug no,
+///         we'll always have more voters than that"): the vote counts EVERY
+///         staker. There is no voter list and no bound on voters or deposits.
+///         The tally is a pair of running sums for each (asset, LTV slot,
+///         slot epoch), in vault tokens:
+///             sumVtCap = Σ vt × cap        sumVt = Σ vt
+///         over the counted deposits of that slot. One vault token of a slot
+///         is worth `slot.mbrn / slot.vt` MBRN, the same for every deposit in
+///         it. So
+///             cap = Σ_slots rate × sumVtCap  /  Σ_slots rate × sumVt
+///         and `applyCap` loops over the occupied slots only (at most 100),
+///         never over voters. A slash changes `rate` and needs no per-voter
+///         work. A slash that wipes a slot bumps its epoch, and the sums of
+///         the dead epoch are never read again.
+///         LtvDisco calls `onDepositChange` on every path that changes a
+///         deposit's voting stake, its slot or its owner, so stake that
+///         leaves or asks to leave stops counting in the same transaction.
 ///
 ///         Guardrails (all four, HP-41):
 ///         (a) vote weight from time-committed / locked deposits ONLY — a
@@ -134,32 +161,14 @@ contract DiscoCapVoting {
 
     /// @notice Overflow-safety bound on an individual proposal, re-based on the
     ///         sanity bound. Kept an order of magnitude above it so guardrail
-    ///         (c) still has a clampable band, while keeping Σ(weight·cap)
-    ///         inside 256 bits: a proposal is < 2^132, and `committedWeight` is
-    ///         a sum of LtvDisco vault-token balances (MBRN-denominated, so far
-    ///         below 2^100 for any real supply), hence each `weight·cap` term
-    ///         is < 2^232 and ~2^24 voters can be summed before wrapping.
+    ///         (c) still has a clampable band, while keeping Σ(vt·cap) inside
+    ///         256 bits: a proposal is < 2^132, so a slot's `sumVtCap` fits
+    ///         while the slot's vault tokens stay under 2^124 (2.1e37). One
+    ///         MBRN mints at most 1e9 vault tokens (LtvDisco's slot rate
+    ///         floor), so that is 2.1e10 whole MBRN in ONE slot at the worst
+    ///         rate. The sums use checked arithmetic: past that point a new
+    ///         count reverts, an exit never does.
     uint256 public constant MAX_VOTE_PROPOSAL = MembraneConstants.SUPPLY_CAP_SANITY_BOUND * 10;
-
-    /// @notice R61 — the most LtvDisco deposits one asset's vote may count,
-    ///         summed over its voters. It bounds the work of `applyCap`.
-    /// @dev    A GAS-SAFETY bound, not an economic one. `applyCap` reads every
-    ///         voter and every deposit that voter's vote counts. With this
-    ///         bound the worst case stays far under the per-transaction gas
-    ///         cap (EIP-7825, 16,777,216), whoever votes: measured by
-    ///         `test_R61_applyCap_worstCaseGas_staysUnderTheTxGasCap`.
-    ///         Before it, the voter list only grew, a past voter was read for
-    ///         ever, and one aged minimum deposit passed from address to
-    ///         address made any number of dead voters: 3,860 of them put
-    ///         `applyCap` over the cap and froze the asset's supply cap
-    ///         (board R61, run 2026-11-13).
-    ///         A voter holds as much of the bound as it has deposits when it
-    ///         votes (at most `LtvDisco.MAX_USER_DEPOSITS_PER_ASSET`). When the
-    ///         bound is reached, a voter with MORE committed weight takes the
-    ///         place of one with less (`castVoteEvicting`), and anyone removes
-    ///         a voter whose weight is zero (`pruneVoter`). So a place cannot
-    ///         be held without stake, and the largest stakes always fit.
-    uint256 public constant MAX_COUNTED_DEPOSITS = 512;
 
     // -----------------------------------------------------------------
     // Vote ledger
@@ -167,21 +176,30 @@ contract DiscoCapVoting {
 
     /// @notice asset ⇒ voter ⇒ proposed cap (0 ⇒ no live proposal).
     mapping(bytes32 => mapping(address => uint256)) public proposedCap;
-    /// @notice asset ⇒ the voters with a live proposal (LtvDisco exposes no
-    ///         on-chain depositor enumeration, so the voter set is tracked
-    ///         here). R61: a real set — `clearVote`, `pruneVoter` and
-    ///         `castVoteEvicting` remove from it — bounded through
-    ///         `MAX_COUNTED_DEPOSITS`.
-    mapping(bytes32 => address[]) internal _voters;
-    /// @dev asset ⇒ voter ⇒ index in `_voters[asset]` plus one (0 ⇒ absent).
-    mapping(bytes32 => mapping(address => uint256)) internal _voterSlot;
-    /// @notice asset ⇒ voter ⇒ how many of the voter's deposits its vote
-    ///         counts: the deposits it held when it last voted. Deposits
-    ///         added later count after the voter votes again.
-    mapping(bytes32 => mapping(address => uint256)) public countedDeposits;
-    /// @notice asset ⇒ Σ `countedDeposits` over its voters. At most
-    ///         `MAX_COUNTED_DEPOSITS`.
-    mapping(bytes32 => uint256) public countedDepositsTotal;
+
+    /// @notice R136 — what the tally holds for one deposit: the vault tokens
+    ///         it counts, the cap they vote for, and the slot and slot epoch
+    ///         whose sums hold them. `vt == 0` ⇒ the deposit is not counted.
+    /// @dev    The cap is stored with the deposit so that taking the deposit
+    ///         out of the sums never depends on what its owner proposes now.
+    ///         `cap <= MAX_VOTE_PROPOSAL < 2^132`, so it fits uint136.
+    struct Counted {
+        uint256 vt;
+        uint136 cap;
+        uint8 slot;
+        uint64 epoch;
+    }
+
+    /// @notice R136 — the running sums of one (asset, slot, slot epoch).
+    struct Tally {
+        uint256 sumVtCap;
+        uint256 sumVt;
+    }
+
+    /// @dev asset ⇒ deposit key ⇒ its counted record.
+    mapping(bytes32 => mapping(bytes32 => Counted)) internal _counted;
+    /// @dev asset ⇒ `slot | epoch << 8` ⇒ the sums.
+    mapping(bytes32 => mapping(uint256 => Tally)) internal _tally;
 
     /// @notice asset ⇒ timestamp of the last cap MOVE. This is the glide
     ///         ACCRUAL ANCHOR, not an epoch anchor: allowance accrues from it
@@ -199,19 +217,18 @@ contract DiscoCapVoting {
     error ProposalTooLarge(uint256 cap, uint256 max);
     error NoCommittedStake(address voter, bytes32 asset);
     error NoLiveVotes(bytes32 asset);
-    /// @notice R61 — the asset's vote already counts `MAX_COUNTED_DEPOSITS`
-    ///         deposits. Use `castVoteEvicting`, or `pruneVoter` a dead voter.
-    error VoterSetFull(bytes32 asset, uint256 wouldCount, uint256 max);
-    /// @notice R61 — `voter` has no vote on `asset`.
-    error NotAVoter(bytes32 asset, address voter);
-    /// @notice R61 — a voter may only take the place of one with LESS weight.
-    error EvictWeightNotLower(address voter, uint256 itsWeight, uint256 callerWeight);
-    /// @notice R61 — `pruneVoter` on a voter that still has weight.
-    error VoterStillLive(address voter, uint256 weight);
+    /// @notice R136 — the LtvDisco does not call this contract on deposit
+    ///         changes (`LtvDisco.capVoteHook` is not this address). Counting
+    ///         a deposit then could keep stake counted after it left.
+    error HookNotWired();
+    /// @notice R136 — `onDepositChange` called by anyone but the LtvDisco.
+    error NotDisco();
 
     event CapVoted(bytes32 indexed asset, address indexed voter, uint256 proposedCap);
     event VoteCleared(bytes32 indexed asset, address indexed voter);
-    event VoterRemoved(bytes32 indexed asset, address indexed voter, address indexed by);
+    /// @notice R136 — the tally now counts `vt` vault tokens of deposit `key`
+    ///         for `cap` (both 0 ⇒ the deposit left the tally).
+    event DepositCounted(bytes32 indexed asset, bytes32 indexed key, uint256 vt, uint256 cap);
     event CapApplied(bytes32 indexed asset, uint256 applied, uint256 weightedAverage, uint256 priorCap);
 
     // -----------------------------------------------------------------
@@ -231,91 +248,132 @@ contract DiscoCapVoting {
     /// @notice Cast (or overwrite) a supply-cap proposal for `asset`. Requires
     ///         the caller to hold committed weight (guardrail a) — a just-
     ///         deposited or exiting voter is rejected.
-    /// @dev    R61: reverts `VoterSetFull` when the vote would count more than
-    ///         `MAX_COUNTED_DEPOSITS` deposits. Then use `castVoteEvicting`.
+    /// @dev    R136: the vote counts every deposit the caller holds that is
+    ///         committed now. The work is the caller's own (at most
+    ///         `LtvDisco.MAX_USER_DEPOSITS_PER_ASSET` deposits) and does not
+    ///         depend on how many others vote. A deposit that becomes
+    ///         committed later is counted by the next `castVote`, or by
+    ///         `syncVoter` / `sync`, which anyone may call.
     function castVote(bytes32 asset, uint256 cap) external {
-        _requireCapAndWeight(asset, cap);
-        _castVote(asset, cap);
-    }
-
-    /// @notice R61 — `castVote`, after removing the named voters. Each must
-    ///         have strictly LESS committed weight than the caller. A voter
-    ///         whose stake has left has weight zero, so any staker removes it.
-    /// @dev    The caller names whom to remove, so the cost is the caller's
-    ///         own and does not grow with the size of the set.
-    function castVoteEvicting(bytes32 asset, uint256 cap, address[] calldata evict) external {
-        uint256 mine = _requireCapAndWeight(asset, cap);
-        for (uint256 i = 0; i < evict.length; ++i) {
-            address v = evict[i];
-            if (v == msg.sender) continue;
-            if (_voterSlot[asset][v] == 0) revert NotAVoter(asset, v);
-            uint256 w = _countedWeight(v, asset);
-            if (w >= mine) revert EvictWeightNotLower(v, w, mine);
-            _removeVoter(asset, v);
-        }
-        _castVote(asset, cap);
-    }
-
-    /// @dev The checks `castVote` always made, in the order it made them.
-    function _requireCapAndWeight(bytes32 asset, uint256 cap) internal view returns (uint256 w) {
         if (cap == 0) revert ZeroCap();
         if (cap > MAX_VOTE_PROPOSAL) revert ProposalTooLarge(cap, MAX_VOTE_PROPOSAL);
-        w = committedWeight(msg.sender, asset);
-        if (w == 0) revert NoCommittedStake(msg.sender, asset);
-    }
-
-    function _castVote(bytes32 asset, uint256 cap) internal {
-        // The vote counts the deposits the voter holds NOW.
-        uint256 n = disco.userDepositKeysLength(msg.sender, asset);
-        uint256 total = countedDepositsTotal[asset] - countedDeposits[asset][msg.sender] + n;
-        if (total > MAX_COUNTED_DEPOSITS) revert VoterSetFull(asset, total, MAX_COUNTED_DEPOSITS);
-        countedDepositsTotal[asset] = total;
-        countedDeposits[asset][msg.sender] = n;
-
-        if (_voterSlot[asset][msg.sender] == 0) {
-            _voters[asset].push(msg.sender);
-            _voterSlot[asset][msg.sender] = _voters[asset].length;
-        }
+        _requireHookWired();
         proposedCap[asset][msg.sender] = cap;
-
+        if (_syncVoter(asset, msg.sender) == 0) revert NoCommittedStake(msg.sender, asset);
         emit CapVoted(asset, msg.sender, cap);
     }
 
-    /// @notice Withdraw the caller's live proposal for `asset`. R61: this
-    ///         also takes the caller out of the voter set.
+    /// @notice Withdraw the caller's live proposal for `asset`. Every deposit
+    ///         of the caller leaves the tally.
     function clearVote(bytes32 asset) external {
-        if (_voterSlot[asset][msg.sender] != 0) _removeVoter(asset, msg.sender);
         proposedCap[asset][msg.sender] = 0;
+        _syncVoter(asset, msg.sender);
         emit VoteCleared(asset, msg.sender);
     }
 
-    /// @notice R61 — remove a voter whose counted weight is zero (its stake
-    ///         left, moved to another address, or is on its way out).
-    ///         Permissionless. A voter with weight cannot be removed this way.
-    function pruneVoter(bytes32 asset, address voter) external {
-        if (_voterSlot[asset][voter] == 0) revert NotAVoter(asset, voter);
-        uint256 w = _countedWeight(voter, asset);
-        if (w != 0) revert VoterStillLive(voter, w);
-        _removeVoter(asset, voter);
+    /// @notice R136 — bring the tally in line with the deposits of `voter`
+    ///         under `asset`. Permissionless: it only ever makes the tally
+    ///         equal to what LtvDisco holds now. Use it after a deposit of a
+    ///         voter has aged past the commitment period.
+    /// @return weight the MBRN weight the voter's deposits now count.
+    function syncVoter(bytes32 asset, address voter) external returns (uint256 weight) {
+        _requireHookWired();
+        return _syncVoter(asset, voter);
     }
 
-    /// @dev Swap-and-pop. Clears the proposal and returns the voter's part of
-    ///      the deposit bound.
-    function _removeVoter(bytes32 asset, address voter) internal {
-        address[] storage vs = _voters[asset];
-        uint256 idx = _voterSlot[asset][voter] - 1;
-        uint256 last = vs.length - 1;
-        if (idx != last) {
-            address moved = vs[last];
-            vs[idx] = moved;
-            _voterSlot[asset][moved] = idx + 1;
+    /// @notice R136 — the same for named deposits. Permissionless. This is
+    ///         also the repair path: if a `onDepositChange` call from LtvDisco
+    ///         ever failed, `sync` on that deposit key sets its record right,
+    ///         also when the deposit no longer exists.
+    function sync(bytes32 asset, bytes32[] calldata keys) external {
+        _requireHookWired();
+        for (uint256 i = 0; i < keys.length; ++i) {
+            _syncDeposit(asset, keys[i]);
         }
-        vs.pop();
-        delete _voterSlot[asset][voter];
-        countedDepositsTotal[asset] -= countedDeposits[asset][voter];
-        delete countedDeposits[asset][voter];
-        delete proposedCap[asset][voter];
-        emit VoterRemoved(asset, voter, msg.sender);
+    }
+
+    /// @notice R136 — LtvDisco calls this in the transaction that changes a
+    ///         deposit: an unstake request, a completed or cancelled unstake,
+    ///         a clawback, a slot move, a change of owner. `owner` is the
+    ///         deposit's owner after the change (zero when it was removed).
+    /// @dev    `owner` is only a hint that lets the common case return early:
+    ///         a deposit that is not counted and whose owner has no proposal.
+    ///         Whenever anything may change, the deposit is read from LtvDisco.
+    function onDepositChange(bytes32 asset, bytes32 key, address owner) external {
+        if (msg.sender != address(disco)) revert NotDisco();
+        if (_counted[asset][key].vt == 0 && proposedCap[asset][owner] == 0) return;
+        _syncDeposit(asset, key);
+    }
+
+    function _requireHookWired() internal view {
+        if (disco.capVoteHook() != address(this)) revert HookNotWired();
+    }
+
+    function _syncVoter(bytes32 asset, address voter) internal returns (uint256 weight) {
+        uint256 n = disco.userDepositKeysLength(voter, asset);
+        for (uint256 i = 0; i < n; ++i) {
+            weight += _syncDeposit(asset, disco.userDepositKeysAt(voter, asset, i));
+        }
+    }
+
+    /// @dev Make the record of deposit `key` equal to what LtvDisco holds.
+    ///      A deposit is counted when it exists under `asset`, is committed
+    ///      (age ≥ COMMITMENT_PERIOD_S), its owner has a proposal and it has
+    ///      voting MBRN (so its slot epoch is live). It counts the vault
+    ///      tokens that are not reserved by an unstake request.
+    /// @return weight the deposit's voting MBRN if it is counted, else 0.
+    function _syncDeposit(bytes32 asset, bytes32 key) internal returns (uint256 weight) {
+        uint256 vt;
+        uint256 cap;
+        uint8 slot;
+        uint64 epoch;
+        {
+            (address owner,,, uint256 vaultTokens,, uint256 startTime, bool exists) = disco.backingDeposits(key);
+            // (a) fresh deposits carry no weight.
+            if (exists && startTime + COMMITMENT_PERIOD_S <= block.timestamp && disco.assetOfDeposit(key) == asset) {
+                cap = proposedCap[asset][owner];
+                if (cap != 0) {
+                    weight = disco.depositVotingBalanceOf(key);
+                    if (weight != 0) {
+                        // weight != 0 ⇒ vaultTokens > the reserved part.
+                        vt = vaultTokens - disco.depositPendingVt(key);
+                        (slot, epoch) = disco.depositSlotOf(key);
+                    }
+                }
+            }
+        }
+        if (vt == 0) {
+            cap = 0;
+            weight = 0;
+        }
+
+        Counted storage c = _counted[asset][key];
+        uint256 oldVt = c.vt;
+        if (oldVt == vt && (vt == 0 || (c.cap == cap && c.slot == slot && c.epoch == epoch))) return weight;
+
+        if (oldVt != 0) {
+            Tally storage t0 = _tally[asset][_bucket(c.slot, c.epoch)];
+            t0.sumVtCap -= oldVt * c.cap;
+            t0.sumVt -= oldVt;
+        }
+        if (vt != 0) {
+            Tally storage t1 = _tally[asset][_bucket(slot, epoch)];
+            // Checked: a product above 2^256 reverts this count, never an exit
+            // (LtvDisco calls `onDepositChange` under try/catch).
+            t1.sumVtCap += vt * cap;
+            t1.sumVt += vt;
+            c.vt = vt;
+            c.cap = uint136(cap);
+            c.slot = slot;
+            c.epoch = epoch;
+        } else {
+            delete _counted[asset][key];
+        }
+        emit DepositCounted(asset, key, vt, cap);
+    }
+
+    function _bucket(uint256 slot, uint256 epoch) internal pure returns (uint256) {
+        return slot | (epoch << 8);
     }
 
     /// @notice Permissionless crank: recompute the deposit-weighted cap for
@@ -363,24 +421,10 @@ contract DiscoCapVoting {
     ///         slash one vault token is worth a different amount of MBRN in
     ///         each slot — and vault tokens minted in a heavily slashed slot
     ///         would be cheap weight. Effective MBRN is the stake at risk.
+    ///         R136: this is what the voter's vote WOULD count after a sync.
+    ///         `countedWeight` is what the tally counts now.
     function committedWeight(address voter, bytes32 asset) public view returns (uint256 w) {
-        return _weightOver(voter, asset, type(uint256).max);
-    }
-
-    /// @notice R61 — the weight a voter's VOTE carries: the committed weight
-    ///         of the deposits its vote counts (`countedDeposits`).
-    function countedWeight(address voter, bytes32 asset) external view returns (uint256) {
-        return _countedWeight(voter, asset);
-    }
-
-    function _countedWeight(address voter, bytes32 asset) internal view returns (uint256) {
-        return _weightOver(voter, asset, countedDeposits[asset][voter]);
-    }
-
-    /// @dev Committed weight over the voter's first `maxDeposits` deposits.
-    function _weightOver(address voter, bytes32 asset, uint256 maxDeposits) internal view returns (uint256 w) {
         uint256 n = disco.userDepositKeysLength(voter, asset);
-        if (n > maxDeposits) n = maxDeposits;
         for (uint256 i = 0; i < n; ++i) {
             bytes32 key = disco.userDepositKeysAt(voter, asset, i);
             (,,,,, uint256 startTime, bool exists) = disco.backingDeposits(key);
@@ -389,6 +433,41 @@ contract DiscoCapVoting {
             if (startTime + COMMITMENT_PERIOD_S > block.timestamp) continue;
             w += disco.depositVotingBalanceOf(key);
         }
+    }
+
+    /// @notice R136 — the MBRN weight the tally counts for `voter` now: the
+    ///         counted vault tokens of the deposits it holds, at each slot's
+    ///         live rate. Never above `committedWeight`.
+    function countedWeight(address voter, bytes32 asset) external view returns (uint256 w) {
+        uint256 n = disco.userDepositKeysLength(voter, asset);
+        for (uint256 i = 0; i < n; ++i) {
+            Counted storage c = _counted[asset][disco.userDepositKeysAt(voter, asset, i)];
+            uint256 cvt = c.vt;
+            if (cvt == 0) continue;
+            (uint256 slotMbrn, uint256 slotVt,, uint64 ep) = disco.slotOf(asset, c.slot);
+            if (ep != c.epoch || slotVt == 0) continue;
+            w += MembraneMath.mulRatio(cvt, slotMbrn, slotVt);
+        }
+    }
+
+    /// @notice R136 — the counted record of one deposit.
+    function countedOf(bytes32 asset, bytes32 key)
+        external
+        view
+        returns (uint256 vt, uint256 cap, uint8 slot, uint64 epoch)
+    {
+        Counted storage c = _counted[asset][key];
+        return (c.vt, c.cap, c.slot, c.epoch);
+    }
+
+    /// @notice R136 — the running sums of one (asset, slot, slot epoch).
+    function slotTally(bytes32 asset, uint256 slot, uint64 epoch)
+        external
+        view
+        returns (uint256 sumVtCap, uint256 sumVt)
+    {
+        Tally storage t = _tally[asset][_bucket(slot, epoch)];
+        return (t.sumVtCap, t.sumVt);
     }
 
     /// @notice The vote surface for a voter — proposal and live committed weight.
@@ -422,32 +501,42 @@ contract DiscoCapVoting {
         return _weightedAverage(asset);
     }
 
-    function voterCount(bytes32 asset) external view returns (uint256) {
-        return _voters[asset].length;
-    }
-
-    function voterAt(bytes32 asset, uint256 i) external view returns (address) {
-        return _voters[asset][i];
-    }
-
     // -----------------------------------------------------------------
     // Internal
     // -----------------------------------------------------------------
 
+    /// @dev R136. One pass over the OCCUPIED slots of `asset` (LtvDisco's
+    ///      bitmap, at most 100 bits). No voter and no deposit is read, so the
+    ///      gas does not depend on how many vote.
+    ///
+    ///          num = Σ_s floor(sumVtCap_s × mbrn_s / vt_s)
+    ///          den = Σ_s floor(sumVt_s    × mbrn_s / vt_s)
+    ///
+    ///      Rounding: one floor per slot. The loop it replaces floored once
+    ///      per deposit, so the two differ by at most
+    ///      `1 + maxCap × (deposits + slots) / (den − deposits − slots)`.
+    ///
+    ///      `sumVt_s <= vt_s` always holds: a deposit counts at most the vault
+    ///      tokens it holds in the slot's live epoch. If it ever did not (a
+    ///      record went stale because a hook call failed), the slot's weight
+    ///      is capped at the slot's own MBRN, so the tally can never count
+    ///      more stake than the slot holds.
     function _weightedAverage(bytes32 asset) internal view returns (uint256) {
-        address[] storage vs = _voters[asset];
-        uint256 len = vs.length;
+        uint256 bm = disco.slotBitmap(asset) >> 1;
         uint256 num;
         uint256 den;
-        for (uint256 i = 0; i < len; ++i) {
-            address v = vs[i];
-            uint256 c = proposedCap[asset][v];
-            if (c == 0) continue;
-            // R61: the deposits the vote counts, bounded over the set.
-            uint256 wght = _countedWeight(v, asset);
-            if (wght == 0) continue;
-            num += wght * c;
-            den += wght;
+        for (uint256 s = 1; bm != 0; ++s) {
+            bool occupied = bm & 1 != 0;
+            bm >>= 1;
+            if (!occupied) continue;
+            (uint256 slotMbrn, uint256 slotVt,, uint64 epoch) = disco.slotOf(asset, s);
+            if (slotVt == 0) continue;
+            Tally storage t = _tally[asset][_bucket(s, epoch)];
+            uint256 sumVt = t.sumVt;
+            if (sumVt == 0) continue;
+            if (sumVt > slotVt) slotVt = sumVt;
+            num += MembraneMath.mulRatio(t.sumVtCap, slotMbrn, slotVt);
+            den += MembraneMath.mulRatio(sumVt, slotMbrn, slotVt);
         }
         if (den == 0) revert NoLiveVotes(asset);
         return num / den;

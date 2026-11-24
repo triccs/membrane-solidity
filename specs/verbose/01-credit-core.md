@@ -1106,9 +1106,20 @@ surviving deployment principal create no recovery cap. It then sets
 The unsold frozen-collateral terminal writes the same position cap before it
 closes the position. `_routeFrozenToBadDebtInternal` splits the exact terminal
 debt across the position's collateral denoms (remainder to the first), records
-each nonzero chunk through `_recordBadDebtRecoveryDue`, and then queues the same
-chunk to `LtvDisco` when that sink is wired. This keeps recovery attribution
+each nonzero chunk through `_recordBadDebtRecoveryDue`, and then sends the same
+chunk through `_absorbBadDebt(asset, chunk)`. This keeps recovery attribution
 exact when the blacklist-auction path is the terminal write-off source.
+
+R125 (2026-11-23): the chunk takes the WHOLE waterfall, exactly as a
+liquidation's bad debt does (reserve, Disco revenue, Disco auction, junior,
+senior; every sink in a `try`). Until then this path called
+`ltvDisco.queueAuction(asset, chunk)` directly, with no `try`, and ignored the
+answer. On the real contracts that meant: with no MBRN staked under the asset
+the debt left the books and no sink took it; with ANY stake the call reverted,
+because the Disco opens its sale through `Auction.startMBRNSale` while the
+Auction is still inside `concludeUnsoldBlacklistAuction` (see
+`02-tranche-disco-revenue.md` 2.4.4); and with a sale already open it reverted
+`AuctionAlreadyActive`.
 
 #### 2.A.10 `handleAuctionShortfall(bytes32 asset, uint256 shortfall)`
 
@@ -2538,6 +2549,16 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
   4. Expand `additional` proportionally over `cAssetRatios` (LE-D-11);
      dust residue attaches to the first written slot.
 - **Output:** `p` with `sellWallDenoms / sellWallAmounts` populated.
+- **R124 (2026-11-23), the real path.** With a fee extractor wired (the CDP),
+  Step 5 is `_executeSellWall`: it sends collateral to
+  `Cdp.sellCollateralViaWall`, credits the CDT that came back and takes the
+  sent collateral off `p.collateralAmounts`. Before it runs, the engine reads
+  `positionView.sellWallAbsorb(positionId, owner)`. The CDP returns 0 there
+  when it has no sell-wall router. On 0 the step is SKIPPED: nothing is sold
+  and nothing is debited. (It used to debit the position for collateral the
+  CDP never sent: an underwater position with no bids was closed with its
+  collateral left in the CDP and its whole debt written off.) After the fix
+  such a call reverts `LiquidationRaisedLtv`, and a thin bid lands.
 
 ### Step 6 — DebtUpdate (finalize_outcome)
 
@@ -2988,6 +3009,8 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-D-13 | `basket.distribute_revenue` is TRUE at construction; only `_applyConfigChange("debt.distribute_revenue")` mutates it. It gates ONLY the CDP-side forward-vs-burn choice for a collected interest slice — it never changes `pending_revenue` or `cdt_minted` accounting | `_applyConfigChange`, `Cdp` interest-forward path | structural |
 | V-CDP-B2 | [new 2026-09-17 — owner ruling] **`liquidate` post-check is MONOTONE, not full-solvency**: when the position still exists, is not frozen and the call was not timer-only, `debtPost × cvPre ≤ debtPre × cvPost` (LTV did not increase) or the call reverts `LiquidationRaisedLtv`. `liquidate` is therefore REMOVED from Invariant B's op list below. | `Cdp.liquidate` STEP 6 | structural |
 | V-CDP-B3 | [new 2026-11-19 — owner ruling, board Q89 D1 option B] **A queue fill may raise the LTV.** When V-CDP-B2's whole-call check fails and the engine reports `queueRepaid > 0`, the call lands unless the sell wall's own leg is below the line: `wallRepaid × cvPre ≥ debtPre × wallSoldValue`. With `queueRepaid == 0` V-CDP-B2 applies unchanged. | `Cdp.liquidate` STEP 6; `LiquidationEngine.lastLiquidationFills`; `test/regression/Q94QueueFillMayRaiseLtv.t.sol`, `test/Cdp.t.sol::test_Q94_*` | structural |
+| V-CDP-R125 | [new 2026-11-23, register R125] **A written-off frozen position's debt has an absorber.** After `routeFrozenToBadDebt`, the amounts the waterfall sinks took (Disco reservation + junior + senior + haircut record) sum to the debt that left the books. The call does not revert because the asset has Disco stake or an open MBRN sale | `_routeFrozenToBadDebtInternal`, `_absorbBadDebt`; `test/regression/R125FrozenRouteCascade.t.sol` | cross-organ |
+| V-LE-R124 | [new 2026-11-23, register R124] **The engine debits only collateral that left the CDP.** For every liquidation call, collateral taken off the position's record == collateral that left the CDP's balance. With `Cdp.sellWallRouter == 0` Step 5 sells nothing and debits nothing | `_step5_sellWall`, `_executeSellWall`; `test/regression/R124NoRouterWallDebit.t.sol` | cross-organ |
 | V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`, NO-WORSE FORM since 2026-09-22**: at the END of `deposit`, `withdraw`, `increaseDebt`, `repay` and a partial `closePosition` (NOT `liquidate` since 2026-09-17, see V-CDP-B2; NOT `accrue` since 2026-09-22), a touched position reverts `PositionUnsolventPostOp` iff it is under-collateralized under LIVE oracle + LIVE `currentMaxLTV` reads AND the operation raised `debt/backing` versus the pre-op reading taken by `_solvencyPair`. Still complements the pre-mint cap formula by re-deriving solvency from a different path, and still catches cap-formula bugs in `increaseDebt` — that caller worsens by construction, so its behaviour is unchanged. | `_assertPositionSolventPostOp(p, preDebt, preColl)`, `_ratioWorsened`, `_solvencyPair` | structural |
 | V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
 | V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |

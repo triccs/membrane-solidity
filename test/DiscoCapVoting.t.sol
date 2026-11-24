@@ -75,6 +75,8 @@ contract DiscoCapVotingTest is Test {
     LtvDisco internal disco;
     MockCapCdp internal cdp;
     DiscoCapVoting internal voting;
+    MockAuctionCV internal auction;
+    MockCdpSink internal cdpSink;
     MembraneToken internal mbrn;
     MembraneToken internal cdt;
 
@@ -91,6 +93,7 @@ contract DiscoCapVotingTest is Test {
     ///      glide clocks running under identical votes and identical elapsed
     ///      time, differing only in how often the crank was called.
     bytes32 internal constant OSMO = bytes32("uosmo");
+    bytes32 internal constant JUNO = bytes32("ujuno");
 
     function setUp() public {
         mbrn = new MembraneToken("MBRN", "MBRN", OWNER);
@@ -109,13 +112,13 @@ contract DiscoCapVotingTest is Test {
         });
         disco = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), cfg);
 
-        MockAuctionCV auction = new MockAuctionCV();
-        MockCdpSink sink = new MockCdpSink();
+        auction = new MockAuctionCV();
+        cdpSink = new MockCdpSink();
 
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         disco.initialize(
-            ACQ, address(auction), address(sink), address(0), address(0), address(0),
+            ACQ, address(auction), address(cdpSink), address(0), address(0), address(0),
             address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
         );
         bytes32 minter = mbrn.MINTER_ROLE();
@@ -135,6 +138,12 @@ contract DiscoCapVotingTest is Test {
         cdp = new MockCapCdp();
         voting = new DiscoCapVoting(address(disco), address(cdp));
         cdp.wireVoter(address(voting));
+        // R136: the LtvDisco tells the vote when a deposit changes. Set once.
+        vm.prank(OWNER);
+        disco.setCapVoteHook(address(voting));
+        // One cap row exists already, so every asset's first `applyCap` does
+        // the same storage work (the gas comparisons need that).
+        cdp.seedCap(bytes32("seed"), 1);
     }
 
     // ----- helpers -----
@@ -591,91 +600,81 @@ contract DiscoCapVotingTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // R61 — the voter set is bounded and a dead voter can be removed.
+    // R61 — `applyCap` cannot be frozen or slowed by dead voters.
     // -----------------------------------------------------------------
 
     /// @dev The per-transaction gas cap (EIP-7825).
     uint256 internal constant TX_GAS_CAP = 16_777_216;
 
+    function _applyGas(bytes32 asset) internal returns (uint256 used) {
+        vm.cool(address(voting));
+        vm.cool(address(disco));
+        vm.cool(address(cdp));
+        uint256 g = gasleft();
+        voting.applyCap(asset);
+        used = g - gasleft();
+    }
+
     /// @notice INSTANCE REGRESSION for board defect R61 (run 2026-11-13). One
     ///         aged minimum deposit is passed from address to address, and
     ///         each address votes. Every address but the last then has no
-    ///         stake, and before the fix every one stayed in the voter list
-    ///         for ever: 3,860 of them put `applyCap` over the gas cap and the
-    ///         asset's supply cap could never move again.
-    /// @dev    Uses only the ABI that existed before the fix, so the same
-    ///         test runs red on the old code. REAL LtvDisco.
-    ///         N10 direction: the attacker wants the list LONG. A bound that
-    ///         also shut out an honest staker would be the opposite failure:
-    ///         see `test_R61_strongerVoterTakesAPlace_weakerCannot`.
-    function test_R61_cycledDeposit_cannotGrowTheVoterSet_applyStaysUnderTheTxGasCap() public {
-        // An honest staker votes first.
+    ///         stake. Before the R61 fix every one stayed in a voter list
+    ///         that `applyCap` read: 3,860 of them put it over the gas cap
+    ///         and the asset's supply cap could never move again.
+    /// @dev    R136 removed the voter list (and the 512 bound that was the
+    ///         first fix). All 4,000 votes are accepted now. `applyCap` reads
+    ///         no voter, so its gas is the gas of one voter.
+    ///         N10 direction: the attacker wants `applyCap` to cost MORE with
+    ///         each dead voter. The bound is the 1-voter gas plus a margin,
+    ///         measured on a second asset in the same test.
+    function test_R61_cycledDeposit_4000DeadVoters_applyCapGasIsThatOfOneVoter() public {
+        // OSMO: one honest voter. The gas reference.
+        _deposit(CARL, OSMO, 1_000e18);
+        // ATOM: an honest staker, and the attacker's one deposit of 1 MBRN.
         _deposit(ALICE, ATOM, 1_000e18);
-        // The attacker's one deposit: the LtvDisco minimum, 1 MBRN.
         bytes32 key = _deposit(BOB, ATOM, 1e18);
         _commit();
+        vm.prank(CARL);
+        voting.castVote(OSMO, 1_000_000e18);
         vm.prank(ALICE);
         voting.castVote(ATOM, 1_000_000e18);
 
         address holder = BOB;
-        uint256 accepted;
         for (uint256 i = 0; i < 4_000; ++i) {
             vm.prank(holder);
-            try voting.castVote(ATOM, 1e18) {
-                ++accepted;
-            } catch {
-                break; // the set is full: the attacker cannot add another
-            }
+            voting.castVote(ATOM, 1e18);
             address next = address(uint160(0x100000 + i));
             vm.prank(holder);
             disco.updateDeposit(key, next, address(0), false);
             holder = next;
         }
-        assertLt(accepted, 4_000, "the attacker was stopped before 4,000 voters");
-        assertLe(voting.voterCount(ATOM), 513, "the voter set is bounded");
+        // 4,000 addresses hold a proposal and no stake. The last holder has
+        // the deposit and no proposal. Only ALICE's stake is counted.
+        assertEq(voting.proposedCap(ATOM, BOB), 1e18, "a dead voter's proposal is still stored");
+        assertEq(voting.countedWeight(BOB, ATOM), 0, "and it carries no weight");
+        assertEq(voting.weightedAverage(ATOM), 1_000_000e18, "only the stake that is there is counted");
 
-        uint256 g = gasleft();
-        voting.applyCap(ATOM);
-        uint256 used = g - gasleft();
-        emit log_named_uint("applyCap gas with the set full of dead voters", used);
-        assertLt(used, TX_GAS_CAP, "applyCap fits in one transaction");
-        (, uint256 cap,,) = cdp.supplyCaps(cdp.supplyCapIndex(ATOM) - 1);
-        assertGt(cap, 0, "the cap moved");
-    }
-
-    /// @notice Anyone removes a voter whose stake has left. A voter that still
-    ///         has weight cannot be removed that way.
-    function test_R61_pruneVoter_removesOnlyADeadVoter() public {
-        _deposit(ALICE, ATOM, 1_000e18);
-        bytes32 key = _deposit(BOB, ATOM, 1e18);
+        // A first `applyCap` in a test pays about 5,000 gas of one-time
+        // costs that are not the contract's. Spend them on a third asset.
+        _deposit(CARL, JUNO, 1_000e18);
         _commit();
-        vm.prank(ALICE);
-        voting.castVote(ATOM, 500e18);
-        vm.prank(BOB);
-        voting.castVote(ATOM, 100e18);
-        assertEq(voting.voterCount(ATOM), 2);
+        vm.prank(CARL);
+        voting.castVote(JUNO, 1_000_000e18);
+        _applyGas(JUNO);
 
-        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.VoterStillLive.selector, BOB, 1e18));
-        voting.pruneVoter(ATOM, BOB);
-
-        // BOB's stake moves to CARL. BOB is now a dead voter.
-        vm.prank(BOB);
-        disco.updateDeposit(key, CARL, address(0), false);
-        vm.prank(CARL); // any caller
-        voting.pruneVoter(ATOM, BOB);
-        assertEq(voting.voterCount(ATOM), 1, "the dead voter is gone");
-        assertEq(voting.proposedCap(ATOM, BOB), 0, "and its proposal with it");
-        assertEq(voting.countedDepositsTotal(ATOM), 1, "its part of the bound is free");
-        assertEq(voting.weightedAverage(ATOM), 500e18, "only ALICE's vote counts");
-
-        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.NotAVoter.selector, ATOM, BOB));
-        voting.pruneVoter(ATOM, BOB);
+        uint256 one = _applyGas(OSMO);
+        uint256 dead = _applyGas(ATOM);
+        emit log_named_uint("applyCap gas, 1 voter", one);
+        emit log_named_uint("applyCap gas, 1 voter and 4,000 dead voters", dead);
+        assertApproxEqAbs(dead, one, 1_000, "dead voters add no gas");
+        assertLt(dead, TX_GAS_CAP / 100, "applyCap uses under 1 % of a transaction");
+        assertEq(cdp.capOf(ATOM), 1_000_000e18, "the cap moved");
     }
 
-    /// @notice `clearVote` takes the caller out of the set.
-    function test_R61_clearVote_leavesTheSet() public {
-        _deposit(ALICE, ATOM, 1_000e18);
-        _deposit(BOB, ATOM, 3_000e18);
+    /// @notice `clearVote` takes the caller's stake out of the tally.
+    function test_R61_clearVote_leavesTheTally() public {
+        bytes32 a = _deposit(ALICE, ATOM, 1_000e18);
+        bytes32 b = _deposit(BOB, ATOM, 3_000e18);
         _commit();
         vm.prank(ALICE);
         voting.castVote(ATOM, 100e18);
@@ -685,106 +684,454 @@ contract DiscoCapVotingTest is Test {
 
         vm.prank(BOB);
         voting.clearVote(ATOM);
-        assertEq(voting.voterCount(ATOM), 1);
-        assertEq(voting.countedDepositsTotal(ATOM), 1);
+        (uint256 vtB,,,) = voting.countedOf(ATOM, b);
+        (uint256 vtA,,,) = voting.countedOf(ATOM, a);
+        assertEq(vtB, 0, "BOB's deposit left the tally");
+        assertEq(vtA, 1_000e18, "ALICE's deposit is counted");
         assertEq(voting.weightedAverage(ATOM), 100e18, "only ALICE's vote counts");
     }
 
-    /// @dev Fill the whole deposit bound with voters that hold real,
-    ///      committed stake of `each` MBRN in one deposit.
-    function _fillSet(uint256 each) internal {
-        uint256 n = voting.MAX_COUNTED_DEPOSITS();
-        for (uint256 i = 0; i < n; ++i) {
-            address v = address(uint160(0x200000 + i));
-            vm.prank(OWNER);
-            mbrn.mint(v, each);
-            vm.startPrank(v);
-            mbrn.approve(address(disco), each);
-            disco.submitDeposit(ATOM, 90, each, address(0), address(0));
-            vm.stopPrank();
-        }
-        _commit();
-        for (uint256 i = 0; i < n; ++i) {
-            vm.prank(address(uint160(0x200000 + i)));
-            voting.castVote(ATOM, 100e18);
-        }
+    // -----------------------------------------------------------------
+    // R136 — the tally: running sums per slot, kept right by the LtvDisco
+    // hook. Every test drives the REAL LtvDisco.
+    // -----------------------------------------------------------------
+
+    function _depositAt(address user, bytes32 asset, uint256 slot, uint256 amount) internal returns (bytes32 key) {
+        vm.prank(user);
+        key = disco.submitDeposit(asset, slot, amount, address(0), address(0));
     }
 
-    /// @notice When the bound is reached a voter with MORE committed weight
-    ///         takes the place of one with less. One with less cannot.
-    function test_R61_strongerVoterTakesAPlace_weakerCannot() public {
-        _deposit(ALICE, ATOM, 50e18); // stronger than every 10-MBRN voter
-        _deposit(BOB, ATOM, 5e18); // weaker than every 10-MBRN voter
-        _fillSet(10e18);
-        uint256 max = voting.MAX_COUNTED_DEPOSITS();
-        assertEq(voting.countedDepositsTotal(ATOM), max, "the bound is reached");
-        address victim = address(uint160(0x200000));
+    /// @dev Sell `mbrnSold` MBRN of `asset` in a bad-debt auction (a slash).
+    function _slash(bytes32 asset, uint256 mbrnSold) internal {
+        vm.prank(address(cdpSink));
+        disco.queueAuction(asset, mbrnSold);
+        vm.prank(address(auction));
+        disco.sendMBRNForSale(asset, mbrnSold, address(0xBEEF));
+        vm.prank(address(auction));
+        disco.clearBadDebtFreeze(asset, mbrnSold);
+    }
 
-        // No room without an eviction.
+    /// The sums of a slot hold exactly what the counted deposits add up to.
+    function test_R136_sums_holdVaultTokensTimesCap() public {
+        bytes32 a = _depositAt(ALICE, ATOM, 80, 100e18);
+        bytes32 b = _depositAt(BOB, ATOM, 80, 300e18);
+        _commit();
         vm.prank(ALICE);
-        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.VoterSetFull.selector, ATOM, max + 1, max));
-        voting.castVote(ATOM, 900e18);
-
-        // The weaker voter cannot take a place.
-        address[] memory evict = new address[](1);
-        evict[0] = victim;
+        voting.castVote(ATOM, 1_000e18);
         vm.prank(BOB);
-        vm.expectRevert(abi.encodeWithSelector(DiscoCapVoting.EvictWeightNotLower.selector, victim, 10e18, 5e18));
-        voting.castVoteEvicting(ATOM, 900e18, evict);
-        assertEq(voting.proposedCap(ATOM, victim), 100e18, "the victim's vote stands");
-
-        // The stronger voter can.
-        uint256 avgBefore = voting.weightedAverage(ATOM);
-        assertEq(avgBefore, 100e18, "every voter proposed 100");
-        vm.prank(ALICE);
-        voting.castVoteEvicting(ATOM, 900e18, evict);
-        assertEq(voting.proposedCap(ATOM, victim), 0, "the weaker voter's proposal is gone");
-        assertEq(voting.countedDepositsTotal(ATOM), max, "the bound still holds");
-        assertEq(voting.voterCount(ATOM), max, "one out, one in");
-        // (511 x 10 x 100 + 50 x 900) / (5110 + 50)
-        assertEq(voting.weightedAverage(ATOM), (uint256(5110e18) * 100e18 + uint256(50e18) * 900e18) / 5160e18);
+        voting.castVote(ATOM, 2_000e18);
+        (uint256 sumVtCap, uint256 sumVt) = voting.slotTally(ATOM, 80, 0);
+        assertEq(sumVt, 400e18, "sum of counted vault tokens");
+        assertEq(sumVtCap, 100e18 * 1_000e18 + 300e18 * 2_000e18, "sum of vault tokens x cap");
+        (uint256 vt, uint256 cap, uint8 slot, uint64 epoch) = voting.countedOf(ATOM, a);
+        assertEq(vt, 100e18);
+        assertEq(cap, 1_000e18);
+        assertEq(slot, 80);
+        assertEq(epoch, 0);
+        (vt, cap,,) = voting.countedOf(ATOM, b);
+        assertEq(vt, 300e18);
+        assertEq(cap, 2_000e18);
     }
 
-    /// @notice Worst case of `applyCap`: the bound is full of LIVE voters.
-    ///         Two shapes: one deposit per voter (most voters), and the most
-    ///         deposits per voter (most deposits read per voter).
-    function test_R61_applyCap_worstCaseGas_staysUnderTheTxGasCap() public {
-        _fillSet(10e18);
-        uint256 g = gasleft();
-        voting.applyCap(ATOM);
-        uint256 manyVoters = g - gasleft();
-        emit log_named_uint("applyCap gas, 512 voters x 1 deposit", manyVoters);
-        assertLt(manyVoters, TX_GAS_CAP / 2, "half the per-transaction cap is left");
-
-        // OSMO: voters with 100 deposits each (LtvDisco's per-user maximum).
-        uint256 per = disco.MAX_USER_DEPOSITS_PER_ASSET();
-        uint256 voters = voting.MAX_COUNTED_DEPOSITS() / per;
-        for (uint256 i = 0; i < voters + 1; ++i) {
-            address v = address(uint160(0x300000 + i));
-            vm.prank(OWNER);
-            mbrn.mint(v, per * 1e18);
-            vm.startPrank(v);
-            mbrn.approve(address(disco), per * 1e18);
-            for (uint256 k = 0; k < per; ++k) {
-                disco.submitDeposit(OSMO, 90, 1e18, address(0), address(0));
-            }
-            vm.stopPrank();
-        }
+    /// Stake that asks to leave stops counting in the same transaction. No
+    /// call to the vote contract is made by anyone.
+    /// Attacker direction (N10): a voter wants its stake to stay counted
+    /// after it asked to leave, so the average must MOVE at once.
+    function test_R136_requestUnstake_stopsCountingInTheSameTransaction() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
         _commit();
-        for (uint256 i = 0; i < voters; ++i) {
-            vm.prank(address(uint160(0x300000 + i)));
-            voting.castVote(OSMO, 100e18);
-        }
-        // One more 100-deposit voter does not fit.
-        vm.prank(address(uint160(0x300000 + voters)));
-        vm.expectRevert();
-        voting.castVote(OSMO, 100e18);
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+        assertEq(voting.weightedAverage(ATOM), 1_750e18);
 
-        g = gasleft();
-        voting.applyCap(OSMO);
-        uint256 manyDeposits = g - gasleft();
-        emit log_named_uint("applyCap gas, 5 voters x 100 deposits", manyDeposits);
-        assertLt(manyDeposits, TX_GAS_CAP / 2, "half the per-transaction cap is left");
+        // ALICE asks to take out 60 of her 100.
+        vm.prank(ALICE);
+        bytes32 req = disco.requestUnstake(a, 60e18);
+        // (40 x 1000 + 300 x 2000) / 340
+        assertEq(voting.weightedAverage(ATOM), (uint256(40e18) * 1_000e18 + uint256(300e18) * 2_000e18) / 340e18);
+        assertEq(voting.countedWeight(ALICE, ATOM), 40e18, "only the stake that stays is counted");
+
+        // The exit completes 14 days later: MBRN is paid, the count is unchanged.
+        vm.warp(block.timestamp + 14 days);
+        uint256 m0 = mbrn.balanceOf(ALICE);
+        disco.completeUnstake(req);
+        assertEq(mbrn.balanceOf(ALICE) - m0, 60e18, "ALICE received her 60 MBRN");
+        assertEq(voting.weightedAverage(ATOM), (uint256(40e18) * 1_000e18 + uint256(300e18) * 2_000e18) / 340e18);
+        assertEq(voting.countedWeight(ALICE, ATOM), 40e18);
+    }
+
+    /// A full exit: the deposit leaves the tally at the request, and its
+    /// record is gone after the completion.
+    function test_R136_fullUnstake_leavesNothingBehind() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        vm.prank(ALICE);
+        bytes32 req = disco.requestUnstake(a, 100e18);
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "only BOB is counted");
+        vm.warp(block.timestamp + 14 days);
+        uint256 m0 = mbrn.balanceOf(ALICE);
+        disco.completeUnstake(req);
+        assertEq(mbrn.balanceOf(ALICE) - m0, 100e18, "ALICE received her stake");
+        (uint256 vt,,,) = voting.countedOf(ATOM, a);
+        assertEq(vt, 0, "no record of the removed deposit");
+        (, uint256 sumVt) = voting.slotTally(ATOM, 90, 0);
+        assertEq(sumVt, 300e18, "the slot's sum holds BOB only");
+        assertEq(voting.weightedAverage(ATOM), 2_000e18);
+    }
+
+    /// A cancelled request counts again at once.
+    function test_R136_cancelUnstake_countsAgainInTheSameTransaction() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+        vm.prank(ALICE);
+        bytes32 req = disco.requestUnstake(a, 100e18);
+        assertEq(voting.weightedAverage(ATOM), 2_000e18);
+        vm.prank(ALICE);
+        disco.cancelUnstake(req);
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "ALICE's stake counts again");
+    }
+
+    /// A slash changes the result with no call to the vote contract. The
+    /// highest slot loses first, so its voters lose weight.
+    function test_R136_slotSlash_movesTheResult_withNoSync() public {
+        _depositAt(ALICE, ATOM, 90, 100e18); // first-loss
+        _depositAt(BOB, ATOM, 50, 100e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+        assertEq(voting.weightedAverage(ATOM), 1_500e18, "equal stake: the mean of the two");
+
+        // 60 MBRN is sold. It all comes out of slot 90: ALICE holds 40.
+        _slash(ATOM, 60e18);
+        assertEq(voting.committedWeight(ALICE, ATOM), 40e18, "ALICE's stake at risk is 40");
+        // (40 x 1000 + 100 x 2000) / 140
+        assertEq(voting.weightedAverage(ATOM), (uint256(40e18) * 1_000e18 + uint256(100e18) * 2_000e18) / 140e18);
+        (, uint256 sumVt) = voting.slotTally(ATOM, 90, 0);
+        assertEq(sumVt, 100e18, "the sums were not touched: the slot's rate did the work");
+    }
+
+    /// A slash that wipes a slot removes its votes. The slot starts a new
+    /// epoch, and stake that enters it later is not counted until it has
+    /// aged and is synced.
+    function test_R136_slotWipe_removesItsVotes_andTheNewEpochStartsEmpty() public {
+        bytes32 a = _depositAt(ALICE, ATOM, 90, 100e18);
+        _depositAt(BOB, ATOM, 50, 100e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        _slash(ATOM, 100e18); // all of slot 90
+        (,,, uint64 epoch) = disco.slotOf(ATOM, 90);
+        assertEq(epoch, 1, "slot 90 is in a new epoch");
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "the wiped stake has no vote");
+
+        // CARL enters slot 90 in the new epoch. ALICE's old record is in the
+        // dead epoch and gives CARL's stake no vote for her cap.
+        _depositAt(CARL, ATOM, 90, 500e18);
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "new stake is not counted for an old vote");
+        (uint256 vtDead,) = voting.slotTally(ATOM, 90, 0);
+        assertGt(vtDead, 0, "the dead epoch keeps its sums, unread");
+        (, uint256 sumVtLive) = voting.slotTally(ATOM, 90, 1);
+        assertEq(sumVtLive, 0, "the live epoch starts empty");
+
+        // A sync of ALICE's wiped deposit clears its record.
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = a;
+        voting.sync(ATOM, keys);
+        (uint256 vt,,,) = voting.countedOf(ATOM, a);
+        assertEq(vt, 0, "the wiped deposit's record is cleared");
+    }
+
+    /// A deposit younger than the commitment period has no weight. It gains
+    /// weight after it has aged and after a sync, which anyone may call.
+    function test_R136_unagedDeposit_hasNoWeight_thenCountsAfterAgingAndASync() public {
+        _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        // ALICE adds 900 MBRN. It is not committed.
+        bytes32 fresh = _deposit(ALICE, ATOM, 900e18);
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "the fresh deposit has no weight");
+        // A sync before it has aged counts nothing.
+        voting.syncVoter(ATOM, ALICE);
+        (uint256 vt,,,) = voting.countedOf(ATOM, fresh);
+        assertEq(vt, 0, "a sync cannot count an unaged deposit");
+        assertEq(voting.weightedAverage(ATOM), 1_750e18);
+
+        // 14 days later it is committed. Until someone syncs, the tally
+        // undercounts ALICE: that harms only ALICE.
+        _commit();
+        assertEq(voting.committedWeight(ALICE, ATOM), 1_000e18, "all of ALICE's stake is committed");
+        assertEq(voting.countedWeight(ALICE, ATOM), 100e18, "the tally still counts the first deposit only");
+        assertEq(voting.weightedAverage(ATOM), 1_750e18);
+
+        // Anyone syncs. CARL does.
+        vm.prank(CARL);
+        voting.syncVoter(ATOM, ALICE);
+        assertEq(voting.countedWeight(ALICE, ATOM), 1_000e18);
+        // (1000 x 1000 + 300 x 2000) / 1300
+        assertEq(voting.weightedAverage(ATOM), (uint256(1_000e18) * 1_000e18 + uint256(300e18) * 2_000e18) / 1_300e18);
+    }
+
+    /// A deposit that changes owner stops counting for the old owner's
+    /// proposal at once. It counts for the new owner's proposal if it has one.
+    function test_R136_transfer_movesTheStakeToTheNewOwnersProposal() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        // To CARL, who has no proposal: the stake is not counted.
+        vm.prank(ALICE);
+        disco.updateDeposit(a, CARL, address(0), false);
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "ALICE's proposal has no stake behind it");
+        assertEq(voting.proposedCap(ATOM, ALICE), 1_000e18, "her proposal is stored, with no weight");
+
+        // To BOB, who has a proposal: the stake counts for BOB's cap.
+        vm.prank(CARL);
+        disco.updateDeposit(a, BOB, address(0), false);
+        (uint256 vt, uint256 cap,,) = voting.countedOf(ATOM, a);
+        assertEq(vt, 100e18, "counted for the new owner");
+        assertEq(cap, 2_000e18, "at the new owner's cap");
+        assertEq(voting.weightedAverage(ATOM), 2_000e18);
+        assertEq(voting.countedWeight(BOB, ATOM), 400e18);
+    }
+
+    /// A move to another slot moves the deposit's part of the sums.
+    function test_R136_moveDeposit_movesTheSums() public {
+        bytes32 a = _depositAt(ALICE, ATOM, 60, 100e18);
+        _depositAt(BOB, ATOM, 60, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        vm.prank(ALICE);
+        disco.moveDeposit(a, 70, false);
+        (, uint256 sum60) = voting.slotTally(ATOM, 60, 0);
+        (, uint256 sum70) = voting.slotTally(ATOM, 70, 0);
+        assertEq(sum60, 300e18, "slot 60 holds BOB only");
+        assertEq(sum70, 100e18, "slot 70 holds ALICE");
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "the result is unchanged by the move");
+    }
+
+    /// A vote can be cast only on an LtvDisco that calls this contract.
+    function test_R136_unwiredDisco_refusesVotes() public {
+        DiscoCapVoting other = new DiscoCapVoting(address(disco), address(cdp));
+        _deposit(ALICE, ATOM, 100e18);
+        _commit();
+        vm.prank(ALICE);
+        vm.expectRevert(DiscoCapVoting.HookNotWired.selector);
+        other.castVote(ATOM, 1_000e18);
+        vm.expectRevert(DiscoCapVoting.HookNotWired.selector);
+        other.syncVoter(ATOM, ALICE);
+    }
+
+    /// Only the LtvDisco may call the hook. The wiring is set once.
+    function test_R136_hook_isForTheDiscoOnly_andWiredOnce() public {
+        vm.prank(ALICE);
+        vm.expectRevert(DiscoCapVoting.NotDisco.selector);
+        voting.onDepositChange(ATOM, bytes32(uint256(1)), ALICE);
+
+        assertEq(disco.capVoteHook(), address(voting), "wired in setUp");
+        vm.prank(OWNER);
+        vm.expectRevert(LtvDisco.CapVoteHookAlreadySet.selector);
+        disco.setCapVoteHook(address(cdp));
+        vm.prank(ALICE);
+        vm.expectRevert();
+        disco.setCapVoteHook(address(cdp));
+    }
+
+    // -----------------------------------------------------------------
+    // R136 — a failing hook cannot block an exit, and a caller cannot make
+    // the hook fail by its choice of gas.
+    // -----------------------------------------------------------------
+
+    /// The hook is made to revert (fault injected at the call boundary; both
+    /// contracts are the real ones). The exit goes through and pays. The
+    /// tally is stale until anyone calls `sync`.
+    function test_R136_revertingHook_cannotBlockAnExit_andASyncRepairs() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+        assertEq(voting.weightedAverage(ATOM), 1_750e18);
+
+        vm.mockCallRevert(
+            address(voting), abi.encodeWithSelector(DiscoCapVoting.onDepositChange.selector), "hook is broken"
+        );
+        vm.expectEmit(true, true, false, false, address(disco));
+        emit LtvDisco.CapVoteHookFailed(ATOM, a);
+        vm.prank(ALICE);
+        bytes32 req = disco.requestUnstake(a, 100e18);
+        assertEq(disco.depositVotingBalanceOf(a), 0, "the request went through");
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "the tally is stale: this is the failure being shown");
+
+        // The exit completes and pays while the hook is still broken.
+        vm.warp(block.timestamp + 14 days);
+        uint256 m0 = mbrn.balanceOf(ALICE);
+        disco.completeUnstake(req);
+        assertEq(mbrn.balanceOf(ALICE) - m0, 100e18, "ALICE received her stake with the hook broken");
+
+        // Even stale, the slot's weight is capped at the MBRN the slot holds:
+        // the tally cannot count more stake than is there.
+        vm.clearMockedCalls();
+        (uint256 slotMbrn,,,) = disco.slotOf(ATOM, 90);
+        assertEq(slotMbrn, 300e18, "only BOB's stake is in the slot");
+        // sums: 100 x 1000 + 300 x 2000 over 400 VT, on a slot of 300 MBRN.
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "stale record still read, weight capped at 300 MBRN");
+
+        // Anyone repairs it, by the key of the deposit that no longer exists.
+        bytes32[] memory keys = new bytes32[](1);
+        keys[0] = a;
+        vm.prank(CARL);
+        voting.sync(ATOM, keys);
+        (uint256 vt,,,) = voting.countedOf(ATOM, a);
+        assertEq(vt, 0, "the stale record is gone");
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "only BOB is counted");
+    }
+
+    /// The next hook call on the same deposit repairs a stale record too.
+    function test_R136_staleRecord_isRepairedByTheNextHookCall() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        vm.mockCallRevert(
+            address(voting), abi.encodeWithSelector(DiscoCapVoting.onDepositChange.selector), "hook is broken"
+        );
+        vm.prank(ALICE);
+        bytes32 req = disco.requestUnstake(a, 100e18);
+        assertEq(voting.weightedAverage(ATOM), 1_750e18, "stale");
+        vm.clearMockedCalls();
+
+        vm.warp(block.timestamp + 14 days);
+        disco.completeUnstake(req); // its hook call works again
+        assertEq(voting.weightedAverage(ATOM), 2_000e18, "the completion's hook call repaired the record");
+    }
+
+    /// No gas limit lets an exit succeed while its stake stays counted.
+    /// A call forwards at most 63/64 of its gas (EIP-150). A voter could try
+    /// a limit that starves the hook and still finishes the exit on the rest.
+    /// Attacker direction (N10): the voter wants (request landed) AND (stake
+    /// still counted). The sweep asserts that pair never occurs.
+    function test_R136_noGasLimit_keepsLeavingStakeCounted() public {
+        bytes32 a = _deposit(ALICE, ATOM, 100e18);
+        _deposit(BOB, ATOM, 300e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(ATOM, 1_000e18);
+        vm.prank(BOB);
+        voting.castVote(ATOM, 2_000e18);
+
+        uint256 landed;
+        uint256 starved;
+        uint256 firstLanded;
+        uint256 snap = vm.snapshotState();
+        for (uint256 gasLimit = 60_000; gasLimit <= 700_000; gasLimit += 1_000) {
+            vm.cool(address(voting));
+            vm.cool(address(disco));
+            vm.prank(ALICE);
+            try disco.requestUnstake{gas: gasLimit}(a, 100e18) {
+                ++landed;
+                if (firstLanded == 0) firstLanded = gasLimit;
+                (uint256 vt,,,) = voting.countedOf(ATOM, a);
+                assertEq(vt, 0, "the request landed and the stake is still counted");
+                assertEq(voting.weightedAverage(ATOM), 2_000e18, "the leaving stake still moves the result");
+            } catch (bytes memory err) {
+                if (err.length >= 4 && bytes4(err) == LtvDisco.CapVoteHookStarved.selector) ++starved;
+            }
+            vm.revertToState(snap);
+        }
+        emit log_named_uint("gas limits tried", 641);
+        emit log_named_uint("requests that landed", landed);
+        emit log_named_uint("requests refused as starved", starved);
+        emit log_named_uint("lowest gas limit that landed", firstLanded);
+        assertGt(landed, 0, "with enough gas the request lands");
+    }
+
+    /// Worst-case work of the hook, and of `applyCap` with every slot in use.
+    function test_R136_gas_hookAndApplyCap_worstCases() public {
+        // (1) `applyCap` with a voter in each of the slots 1 to 90.
+        for (uint256 s = 1; s <= 90; ++s) {
+            _depositAt(ALICE, OSMO, s, 10e18);
+        }
+        bytes32 a = _depositAt(BOB, ATOM, 60, 100e18);
+        _commit();
+        vm.prank(ALICE);
+        voting.castVote(OSMO, 1_000e18);
+        uint256 g = _applyGas(OSMO);
+        emit log_named_uint("applyCap gas, 90 occupied slots", g);
+        assertLt(g, TX_GAS_CAP / 4, "the slot walk fits in a quarter of a transaction");
+
+        // (2) The hook alone, on the path that writes the most: a counted
+        //     deposit moved to an empty slot (two sums cleared, two sums
+        //     created, the record rewritten). The move is made with the hook
+        //     switched off, so the hook's whole work is left to measure.
+        vm.prank(BOB);
+        voting.castVote(ATOM, 1_000e18);
+        vm.mockCallRevert(
+            address(voting), abi.encodeWithSelector(DiscoCapVoting.onDepositChange.selector), "hook is broken"
+        );
+        vm.prank(BOB);
+        disco.moveDeposit(a, 70, false);
+        vm.clearMockedCalls();
+        vm.cool(address(voting));
+        vm.cool(address(disco));
+        vm.prank(address(disco));
+        uint256 g0 = gasleft();
+        voting.onDepositChange(ATOM, a, BOB);
+        uint256 hook = g0 - gasleft();
+        emit log_named_uint("onDepositChange gas, worst write path, all storage cold", hook);
+        (, uint256 sum60) = voting.slotTally(ATOM, 60, 0);
+        (, uint256 sum70) = voting.slotTally(ATOM, 70, 0);
+        assertEq(sum60, 0, "the old slot's sum is cleared");
+        assertEq(sum70, 100e18, "the new slot's sum holds the deposit");
+        // `LtvDisco.CAP_VOTE_HOOK_MIN_GAS` is 300,000: a failed hook is
+        // accepted only if it had at least that much. The hook needs less
+        // than half of it, so a starved hook is always told from a broken one.
+        assertLt(hook, 150_000, "the hook needs under half of CAP_VOTE_HOOK_MIN_GAS");
+
+        // (3) An exit path with the hook, as a staker pays it.
+        vm.cool(address(voting));
+        vm.cool(address(disco));
+        vm.prank(BOB);
+        g0 = gasleft();
+        disco.requestUnstake(a, 100e18);
+        emit log_named_uint("requestUnstake gas, counted deposit (hook included)", g0 - gasleft());
     }
 
     function test_apply_revertsWithNoLiveVotes() public {

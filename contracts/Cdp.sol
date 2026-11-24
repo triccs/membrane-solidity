@@ -5510,6 +5510,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // No collateral rows => no asset to key the reservation on, and nothing
         // for the disco auction to sell MBRN against. Skip rather than fall back
         // to a funds denom (which would re-open exactly this defect class).
+        //
+        // R125: each chunk takes the WHOLE waterfall (`_absorbBadDebt`), the
+        // same as a liquidation's bad debt: reserve, Disco revenue, Disco
+        // auction, junior, senior. This path used to call
+        // `ltvDisco.queueAuction` directly and ignore the answer. The Disco
+        // reserves at most the MBRN staked under the asset, so the debt above
+        // that left the books with no sink behind it. And with no `try`, an
+        // asset with an MBRN sale already open (`AuctionAlreadyActive`)
+        // blocked the write-off. In the waterfall every sink sits in a `try`
+        // and passes the rest on.
         if (badDebt > 0 && p.collateral_assets.length > 0) {
             uint256 entries = p.collateral_assets.length;
             if (entries == 1) {
@@ -5518,7 +5528,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 // ever arrived non-custodied, and a zero key re-opens LE-D-16.
                 bytes32 asset = p.collateral_assets[0].asset_denom;
                 _recordBadDebtRecoveryDue(positionId, asset, badDebt);
-                if (address(ltvDisco) != address(0)) ltvDisco.queueAuction(asset, badDebt);
+                _absorbBadDebt(asset, badDebt);
             } else {
                 uint256 share = badDebt / entries;
                 uint256 first = badDebt - share * (entries - 1);
@@ -5527,7 +5537,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                     if (amt == 0) continue;
                     bytes32 asset = p.collateral_assets[i].asset_denom;
                     _recordBadDebtRecoveryDue(positionId, asset, amt);
-                    if (address(ltvDisco) != address(0)) ltvDisco.queueAuction(asset, amt);
+                    _absorbBadDebt(asset, amt);
                 }
             }
         }
