@@ -1882,6 +1882,20 @@ contract LtvDisco is
         reservedCdt = residual < snapshot ? residual : snapshot;
         // [/STEP 2]
 
+        // [STEP 2b: R137 — nothing to reserve ⇒ no auction row and NO freeze]
+        // WHY: the freeze is lifted only by the Auction, when the sale that
+        // STEP 4 opens ends (`clearBadDebtFreeze`). STEP 4 opens a sale only
+        // for a reservation above 0. With no MBRN under the asset (or a
+        // residual of 0) the old code froze the asset here with no sale
+        // behind it, so nothing could ever lift the freeze and nobody could
+        // stake under the asset again. The caller gets 0 and the Cdp's
+        // waterfall passes the whole residual on to the next sink. The row
+        // of an earlier, finished auction is left as it is.
+        // Rust parity: the `mbrn_allocated > 0` branch of
+        // `execute_queue_auction` (see STEP 4).
+        if (reservedCdt == 0) return 0;
+        // [/STEP 2b]
+
         // [STEP 3: write the auction row + flip the freeze]
         // WHY: `mbrnAllocated == reservedCdt` because the port collapses
         // the 4-field Rust state (`mbrn_allocated`, `mbrn_used`,
@@ -1905,15 +1919,15 @@ contract LtvDisco is
         // [/STEP 3]
 
         // [STEP 4: dispatch StartMBRNSale to the Auction]
-        // WHY: only forward when (a) the reservation is positive (zero
-        // would emit a no-op auction row in `Auction.sol`) AND (b) the
-        // Auction is wired. Bootstrap deployments may have the Auction
-        // pending; the freeze + accounting are still valid above so the
-        // deposit/unstake paths are correctly blocked.
+        // WHY: the reservation is positive here (STEP 2b returned on 0).
+        // Forward only when the Auction is wired. A deployment with no
+        // Auction on the Disco freezes here with no sale behind it; the
+        // deploy gate requires the wiring (`DeployFullSystem`
+        // `_assertConformance`, "disco.auctionContract").
         // Rust parity: the corresponding `add_messages(start_mbrn_sale)`
         // call inside `execute_queue_auction` is gated by the
         // `mbrn_allocated > 0` branch.
-        if (reservedCdt > 0 && auctionContract != address(0)) {
+        if (auctionContract != address(0)) {
             IAuctionForLtvDisco(auctionContract).startMBRNSale(reservedCdt, asset, reservedCdt);
         }
         // [/STEP 4]

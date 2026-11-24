@@ -1637,6 +1637,12 @@ contract DeployFullSystem is Script {
         // Executed by the existing CI DeployFullSystem conformance simulation.
         require(address(s.cdp.ltvDisco()) == address(s.disco), "DEPLOY: cdp.ltvDisco self-wire");
         require(s.disco.cdpContract() == address(s.cdp), "DEPLOY: disco.cdp self-wire");
+        // R137 class (a Disco freeze that nothing can lift): the Disco opens
+        // its MBRN sale on the Auction and only that Auction lifts the
+        // freeze, through the Disco it holds as its sale sink.
+        require(s.disco.auctionContract() == address(s.auction), "DEPLOY: disco.auctionContract != Auction");
+        require(s.auction.ltvDiscoContract() == address(s.disco), "DEPLOY: auction.ltvDiscoContract != disco");
+        require(address(s.auction.ltvDiscoSink()) == address(s.disco), "DEPLOY: auction.ltvDiscoSink != disco");
         require(s.disco.liquidationEngineContract() == address(s.engine), "DEPLOY: disco.engine self-wire");
         require(s.disco.liqQueueContract() == address(s.liqQueue), "DEPLOY: disco.liqQueue self-wire");
         require(s.liqQueue.ltvDiscoContract() == address(s.disco), "DEPLOY: liqQueue.ltvDisco self-wire");

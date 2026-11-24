@@ -38,38 +38,12 @@ contract R125Senior is ITransmuterSeniorAbsorber {
     }
 }
 
-/// @title  R125_FrozenRouteCascade
-/// @notice Board defect R125 (found in Q94 by code reading). When a blacklist
-///         auction ends unsold, `Cdp.routeFrozenToBadDebt` writes the
-///         position's debt off. It called `LtvDisco.queueAuction` directly,
-///         with no `try`, and ignored the answer. Run on the real contracts,
-///         that is three harms:
-///           1. The Disco reserves at most the MBRN staked under the asset.
-///              The debt above that was offered to nobody. With no stake
-///              under the asset the whole debt left the books and the CDT
-///              stayed in circulation with nothing behind it.
-///           2. With ANY stake under the asset the write-off reverted. The
-///              Disco opens its MBRN sale by calling `Auction.startMBRNSale`,
-///              and the Auction was already inside its own
-///              `concludeUnsoldBlacklistAuction` (`nonReentrant`). The mock
-///              Disco of the older suites never called back, so no test saw
-///              it. The frozen position could never be written off.
-///           3. While the asset already had an active MBRN sale the call
-///              reverted too (`AuctionAlreadyActive`).
-///         A liquidation's bad debt takes the whole waterfall
-///         (`Cdp._absorbBadDebt`): reserve, Disco revenue, Disco auction,
-///         junior, senior. Each step sits in a `try` and passes the rest on.
-///         The specification says the frozen terminal "routes to the bad-debt
-///         cascade" (`specs/FROZEN_COLLATERAL.md`). The fix makes it do so,
-///         and lets the Disco open its sale from inside that call.
-///
-///         REAL Cdp, REAL Auction, REAL LtvDisco, REAL custody clone. Only the
-///         two tranche sinks are recording stand-ins.
-///
-///         CLASS DETECTOR (N1): `_assertWrittenOffDebtHasAnAbsorber`. After a
-///         write-off, the amounts the waterfall sinks took sum to the debt
-///         that left the books. This suite must stay green.
-contract R125FrozenRouteCascadeTest is UsdcBlacklistAuctionBase {
+/// @dev The fixture of the R125 suite: the REAL Cdp, Auction, custody clone
+///      and LtvDisco, with the two recording tranche sinks. It is abstract so
+///      that another regression file (R137) can build on the same real
+///      contracts without running the R125 tests a second time. Q101: the
+///      members were moved here verbatim from `R125FrozenRouteCascadeTest`.
+abstract contract R125FrozenRouteFixture is UsdcBlacklistAuctionBase {
     LtvDisco internal realDisco;
     MembraneToken internal mbrn;
     R125Junior internal junior;
@@ -133,7 +107,40 @@ contract R125FrozenRouteCascadeTest is UsdcBlacklistAuctionBase {
     function _reserved(bytes32 asset) internal view returns (uint256 reservedCdt) {
         (,,,, reservedCdt,) = realDisco.assetAuction(asset);
     }
+}
 
+/// @title  R125_FrozenRouteCascade
+/// @notice Board defect R125 (found in Q94 by code reading). When a blacklist
+///         auction ends unsold, `Cdp.routeFrozenToBadDebt` writes the
+///         position's debt off. It called `LtvDisco.queueAuction` directly,
+///         with no `try`, and ignored the answer. Run on the real contracts,
+///         that is three harms:
+///           1. The Disco reserves at most the MBRN staked under the asset.
+///              The debt above that was offered to nobody. With no stake
+///              under the asset the whole debt left the books and the CDT
+///              stayed in circulation with nothing behind it.
+///           2. With ANY stake under the asset the write-off reverted. The
+///              Disco opens its MBRN sale by calling `Auction.startMBRNSale`,
+///              and the Auction was already inside its own
+///              `concludeUnsoldBlacklistAuction` (`nonReentrant`). The mock
+///              Disco of the older suites never called back, so no test saw
+///              it. The frozen position could never be written off.
+///           3. While the asset already had an active MBRN sale the call
+///              reverted too (`AuctionAlreadyActive`).
+///         A liquidation's bad debt takes the whole waterfall
+///         (`Cdp._absorbBadDebt`): reserve, Disco revenue, Disco auction,
+///         junior, senior. Each step sits in a `try` and passes the rest on.
+///         The specification says the frozen terminal "routes to the bad-debt
+///         cascade" (`specs/FROZEN_COLLATERAL.md`). The fix makes it do so,
+///         and lets the Disco open its sale from inside that call.
+///
+///         REAL Cdp, REAL Auction, REAL LtvDisco, REAL custody clone. Only the
+///         two tranche sinks are recording stand-ins.
+///
+///         CLASS DETECTOR (N1): `_assertWrittenOffDebtHasAnAbsorber`. After a
+///         write-off, the amounts the waterfall sinks took sum to the debt
+///         that left the books. This suite must stay green.
+contract R125FrozenRouteCascadeTest is R125FrozenRouteFixture {
     /// @dev The class detector. TWO-SIDED (N10).
     ///      Attacker direction: a borrower whose collateral is frozen gains
     ///      when its debt leaves the books and NO sink takes it. The CDT it
