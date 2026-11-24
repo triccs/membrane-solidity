@@ -231,6 +231,11 @@ Disco then:
 
 Junior and senior tranches absorb only what Disco could not reserve.
 
+When `reservedCdt` is 0 (no MBRN under the asset) no auction is queued, so
+nothing is snapshotted and nothing is frozen: the whole `R` flows to step 3.
+A freeze is lifted only by the end of its auction, so a freeze with no auction
+could never be lifted (register R137, fixed in Q101).
+
 The per-asset freeze is what makes the **hard-cap invariant** enforceable:
 `mbrn_used[asset] ≤ mbrn_allocated[asset] ≤ mbrn_under_asset_snapshot[asset]`
 for the entire auction. Without the freeze, a withdrawer could front-run the

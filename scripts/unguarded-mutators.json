@@ -630,8 +630,8 @@
       "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2109-2111"
     },
     "LtvDisco.pruneExpiredUnstakes(bytes32[])": {
-      "rationale": "NatSpec: \"PruneExpiredUnstakes — permissionless GC of unstake rows\" (contracts/LtvDisco.sol:2094)",
-      "preconditions": "stated in the cited NatSpec block, contracts/LtvDisco.sol:2094-2097"
+      "rationale": "NatSpec: \"PruneExpiredUnstakes — permissionless GC of unstake rows\" (contracts/LtvDisco.sol:2695). R138 (Q101): a pruned request gives back its reservation, as the owner's cancelUnstake does (_releaseUnstakeRequest); owner correction 2026-09-10: a missed window leaves the stake bonded. No MBRN moves.",
+      "preconditions": "per key: the request row is active and block.timestamp > expireTime, else the key is skipped; nonReentrant. Stated in the NatSpec block, contracts/LtvDisco.sol:2695-2705"
     },
     "LtvDisco.recomputeActiveRoutes(bytes32)": {
       "rationale": "Crank (qnt `RecomputeActive`): idempotent recompute hook (SCA-T6).",

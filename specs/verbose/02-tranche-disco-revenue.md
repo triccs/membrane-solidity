@@ -1227,7 +1227,11 @@ check, and outer atomic rollback remain the safety boundary
   asset was within `config.unstakingPeriod`, revert. LTVP-Mn-03:
   remaining post-burn effective balance must be ≥ `minimumDeposit` or
   full drain.
-- **`cancelUnstake(requestKey)`** (`:L934`). Caller-self.
+- **`cancelUnstake(requestKey)`** (`:L934`). Caller-self. No window gate (it
+  is also the restake of an expired request). Ends in
+  `_releaseUnstakeRequest` (R138): delete the row and, when the deposit still
+  exists, release `depositPendingVt` and `pendingUnstakeVt`, rescale the
+  owner's route votes and call `_capVoteSync`.
 - **`acquisitionUnstake(depositKey, vtAmount)`** (`:L946`). Acquisition-only
   bypass of cooldown.
 - **`moveDeposit(depositKey, newSlot, isLowerLTV)`**. Q83: a REAL move of
@@ -1302,7 +1306,9 @@ consolidates into wrapper-vault families).
 - **`addBadDebt(bytes32 asset, uint256 amount) → reservedCdt`** (`:L1315`).
   Auth: CDP. Legacy entry; delegates to `_queueAuctionInternal`.
 - **`queueAuction(bytes32 asset, uint256 residual) → reservedCdt`**
-  (`:L1323`). Auth: CDP. Reservation entry (BD §2.1).
+  (`:L1323`). Auth: CDP. Reservation entry (BD §2.1). R137: with nothing to
+  reserve (no MBRN under the asset, or `residual == 0`) it returns 0 and
+  writes nothing — no auction row, no freeze, no event (§4.3 STEP 2b).
 - **`sendMBRNForSale(bytes32 asset, uint256 mbrnAmount, address buyer)`**
   (`:L1418`). Auth: Auction. Dual hard-cap, slash, drain, MBRN payout.
 - **`clearBadDebtFreeze(bytes32 asset, uint256 cdtFulfilled)`** (`:L1519`).
@@ -1345,7 +1351,13 @@ consolidates into wrapper-vault families).
 
 #### GC
 
-- `pruneExpiredUnstakes(keys[])` (`:L2044`) — permissionless.
+- `pruneExpiredUnstakes(keys[])` (`:L2044`) — permissionless. For each key:
+  skip when the row is not active or `block.timestamp <= expireTime`; else
+  `_releaseUnstakeRequest` (R138), the same release as the owner's
+  `cancelUnstake`: the row is deleted, the reservation is given back, the
+  stake votes again (routes and supply cap) and the deposit can move and
+  change owner again. No MBRN moves and no vault token is burned. A request
+  whose deposit was already removed is deleted with no other effect.
 - `pruneExpiredLTVIntents(intentIds[])` (`:L2058`) — permissionless.
 
 #### Stream 1 / Phase O — V3-route voting (Disco-stake-weighted top-5)
@@ -1460,7 +1472,9 @@ Stream 1 setters:
 - **The cap-vote hook, `_capVoteSync(asset, key, owner)` (private, R136).**
   Called AFTER the state writes of: `requestUnstake` (STEP 6),
   `completeUnstake` (last line; a removed deposit reads as owner zero),
-  `_cancelUnstake` (when the deposit exists), `acquisitionUnstake` (last line),
+  `_releaseUnstakeRequest` (when the deposit exists; reached from
+  `_cancelUnstake` and, since R138, from `pruneExpiredUnstakes`),
+  `acquisitionUnstake` (last line),
   `_moveDepositSlot` (STEP MV-4) and the owner change in `updateDeposit`.
   Behaviour: no code at `capVoteHook` ⇒ return. Else
   `try hook.onDepositChange(asset, key, owner)` with NO gas limit. On a revert:
@@ -2298,6 +2312,7 @@ _queueAuctionInternal(asset, residual) → reservedCdt:
     require ¬assetAuction[asset].active                                 // STEP 1
     snapshot    := assetTotalMbrn[asset]                                // STEP 2
     reservedCdt := min(residual, snapshot)                              // 1:1 parity cap
+    if reservedCdt == 0: return 0                                       // STEP 2b (R137): no row, no freeze
     assetAuction[asset] := {                                            // STEP 3
         mbrnUnderAssetSnapshot = snapshot,
         mbrnAllocated          = reservedCdt,                           // == reservedCdt at parity
@@ -2306,10 +2321,20 @@ _queueAuctionInternal(asset, residual) → reservedCdt:
         reservedCdt            = reservedCdt,
         active                 = true                                    // ★ freeze
     }
-    if reservedCdt > 0 ∧ auctionContract != 0:
+    if auctionContract != 0:                                            // reservedCdt > 0 here
         IAuctionForLtvDisco(auctionContract).startMBRNSale(             // STEP 4
             reservedCdt, asset, reservedCdt)
 ```
+
+**STEP 2b (R137).** The freeze is lifted only by the Auction, when the sale
+of STEP 4 ends (§4.4). A sale is opened only for a reservation above 0. So a
+freeze with a reservation of 0 could never be lifted: the code before Q101
+set it, and the asset's Disco then refused every deposit, exit and move for
+ever. Now a queue with nothing to reserve changes no state, and the row of an
+earlier, finished auction stays as it was. The Cdp passes the whole residual
+to the next sink. A deployment with no Auction wired on the Disco would still
+freeze with no sale; the deploy gate requires that wiring
+(`DeployFullSystem._assertConformance`).
 
 `mbrnAllocated == reservedCdt` at parity — this is the
 **dual hard-cap binding** later enforced in `sendMBRNForSale`.
@@ -2820,6 +2845,8 @@ claimed.
 | `D-INV-13` target in range (Q83)     | `targetAverageLTV(a) == 0 ∨ min occupied slot ≤ target/1e16 ≤ max occupied slot` | `targetAverageLTV` | handler |
 | `D-INV-14` reading rate limit (Q83)  | between two reads of an existing reading, `|Δ| ≤ 5pp × Δt / 14d` (both directions) | `_glide`, `_ltvCheckpoint` | handler (`invariant_reading_is_rate_limited`) |
 | `D-INV-15` revenue backing (Q83)     | `cdt.balanceOf(disco) == Σ revenuePoolOf − Σ revenueClaimedOf ≥ Σ pendingRevenueOf` | `_distributeRevenue`, `_claimRevenueInternal` | handler |
+| `D-INV-16` a freeze has a lifter (R137) | `assetAuction[a].active ⇒ reservedCdt > 0`; with the Auction wired, `isAssetFrozen(a) == Auction.isAllocationActive(a)` | `_queueAuctionInternal` STEP 2b, `clearBadDebtFreeze` | runtime + `invariant_frozen_asset_has_a_reservation` |
+| `D-INV-17` reservation ledger (R138) | for an existing deposit `depositPendingVt[k] == Σ vaultTokens of its active unstake requests`; a removed deposit has 0 | `requestUnstake`, `completeUnstake`, `_releaseUnstakeRequest`, `_removeDeposit` | `invariant_T6_reservation_equalsLiveRequests` (known gap: R139, two requests in one block) |
 
 ### 8.3 RevenueDistributor
 
@@ -2909,7 +2936,7 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `LTVP-M-06`        | `_claimRevenueInternal` (`:L1146`)                          | Affiliate-fee split + PointsSystem credit (manager-fee leg DELETED — §6, 2026-08-23).   |
 | `LTVP-M-07`        | `setAffiliate` (`:L1971`) + `removeAffiliate` (`:L2006`)    | Affiliate registry with cap.                                                          |
 | ~~`LTVP-Mn-10`~~   | ~~`cleanManagerFee`~~                                       | **DELETED** — per-user manager machinery removed (§6, RULED 2026-08-23).               |
-| `LTVP-Mn-11`       | `pruneExpiredUnstakes` (`:L2044`)                           | Permissionless GC.                                                                   |
+| `LTVP-Mn-11`       | `pruneExpiredUnstakes` (`:L2044`)                           | Permissionless GC. R138: it releases the reservation of each row it removes.         |
 | `LTVP-Mn-12`       | `pruneExpiredLTVIntents` (`:L2058`)                         | Permissionless GC.                                                                   |
 | **RevenueDistributor** |                                                      |                                                                                      |
 | `R-1` / `RDP-1`    | `recordRevenue` allowlist (`:L345`)                         | CDP + `revenueSources[]` only.                                                       |
@@ -3036,7 +3063,7 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-13 | `cdt.allowance(this, *)` returns to 0 after every credit/refill call                                 | `_creditTrancheRevenue`, `distribute` STEP D-6, `fulfillBadDebt` STEP 4 | easy |
 | VO-14 | `reserveAccumulation` decreases only via `absorbFromReserve` (CDP-only)                              | `absorbFromReserve`                                                 | trivial   |
 | VO-15 | `revenueSplit.disco_ratio + junior_ratio + senior_ratio + reserve_ratio == 1e18` (constructor + write) | constructor, `_applyConfigChange("revdist.split")`                | trivial   |
-| VO-16 | Disco `assetAuction[a].active` flips true via `_queueAuctionInternal`, false via `clearBadDebtFreeze` | `_queueAuctionInternal`, `clearBadDebtFreeze`                       | easy      |
+| VO-16 | Disco `assetAuction[a].active` flips true via `_queueAuctionInternal` (only with `reservedCdt > 0`, R137), false via `clearBadDebtFreeze` | `_queueAuctionInternal`, `clearBadDebtFreeze`                       | easy      |
 | VO-17 | `_queueAuctionInternal` rejects when `active=true` (idempotent guard)                                 | `_queueAuctionInternal`                                              | trivial   |
 | VO-18 | `sendMBRNForSale` dual hard-cap: `newUsed ≤ mbrnAllocated ∧ ≤ mbrnUnderAssetSnapshot`                 | `sendMBRNForSale`                                                    | trivial   |
 | ~~VO-19~~ | ~~`depositLossIndex[a]` is monotone non-decreasing and saturates at 1e18~~ **[deprecated — Q83]** | — | — |
@@ -3202,6 +3229,8 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-67 | (R136) after any call that changes `backingDeposits[k].vaultTokens`, `depositPendingVt[k]`, `depositSlotOf[k]` or `backingDeposits[k].user`, `_capVoteSync` has run for `k` in the same call (or the call reverted) | the six call sites of `_capVoteSync`; `test/invariants/DiscoCapVotingInvariants.t.sol` T2 |
 | VO-68 | (R136) a revert of the hook never reverts the Disco call when at least `CAP_VOTE_HOOK_MIN_GAS` reached the hook; no gas limit lets a `requestUnstake` land while the deposit's stake stays counted | `_capVoteSync`; `test/DiscoCapVoting.t.sol` `test_R136_revertingHook_cannotBlockAnExit_andASyncRepairs`, `test_R136_noGasLimit_keepsLeavingStakeCounted` |
 | VO-69 | (R125) `Auction.startMBRNSale` succeeds when called by the LtvDisco from inside `concludeUnsoldBlacklistAuction` | `startMBRNSale`; `test/regression/R125FrozenRouteCascade.t.sol` |
+| VO-70 | (R137) `_queueAuctionInternal` with `min(residual, assetTotalMbrn[a]) == 0` returns 0 and changes no storage; `assetAuction[a].active ⇒ assetAuction[a].reservedCdt > 0` after every call | `_queueAuctionInternal`; `test/regression/R137ZeroStakeNoFreeze.t.sol`, `test/invariants/LtvDiscoInvariants.t.sol` `invariant_frozen_asset_has_a_reservation` |
+| VO-71 | (R138) every path that deletes an active `unstakeRequests` row without a payout goes through `_releaseUnstakeRequest`; after it, for an existing deposit, `depositPendingVt[k]` fell by `min(depositPendingVt[k], r.vaultTokens)` and `_capVoteSync` ran for `k`; `pruneExpiredUnstakes` removes a row only when `block.timestamp > expireTime` and moves no MBRN | `_cancelUnstake`, `pruneExpiredUnstakes`, `_releaseUnstakeRequest`; `test/regression/R138PruneReleasesReservation.t.sol`, `test/invariants/DiscoCapVotingInvariants.t.sol` T6 and T2 |
 
 ---
 
