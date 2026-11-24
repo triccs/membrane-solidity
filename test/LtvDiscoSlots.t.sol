@@ -179,8 +179,9 @@ contract LtvDiscoSlotsTest is Test {
         vm.startPrank(ALICE);
         vm.expectRevert(abi.encodeWithSelector(LtvDisco.InvalidSlot.selector, OSMO, 0));
         disco.submitDeposit(OSMO, 0, 10e18, address(0), address(0));
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.InvalidSlot.selector, OSMO, 91));
-        disco.submitDeposit(OSMO, 91, 10e18, address(0), address(0));
+        // R134: the range is 1 to 100 (was 1 to 90).
+        vm.expectRevert(abi.encodeWithSelector(LtvDisco.InvalidSlot.selector, OSMO, 101));
+        disco.submitDeposit(OSMO, 101, 10e18, address(0), address(0));
         vm.stopPrank();
     }
 

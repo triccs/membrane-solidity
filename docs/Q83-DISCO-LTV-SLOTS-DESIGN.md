@@ -64,7 +64,8 @@ orders the fix. I did not stop. Two things are reported, not resolved silently:
 
 ## 3. The design in one page
 
-A deposit's `slot` is its LTV vote in whole percent, 1 to 90.
+A deposit's `slot` is its LTV vote in whole percent, 1 to 100 (R134, owner ruling
+2026-11-17. It was 1 to 90 until 2026-11-23).
 
 1. **Each (asset, slot) is its own share pool** (`mbrn`, `vt`), as in Rust. Vault tokens
    are minted and redeemed at the slot's rate.
@@ -99,7 +100,7 @@ A deposit's `slot` is its LTV vote in whole percent, 1 to 90.
 | `completedUnstakePayout[requestKey]` | `uint256` | Exact MBRN a completed unstake paid (for wrapper vaults) |
 
 **Deleted:** `depositLossIndex`, `lastVTRate`, `_userVtTotal`.
-**Constants added:** `DISCO_SLOT_STEP` (1e16), `MAX_DISCO_SLOT` (90),
+**Constants added:** `DISCO_SLOT_STEP` (1e16), `MAX_DISCO_SLOT` (90; raised to 100 by R134 on 2026-11-23),
 `MAX_LTV_MOVE_PER_PERIOD` (5e16), `LTV_GLIDE_PERIOD_S` (14 days). The last two have the
 same names and values as on `master`.
 
@@ -246,7 +247,7 @@ asset's current average slot. *Alternative:* give Acquisition a slot input.
 
 **D-5. Default band.** *What it is:* the slots an asset accepts when no queue exists
 (`createQueue` is owner-only and dies at renounce; Q82 numbered this R71). *This PR:*
-slots 1 to 90. *Alternative:* a band set at onboarding, for example around `temp_ltv`.
+slots 1 to 90 (1 to 100 since R134, 2026-11-23). *Alternative:* a band set at onboarding, for example around `temp_ltv`.
 
 ## 10. What is not ported, and why
 

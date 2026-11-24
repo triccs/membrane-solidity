@@ -1189,7 +1189,7 @@ check, and outer atomic rollback remain the safety boundary
   (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 — per-user
   manager machinery removed from the base organs). Preconditions:
   `amount ≥ config.minimumDeposit`, `¬assetAuction[asset].active`,
-  and (Q83) `slot` enterable: `1 ≤ slot ≤ MAX_DISCO_SLOT (90)`, and inside
+  and (Q83) `slot` enterable: `1 ≤ slot ≤ MAX_DISCO_SLOT (100; R134, was 90 until 2026-11-23)`, and inside
   the queue band with `assetQueue.active` if a queue exists (else
   `InvalidSlot` / `AssetQueueInactive`). `slot` is the deposit's LTV vote
   in whole percent. ERC-4626-style mint AT THE SLOT RATE:
@@ -2409,7 +2409,7 @@ Owner ruling 2026-11-13 ("Disco obviously needs to be fixed"). Memo:
 Quint: `organs/ltv_disco.qnt:13-20, :243-257, :1181-1300`.
 
 ```
-slot                    — LTV vote in whole percent, 1..MAX_DISCO_SLOT (90)
+slot                    — LTV vote in whole percent, 1..MAX_DISCO_SLOT (100; R134)
 SlotPool{mbrn, vt, revPerVt, lastRate, epoch}   per (asset, slot)
 
 deposit:   vt := amount × p.vt / p.mbrn  (1:1 if p.vt == 0);  p.vt += vt; p.mbrn += amount

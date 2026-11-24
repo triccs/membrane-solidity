@@ -286,10 +286,18 @@ library MembraneConstants {
     ///         the slot's LTV in WAD is `slot * DISCO_SLOT_STEP`.
     uint256 internal constant DISCO_SLOT_STEP = 1e16;
 
-    /// @notice Highest Disco LTV slot = `MAX_LTV_HARD_CAP / DISCO_SLOT_STEP`
-    ///         (90). A slot is an index into a `uint256` bitmap, so this must
-    ///         stay below 256.
-    uint256 internal constant MAX_DISCO_SLOT = 90;
+    /// @notice Highest Disco LTV slot: 100, a vote for 100 % LTV.
+    ///         R134, owner ruling 2026-11-17: "Slot range 1 to 100. No
+    ///         paternal ceiling." It was 90 (`MAX_LTV_HARD_CAP /
+    ///         DISCO_SLOT_STEP`). A slot is an index into a `uint256` bitmap,
+    ///         so this must stay below 256.
+    /// @dev    The slot range is what a staker may VOTE. It is not what an
+    ///         asset may borrow at. The reading the Disco gives is still
+    ///         clamped to `MAX_LTV_HARD_CAP` (`LtvDisco.targetAverageLTV`),
+    ///         and Collateral clamps it to the asset's listing cap. So stake
+    ///         in slots 91 to 100 pulls the average up and is first-loss, and
+    ///         no asset's LTV passes the caps that exist.
+    uint256 internal constant MAX_DISCO_SLOT = 100;
 
     // Q89 merge (2026-11-15): PR #40 declared `MAX_LTV_MOVE_PER_PERIOD`
     // (5e16) and `LTV_GLIDE_PERIOD_S` (14 days) here for the rate limit
