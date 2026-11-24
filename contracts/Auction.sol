@@ -630,7 +630,15 @@ contract Auction is MembraneAccessControl, ReentrancyGuard {
     ///         (contracts.rs:891-905). A second CDP cascade can top up an
     ///         in-flight sale's per-asset bad debt; the previous revert
     ///         silently dropped that residual.
-    function startMBRNSale(uint256 maxCdt, bytes32 asset, uint256 mbrnAllocation) external nonReentrant {
+    /// @dev    R125: NOT `nonReentrant`. `concludeUnsoldBlacklistAuction`
+    ///         holds this contract's guard while the Cdp writes a frozen
+    ///         position off, and the Cdp's waterfall has the LtvDisco open its
+    ///         MBRN sale here. With the guard, every such write-off reverted
+    ///         when the asset had any Disco stake. The caller gate is the
+    ///         protection: only the wired LtvDisco reaches this, and it calls
+    ///         only from `queueAuction`, which only the Cdp may call.
+    // REENTRANCY: intra-protocol callback gated by NotAuthorized (LtvDisco only); nonReentrant would deadlock the cascade
+    function startMBRNSale(uint256 maxCdt, bytes32 asset, uint256 mbrnAllocation) external {
         // [STEP 1: auth — only LtvDisco may open / extend sales.]
         if (ltvDiscoContract == address(0) || msg.sender != ltvDiscoContract) revert NotAuthorized();
         if (maxCdt == 0 || mbrnAllocation == 0) revert ZeroAmount();

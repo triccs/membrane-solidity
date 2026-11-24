@@ -264,6 +264,18 @@ abstract contract UsdcBlacklistAuctionBase is Test {
         return true;
     }
 
+    /// @notice The Disco, junior and senior bad-debt sinks the Cdp is wired to.
+    ///         The default is the three doubles of this file. A derived suite
+    ///         overrides it to wire REAL contracts (R125: the real LtvDisco).
+    ///         Called from `setUp` after the Cdp and the Auction exist.
+    function _badDebtSinks(address discoDouble, address juniorDouble, address seniorDouble)
+        internal
+        virtual
+        returns (address, address, address)
+    {
+        return (discoDouble, juniorDouble, seniorDouble);
+    }
+
     function setUp() public {
         // Genesis collateral: ATOM (70% LTV) + USDC (90% LTV), no onboarding window.
         Collateral.AssetParams[] memory genesis = new Collateral.AssetParams[](2);
@@ -353,15 +365,12 @@ abstract contract UsdcBlacklistAuctionBase is Test {
         BL_Senior mSenior = new BL_Senior();
         mEngine = new BL_Engine();
 
+        (address discoSink, address juniorSink, address seniorSink) =
+            _badDebtSinks(address(disco), address(mJunior), address(mSenior));
+
         vm.startPrank(OWNER);
         cdp.initialize(
-            address(auction),
-            address(mEngine),
-            address(disco),
-            address(oracle),
-            address(mReserve),
-            address(mJunior),
-            address(mSenior)
+            address(auction), address(mEngine), discoSink, address(oracle), address(mReserve), juniorSink, seniorSink
         );
         cdp.registerSupplyCap(ATOM, 10_000_000e18);
         cdp.registerSupplyCap(USDC, 10_000_000e18);
