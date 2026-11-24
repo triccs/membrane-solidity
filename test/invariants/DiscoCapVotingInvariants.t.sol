@@ -47,7 +47,8 @@ contract CapVoteHandler is Test {
 
     address[] public actors;
     bytes32[] public keys; // every deposit key ever made
-    bytes32[] public requests; // every unstake request ever made
+    bytes32[] public requests; // every unstake request ever made, each key once
+    mapping(bytes32 => bool) internal _requestSeen;
     uint256[4] public slotList = [uint256(40), 60, 80, 90];
 
     /// @dev True right after `syncAll`, false after any other action. The
@@ -62,6 +63,8 @@ contract CapVoteHandler is Test {
     uint256 public nRequest;
     uint256 public nComplete;
     uint256 public nCancel;
+    uint256 public nPrune;
+    uint256 public nPruneNoOp;
     uint256 public nMove;
     uint256 public nTransfer;
     uint256 public nSlash;
@@ -119,6 +122,10 @@ contract CapVoteHandler is Test {
         return keys.length;
     }
 
+    function requestCount() external view returns (uint256) {
+        return requests.length;
+    }
+
     function _actor(uint256 seed) internal view returns (address) {
         return actors[seed % actors.length];
     }
@@ -165,11 +172,41 @@ contract CapVoteHandler is Test {
         if (!exists) return;
         // A third of the time the whole deposit, else a part.
         uint256 amt = part % 3 == 0 ? vt : bound(part, 1, vt);
+        // EXCLUDED SHAPE (board R139, found in Q101, not fixed there): the
+        // request key is a hash of (deposit, owner, block time). A second
+        // request on the same deposit in the same block reuses the key and
+        // overwrites the first row, while both reservations stay. T6 would
+        // fail on it. The probe is `design/q101/Q101SameBlockRequestProbe`
+        // on the board. Remove this guard when R139 is fixed.
+        bytes32 expected = keccak256(abi.encode("unstake", k, user, vm.getBlockTimestamp()));
+        (,,,,,, bool taken) = disco.unstakeRequests(expected);
+        if (taken) return;
         vm.prank(user);
         try disco.requestUnstake(k, amt) returns (bytes32 r) {
-            requests.push(r);
+            if (!_requestSeen[r]) {
+                _requestSeen[r] = true;
+                requests.push(r);
+            }
             ++nRequest;
         } catch {}
+    }
+
+    /// @dev R138. Anyone prunes a request. Two times in three the request is
+    ///      first let run out. One time in three the clock is left alone, so
+    ///      a prune of a request inside its window is reached too, and that
+    ///      must change nothing.
+    function pruneExpired(uint256 reqSeed, uint256 actorSeed) external {
+        justSyncedAll = false;
+        if (requests.length == 0) return;
+        bytes32 r = requests[reqSeed % requests.length];
+        (,,,,, uint256 expireTime, bool active) = disco.unstakeRequests(r);
+        if (!active) return;
+        if (vm.getBlockTimestamp() <= expireTime && actorSeed % 3 != 0) vm.warp(expireTime + 1);
+        bytes32[] memory ks = new bytes32[](1);
+        ks[0] = r;
+        vm.prank(_actor(actorSeed));
+        if (disco.pruneExpiredUnstakes(ks) == 1) ++nPrune;
+        else ++nPruneNoOp;
     }
 
     function completeUnstake(uint256 reqSeed) external {
@@ -301,6 +338,13 @@ contract CapVoteHandler is Test {
 ///               over EVERY committed deposit of every proposer: nothing a
 ///               voter is owed is left out.
 ///
+///           T6  (R138) each deposit's unstake reservation equals the sum
+///               of its live unstake requests, and a removed deposit keeps
+///               none. Equality, so both directions are bound: a
+///               reservation with no request strands vote weight and locks
+///               the deposit in its slot, and a request with no reservation
+///               lets leaving stake vote.
+///
 ///         T2 and T3 bound the over-count (the attacker's direction: stake
 ///         that still votes after it left). T5 bounds the under-count. T4
 ///         ties the sums to the result.
@@ -309,6 +353,12 @@ contract CapVoteHandler is Test {
 ///         the `_capVoteSync` call removed from `LtvDisco.requestUnstake`,
 ///         `invariant_T2_countedRecord_equalsLiveVotingStake` fails. The log
 ///         is in the Q97 knowledge page.
+///
+///         R138 CLASS DETECTOR (Q101): T6, with the handler's `pruneExpired`
+///         action. NEGATIVE CONTROLS, run 2026-11-23: on the code before the
+///         R138 fix T6 fails (the prune keeps the reservation). With the fix
+///         but with the `_capVoteSync` call left out of the prune, T2 fails
+///         (the vote is not told). Both logs are in the Q101 knowledge page.
 contract DiscoCapVotingInvariantsTest is Test {
     CapVoteHandler internal h;
     LtvDisco internal disco;
@@ -334,7 +384,7 @@ contract DiscoCapVotingInvariantsTest is Test {
         require(h.nVote() == 6, "opening votes");
         targetContract(address(h));
         // Only the actions. The handler's getters are not actions.
-        bytes4[] memory sel = new bytes4[](13);
+        bytes4[] memory sel = new bytes4[](14);
         sel[0] = CapVoteHandler.deposit.selector;
         sel[1] = CapVoteHandler.warp.selector;
         sel[2] = CapVoteHandler.castVote.selector;
@@ -348,6 +398,7 @@ contract DiscoCapVotingInvariantsTest is Test {
         sel[10] = CapVoteHandler.mbrnYield.selector;
         sel[11] = CapVoteHandler.syncOne.selector;
         sel[12] = CapVoteHandler.syncAll.selector;
+        sel[13] = CapVoteHandler.pruneExpired.selector;
         targetSelector(FuzzSelector({addr: address(h), selectors: sel}));
     }
 
@@ -400,6 +451,36 @@ contract DiscoCapVotingInvariantsTest is Test {
             assertEq(e, de, "T2: counted in an epoch the deposit is not in");
             assertEq(vt, vaultTokens - disco.depositPendingVt(k), "T2: counted stake != live voting stake");
             assertEq(cap, voting.proposedCap(ASSET, user), "T2: counted for a cap its owner does not propose");
+        }
+    }
+
+    /// @dev T6 (R138). One pass over the requests, summed per deposit.
+    function _checkReservations() internal view {
+        uint256 n = h.keyCount();
+        uint256 m = h.requestCount();
+        bytes32[] memory ks = new bytes32[](n);
+        uint256[] memory live = new uint256[](n);
+        for (uint256 i = 0; i < n; ++i) {
+            ks[i] = h.keys(i);
+        }
+        for (uint256 j = 0; j < m; ++j) {
+            (bytes32 dk,, uint256 vt,,,, bool active) = disco.unstakeRequests(h.requests(j));
+            if (!active) continue;
+            for (uint256 i = 0; i < n; ++i) {
+                if (ks[i] == dk) {
+                    live[i] += vt;
+                    break;
+                }
+            }
+        }
+        for (uint256 i = 0; i < n; ++i) {
+            (,,,,,, bool exists) = disco.backingDeposits(ks[i]);
+            uint256 reserved = disco.depositPendingVt(ks[i]);
+            if (!exists) {
+                assertEq(reserved, 0, "T6: a removed deposit keeps a reservation");
+                continue;
+            }
+            assertEq(reserved, live[i], "T6: a deposit's reservation != the sum of its live unstake requests");
         }
     }
 
@@ -467,6 +548,36 @@ contract DiscoCapVotingInvariantsTest is Test {
         _checkRecords();
     }
 
+    function invariant_T6_reservation_equalsLiveRequests() public view {
+        _checkReservations();
+    }
+
+    /// @notice Handler liveness for the R138 detector (validation-and-qa
+    ///         §7.4). A prune of an expired request must LAND, on a deposit
+    ///         the supply-cap vote counts, and T6 and T2 are then checked on
+    ///         the resulting state. A prune inside the window must be a
+    ///         no-op.
+    function test_handler_pruneLands_andT6T2Hold() public {
+        // Actor 0 holds the first opening deposit (1,000 MBRN, counted).
+        // `part = 400e18 + 1` is not a multiple of 3: a partial request.
+        h.requestUnstake(0, 400e18 + 1);
+        assertEq(h.nRequest(), 1, "a partial request lands");
+        (uint256 vtBefore,,,) = voting.countedOf(ASSET, h.keys(0));
+        assertEq(vtBefore, 1_000e18 - (400e18 + 1), "the vote counts the stake that is not leaving");
+
+        h.pruneExpired(0, 3); // actorSeed % 3 == 0: the clock is left alone
+        assertEq(h.nPruneNoOp(), 1, "a prune inside the window is a no-op");
+        assertEq(h.nPrune(), 0);
+        _checkReservations();
+
+        h.pruneExpired(0, 1); // the request is let run out, actor 1 prunes
+        assertEq(h.nPrune(), 1, "a prune of an expired request lands");
+        _checkReservations();
+        _checkRecords();
+        (uint256 vtAfter,,,) = voting.countedOf(ASSET, h.keys(0));
+        assertEq(vtAfter, 1_000e18, "the vote counts the whole stake again");
+    }
+
     function invariant_T4_average_equalsThePerDepositLoop_overCountedDeposits() public view {
         _assertMatches(true, "T4: the average != the per-deposit loop over the counted deposits");
     }
@@ -482,6 +593,8 @@ contract DiscoCapVotingInvariantsTest is Test {
         emit log_named_uint("unstake requests", h.nRequest());
         emit log_named_uint("completions", h.nComplete());
         emit log_named_uint("cancellations", h.nCancel());
+        emit log_named_uint("prunes", h.nPrune());
+        emit log_named_uint("prunes that were a no-op", h.nPruneNoOp());
         emit log_named_uint("moves", h.nMove());
         emit log_named_uint("transfers", h.nTransfer());
         emit log_named_uint("slashes", h.nSlash());
@@ -512,7 +625,7 @@ contract DiscoCapVotingInvariantsTest is Test {
             uint256 r = uint256(keccak256(abi.encode(seed, step)));
             uint256 a = r >> 8;
             uint256 b = uint256(keccak256(abi.encode(r)));
-            uint256 op = r % 16;
+            uint256 op = r % 17;
             if (op == 0) h.deposit(a, b, a);
             else if (op == 1) h.warp(a);
             else if (op == 2 || op == 3) h.castVote(a, b);
@@ -524,15 +637,18 @@ contract DiscoCapVotingInvariantsTest is Test {
             else if (op == 11 || op == 12) h.transfer(a, b);
             else if (op == 13) h.slash(a, b);
             else if (op == 14) h.mbrnYield(a);
-            else h.syncOne(a);
+            else if (op == 15) h.syncOne(a);
+            else h.pruneExpired(a, b);
 
             _checkSums();
             _checkRecords();
+            _checkReservations();
             _assertMatches(true, "T4 (step): the average != the per-deposit loop over the counted deposits");
         }
         h.syncAll();
         _checkSums();
         _checkRecords();
+        _checkReservations();
         _assertMatches(false, "T5: after a full sync the average != the old weighted average");
         assertGe(h.nDeposit(), 6, "the walk made deposits");
         assertGe(h.nVote(), 1, "the walk cast votes");

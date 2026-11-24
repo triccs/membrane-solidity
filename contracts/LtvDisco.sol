@@ -1168,14 +1168,25 @@ contract LtvDisco is
         if (!r.active) revert UnstakeRequestMissing(requestKey);
         if (r.user != msg.sender) revert NotOwnerOrManager();
         address user = r.user;
+        _releaseUnstakeRequest(requestKey, r);
+        emit UnstakeCancelled(requestKey, user);
+    }
+
+    /// @dev Delete an un-completed unstake request and give back what it
+    ///      took at `requestUnstake` time. The ONE place a request is removed
+    ///      without a payout: the owner's cancel and the permissionless prune
+    ///      of an expired request (R138) both end here, so neither can drop
+    ///      the row and keep its reservation.
+    ///      M6: release the reservation and scale the owner's route votes
+    ///      back up. Guarded on the deposit still existing (a drained deposit
+    ///      has no stake to restore, and its reservation went with it).
+    function _releaseUnstakeRequest(bytes32 requestKey, UnstakeRequest storage r) private {
+        address user = r.user;
         bytes32 depositKey = r.depositKey;
         uint256 vtAmount = r.vaultTokens;
         BackingDeposit storage d = backingDeposits[depositKey];
         delete unstakeRequests[requestKey];
 
-        // M6: restore the voting power dropped at requestUnstake time — release
-        // the reservation and scale the user's votes back up. Guarded on the
-        // deposit still existing (a drained deposit has no stake to restore).
         if (d.exists) {
             bytes32 asset = _assetForDeposit(depositKey, d);
             uint256 stakeBefore = _stakeOf(d.user, asset, true);
@@ -1185,8 +1196,6 @@ contract LtvDisco is
             // R136: the released stake counts in the supply-cap vote again.
             _capVoteSync(asset, depositKey, d.user);
         }
-
-        emit UnstakeCancelled(requestKey, user);
     }
 
     /// @notice qnt:1056-1149 AcquisitionUnstake — bypass cooldown for clawback.
@@ -2687,12 +2696,19 @@ contract LtvDisco is
     ///         whose `expireTime < now`. Quint qnt:498-531 / LTVP-Mn-11.
     /// @dev    Bounded iteration via the `keys` array. Callers can chunk if
     ///         the unbounded list grows large.
+    ///         R138: a pruned request gives back its reservation, exactly as
+    ///         the owner's `cancelUnstake` does (`_releaseUnstakeRequest`):
+    ///         the stake votes again, on routes and on the supply cap, and
+    ///         the deposit can move and change owner again. Owner ruling
+    ///         2026-09-10: a missed window leaves the stake bonded. No MBRN
+    ///         moves. The preconditions are the request being active and
+    ///         past its window; anyone may call.
     function pruneExpiredUnstakes(bytes32[] calldata keys) external nonReentrant returns (uint256 pruned) {
         for (uint256 i = 0; i < keys.length; ++i) {
             UnstakeRequest storage r = unstakeRequests[keys[i]];
             if (!r.active) continue;
             if (block.timestamp <= r.expireTime) continue;
-            delete unstakeRequests[keys[i]];
+            _releaseUnstakeRequest(keys[i], r);
             ++pruned;
         }
         if (pruned > 0) emit ExpiredUnstakesPruned(pruned);
