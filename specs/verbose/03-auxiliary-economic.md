@@ -1486,7 +1486,9 @@ loss → bond slash. Disambiguation for a dead request row: LtvDisco's
 `pruneExpiredUnstakes` deletes expired rows WITHOUT payout, so `sync`
 discriminates completed-vs-pruned by the deposit's VT delta (only completion
 burns VT; every `submitDeposit` mints a fresh key) and credits idle only for a
-real completion, clamped to the measurable untracked surplus.
+real completion, clamped to the measurable untracked surplus. Since R138 a
+prune also gives the reservation back (the VT is unchanged), so a backing
+deposit whose request was pruned can move slots again (`moveBackingSlot`).
 `cancelBackingWithdraw` rides `restake` (works past the window). Slot placement
 (`moveBackingSlot`, `requestBackingSlotLower`/`cancelBackingSlotLower`) wraps
 LtvDisco's event-only slot moves with curator auth.

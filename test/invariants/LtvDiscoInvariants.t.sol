@@ -156,11 +156,28 @@ contract LtvDiscoHandler is Test {
         } catch {}
     }
 
+    // R137 ghosts. A queue that reserved nothing must not freeze the asset,
+    // and a queue that reserved something must. Counted here, in the handler,
+    // because handler state is committed and the invariant only reads it.
+    uint256 public zeroReservationsLanded;
+    uint256 public reservationsLanded;
+    uint256 public freezesWithNoReservation;
+    uint256 public reservationsWithNoFreeze;
+
     function queueAuction(uint8 sel, uint256 residual) external observesReading {
         residual = bound(residual, 1, 1e22);
         bytes32 asset = (sel % 2 == 0) ? ATOM : OSMO;
         vm.prank(cdp);
-        try disco.queueAuction(asset, residual) returns (uint256) {} catch {}
+        try disco.queueAuction(asset, residual) returns (uint256 r) {
+            bool frozen = disco.isAssetFrozen(asset);
+            if (r == 0) {
+                ++zeroReservationsLanded;
+                if (frozen) ++freezesWithNoReservation;
+            } else {
+                ++reservationsLanded;
+                if (!frozen) ++reservationsWithNoFreeze;
+            }
+        } catch {}
     }
 
     function sendMBRNForSale(uint8 sel, uint256 amount) external observesReading {
@@ -300,6 +317,49 @@ contract LtvDiscoInvariants is Test {
             assertLe(mUsed, mAlloc, "mbrn_used > mbrn_allocated");
             assertLe(mAlloc, snap, "mbrn_allocated > snapshot");
         }
+    }
+
+    /// @notice R137 CLASS DETECTOR (bug-to-hardening N1). The class is a
+    ///         freeze that nothing can lift. Only the Auction lifts the
+    ///         flag, when a sale ends, and the Disco opens a sale only for a
+    ///         reservation above 0. So a frozen asset must carry a
+    ///         reservation above 0.
+    /// @dev    TWO-SIDED (N10). Direction 1, a freeze with no reservation:
+    ///         every staker of the asset is locked out for ever (no deposit,
+    ///         no exit, no move). An attacker who can cause bad debt on an
+    ///         asset with no stake gains a bricked Disco for that asset.
+    ///         Direction 2, a reservation with no freeze: stakers leave
+    ///         ahead of the slash and the sale sells MBRN that is gone.
+    ///         NEGATIVE CONTROL, run 2026-11-23 on the code before the R137
+    ///         fix: this invariant and `test_handler_reachesAZeroReservation`
+    ///         fail. The log is in the Q101 knowledge page.
+    function invariant_frozen_asset_has_a_reservation() public view {
+        for (uint256 i = 0; i < 2; ++i) {
+            bytes32 asset = i == 0 ? ATOM : OSMO;
+            (,,,, uint256 reservedCdt, bool active) = disco.assetAuction(asset);
+            if (active) assertGt(reservedCdt, 0, "frozen with nothing reserved: no sale exists that could lift it");
+        }
+        assertEq(handler.freezesWithNoReservation(), 0, "a queue that reserved nothing froze the asset");
+        assertEq(handler.reservationsWithNoFreeze(), 0, "a queue that reserved stake left it unfrozen");
+    }
+
+    /// @notice Handler liveness for the R137 detector (validation-and-qa
+    ///         §7.4). Both shapes must LAND: a queue on an asset with no
+    ///         stake, and a queue on an asset with stake.
+    function test_handler_reachesAZeroReservation() public {
+        handler.queueAuction(1, 100e18); // OSMO, no stake under it
+        assertEq(handler.zeroReservationsLanded(), 1, "a queue with nothing to reserve lands");
+        invariant_frozen_asset_has_a_reservation();
+        assertFalse(disco.isAssetFrozen(OSMO), "it must not freeze the asset");
+
+        // A staker can still enter, and the next queue reserves that stake.
+        handler.submitDeposit(1, 59, 5_000e18); // OSMO, slot 60
+        assertEq(handler.depositsLanded(), 1, "a deposit lands after a zero reservation");
+        handler.queueAuction(1, 100e18);
+        assertEq(handler.reservationsLanded(), 1, "a queue with stake reserves");
+        assertTrue(disco.isAssetFrozen(OSMO), "and freezes the asset for the sale");
+        invariant_frozen_asset_has_a_reservation();
+        invariant_hard_cap();
     }
 
     // -----------------------------------------------------------------

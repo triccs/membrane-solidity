@@ -1168,14 +1168,25 @@ contract LtvDisco is
         if (!r.active) revert UnstakeRequestMissing(requestKey);
         if (r.user != msg.sender) revert NotOwnerOrManager();
         address user = r.user;
+        _releaseUnstakeRequest(requestKey, r);
+        emit UnstakeCancelled(requestKey, user);
+    }
+
+    /// @dev Delete an un-completed unstake request and give back what it
+    ///      took at `requestUnstake` time. The ONE place a request is removed
+    ///      without a payout: the owner's cancel and the permissionless prune
+    ///      of an expired request (R138) both end here, so neither can drop
+    ///      the row and keep its reservation.
+    ///      M6: release the reservation and scale the owner's route votes
+    ///      back up. Guarded on the deposit still existing (a drained deposit
+    ///      has no stake to restore, and its reservation went with it).
+    function _releaseUnstakeRequest(bytes32 requestKey, UnstakeRequest storage r) private {
+        address user = r.user;
         bytes32 depositKey = r.depositKey;
         uint256 vtAmount = r.vaultTokens;
         BackingDeposit storage d = backingDeposits[depositKey];
         delete unstakeRequests[requestKey];
 
-        // M6: restore the voting power dropped at requestUnstake time — release
-        // the reservation and scale the user's votes back up. Guarded on the
-        // deposit still existing (a drained deposit has no stake to restore).
         if (d.exists) {
             bytes32 asset = _assetForDeposit(depositKey, d);
             uint256 stakeBefore = _stakeOf(d.user, asset, true);
@@ -1185,8 +1196,6 @@ contract LtvDisco is
             // R136: the released stake counts in the supply-cap vote again.
             _capVoteSync(asset, depositKey, d.user);
         }
-
-        emit UnstakeCancelled(requestKey, user);
     }
 
     /// @notice qnt:1056-1149 AcquisitionUnstake — bypass cooldown for clawback.
@@ -1882,6 +1891,20 @@ contract LtvDisco is
         reservedCdt = residual < snapshot ? residual : snapshot;
         // [/STEP 2]
 
+        // [STEP 2b: R137 — nothing to reserve ⇒ no auction row and NO freeze]
+        // WHY: the freeze is lifted only by the Auction, when the sale that
+        // STEP 4 opens ends (`clearBadDebtFreeze`). STEP 4 opens a sale only
+        // for a reservation above 0. With no MBRN under the asset (or a
+        // residual of 0) the old code froze the asset here with no sale
+        // behind it, so nothing could ever lift the freeze and nobody could
+        // stake under the asset again. The caller gets 0 and the Cdp's
+        // waterfall passes the whole residual on to the next sink. The row
+        // of an earlier, finished auction is left as it is.
+        // Rust parity: the `mbrn_allocated > 0` branch of
+        // `execute_queue_auction` (see STEP 4).
+        if (reservedCdt == 0) return 0;
+        // [/STEP 2b]
+
         // [STEP 3: write the auction row + flip the freeze]
         // WHY: `mbrnAllocated == reservedCdt` because the port collapses
         // the 4-field Rust state (`mbrn_allocated`, `mbrn_used`,
@@ -1905,15 +1928,15 @@ contract LtvDisco is
         // [/STEP 3]
 
         // [STEP 4: dispatch StartMBRNSale to the Auction]
-        // WHY: only forward when (a) the reservation is positive (zero
-        // would emit a no-op auction row in `Auction.sol`) AND (b) the
-        // Auction is wired. Bootstrap deployments may have the Auction
-        // pending; the freeze + accounting are still valid above so the
-        // deposit/unstake paths are correctly blocked.
+        // WHY: the reservation is positive here (STEP 2b returned on 0).
+        // Forward only when the Auction is wired. A deployment with no
+        // Auction on the Disco freezes here with no sale behind it; the
+        // deploy gate requires the wiring (`DeployFullSystem`
+        // `_assertConformance`, "disco.auctionContract").
         // Rust parity: the corresponding `add_messages(start_mbrn_sale)`
         // call inside `execute_queue_auction` is gated by the
         // `mbrn_allocated > 0` branch.
-        if (reservedCdt > 0 && auctionContract != address(0)) {
+        if (auctionContract != address(0)) {
             IAuctionForLtvDisco(auctionContract).startMBRNSale(reservedCdt, asset, reservedCdt);
         }
         // [/STEP 4]
@@ -2673,12 +2696,19 @@ contract LtvDisco is
     ///         whose `expireTime < now`. Quint qnt:498-531 / LTVP-Mn-11.
     /// @dev    Bounded iteration via the `keys` array. Callers can chunk if
     ///         the unbounded list grows large.
+    ///         R138: a pruned request gives back its reservation, exactly as
+    ///         the owner's `cancelUnstake` does (`_releaseUnstakeRequest`):
+    ///         the stake votes again, on routes and on the supply cap, and
+    ///         the deposit can move and change owner again. Owner ruling
+    ///         2026-09-10: a missed window leaves the stake bonded. No MBRN
+    ///         moves. The preconditions are the request being active and
+    ///         past its window; anyone may call.
     function pruneExpiredUnstakes(bytes32[] calldata keys) external nonReentrant returns (uint256 pruned) {
         for (uint256 i = 0; i < keys.length; ++i) {
             UnstakeRequest storage r = unstakeRequests[keys[i]];
             if (!r.active) continue;
             if (block.timestamp <= r.expireTime) continue;
-            delete unstakeRequests[keys[i]];
+            _releaseUnstakeRequest(keys[i], r);
             ++pruned;
         }
         if (pruned > 0) emit ExpiredUnstakesPruned(pruned);

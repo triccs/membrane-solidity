@@ -1847,6 +1847,27 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   vote and a loss rank. `LtvDisco.targetAverageLTV` still clamps the reading to `MAX_LTV_HARD_CAP`,
   and Collateral clamps to the listing cap. Whether the 90 % clamp on the reading also goes is an
   open owner question (board Q97). → Source: SPEC_MAP `Q97.port.disco_slot_range`.
+- **Anyone may prune an expired Disco unstake request, and the prune gives the stake its vote weight
+  back.** Looks like a third party changing a staker's votes. Intentional (register R138; owner
+  correction 2026-09-10 on the board: a missed window "leaves/reclassifies the assets as bonded
+  automatically", required test "LtvDisco expiry restores reservations"). After the window the request
+  can no longer be completed. `pruneExpiredUnstakes` then does exactly what the owner's
+  `cancelUnstake` does (`_releaseUnstakeRequest`): it deletes the row, releases `depositPendingVt`,
+  rescales the route votes and tells the supply-cap vote. No MBRN moves. Do NOT flag the prune being
+  permissionless or the restored votes. DO flag any path that deletes an active unstake request and
+  keeps its reservation, or the reverse. OPEN, not by design (register R139): two requests on one
+  deposit in one block share a request key, the first row is overwritten and its reservation stays.
+  → Source: SPEC_MAP `Q101.fix.disco_prune_releases_reservation`;
+  `test/invariants/DiscoCapVotingInvariants.t.sol` T6.
+- **Bad debt on an asset with no Disco stake writes no auction row and does not freeze the asset.**
+  Looks like a skipped step of BAD_DEBT_WATERFALL §2.1. Intentional (register R137): the freeze lasts
+  for the duration of the auction, and with nothing to reserve there is no auction. Only the Auction
+  lifts the freeze, when a sale ends, so a freeze with no sale could never be lifted.
+  `LtvDisco.queueAuction` returns 0 and the Cdp passes the whole residual to the next sink. Do NOT
+  flag the missing `AuctionQueued` event for a zero reservation. DO flag any path that sets
+  `assetAuction[a].active` with no open Auction allocation that can lift it.
+  → Source: SPEC_MAP `Q101.fix.disco_zero_reservation_no_freeze`;
+  `test/invariants/LtvDiscoInvariants.t.sol` `invariant_frozen_asset_has_a_reservation`.
 - **A Transmuter exit request expires 2 days after its notice and follows the shares.** Looks like a
   user can lose a right they waited 14 days for. Intentional (register R25 / section 16, owner
   2026-11-15: "Every unstake/exit intent expires after 2 days. The Transmuter exit budget with no
