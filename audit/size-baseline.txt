@@ -114,7 +114,7 @@ LqBidderDeployer	21688
 LqBidderVault	17377
 LqProfileRegistry	22213
 LqProfileRegistryHarness	2491
-LtvDisco	55502
+LtvDisco	55434
 LtvDiscoInvariants	57
 LyingVenue	675
 Math	57

@@ -471,6 +471,7 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => mapping(uint256 => mapping(uint64 => uint256))) _epochEndRevPerVt` (Q83) | accumulator at the moment a slot epoch was wiped |
 | `mapping(bytes32 => LtvTrack) _ltvTrack` (Q83)                              | rate-limited reading `{applied, checkpointAt, seeded}`; view `ltvTrackOf` |
 | `mapping(bytes32 => uint256) completedUnstakePayout` (Q83)                  | requestKey → MBRN paid at completion (read by DiscoVault) |
+| `uint256 private _unstakeRequestNonce` (R139)                               | counts every `requestUnstake`; part of the request key. Declared LAST in the contract so no earlier storage slot moves |
 
 **Stream 1 / Phase O additions** (`LtvDisco.sol` near L2100-L2210):
 
@@ -1222,6 +1223,11 @@ check, and outer atomic rollback remain the safety boundary
   Auth: `d.user == msg.sender`. **Auto-claims** revenue (LTVP-Mn-01) before
   recording the request. Blocked if asset has active emissions vote
   (LTVP-M-01) or active auction freeze.
+  The key is `keccak256(abi.encode("unstake", depositKey, msg.sender,
+  block.timestamp, ++_unstakeRequestNonce))` (R139). The counter makes every
+  key its own, so two requests on one deposit in one block are two rows. A
+  second request in the same block is accepted. No code rebuilds a key:
+  consumers take it from the return value or from `UnstakeRequested`.
 - **`completeUnstake(requestKey)`** (`:L851`). Permissionless within
   `[unlockTime, expireTime]`. LTVP-M-02 lockout: if last liquidation for
   asset was within `config.unstakingPeriod`, revert. LTVP-Mn-03:
@@ -2846,7 +2852,8 @@ claimed.
 | `D-INV-14` reading rate limit (Q83)  | between two reads of an existing reading, `|Δ| ≤ 5pp × Δt / 14d` (both directions) | `_glide`, `_ltvCheckpoint` | handler (`invariant_reading_is_rate_limited`) |
 | `D-INV-15` revenue backing (Q83)     | `cdt.balanceOf(disco) == Σ revenuePoolOf − Σ revenueClaimedOf ≥ Σ pendingRevenueOf` | `_distributeRevenue`, `_claimRevenueInternal` | handler |
 | `D-INV-16` a freeze has a lifter (R137) | `assetAuction[a].active ⇒ reservedCdt > 0`; with the Auction wired, `isAssetFrozen(a) == Auction.isAllocationActive(a)` | `_queueAuctionInternal` STEP 2b, `clearBadDebtFreeze` | runtime + `invariant_frozen_asset_has_a_reservation` |
-| `D-INV-17` reservation ledger (R138) | for an existing deposit `depositPendingVt[k] == Σ vaultTokens of its active unstake requests`; a removed deposit has 0 | `requestUnstake`, `completeUnstake`, `_releaseUnstakeRequest`, `_removeDeposit` | `invariant_T6_reservation_equalsLiveRequests` (known gap: R139, two requests in one block) |
+| `D-INV-17` reservation ledger (R138) | for an existing deposit `depositPendingVt[k] == Σ vaultTokens of its active unstake requests`; a removed deposit has 0 | `requestUnstake`, `completeUnstake`, `_releaseUnstakeRequest`, `_removeDeposit` | `invariant_T6_reservation_equalsLiveRequests`, with no excluded shape (R139 fixed: the handler forces two requests on one deposit in one block) |
+| `D-INV-18` request keys (R139) | no two calls of `requestUnstake` return the same key, so no `unstakeRequests` row is overwritten while active | `requestUnstake` STEP 4 (`_unstakeRequestNonce`) | `invariant_T6_everyRequestHasItsOwnKey`; `test/regression/R139SameBlockUnstakeRequests.t.sol` |
 
 ### 8.3 RevenueDistributor
 
