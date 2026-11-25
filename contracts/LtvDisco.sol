@@ -999,7 +999,15 @@ contract LtvDisco is
         // [STEP 4: write the unstake row]
         uint256 unlockTs = block.timestamp + config.unstakingPeriod;
         uint256 expireTs = unlockTs + config.unstakeExecutionWindow;
-        requestKey = keccak256(abi.encode("unstake", depositKey, msg.sender, block.timestamp));
+        // R139: the counter makes every key its own. The key was a hash of
+        // (deposit, caller, block time), so two requests on one deposit in
+        // one block shared a key: the second row overwrote the first, both
+        // reservations stayed, and one could never be released. A second
+        // request in the same block is still ACCEPTED (no new revert). No
+        // code rebuilds a key: every consumer takes it from this return
+        // value or from `UnstakeRequested`.
+        requestKey =
+            keccak256(abi.encode("unstake", depositKey, msg.sender, block.timestamp, ++_unstakeRequestNonce));
         unstakeRequests[requestKey] = UnstakeRequest({
             depositKey: depositKey,
             user: msg.sender,
@@ -3943,6 +3951,12 @@ contract LtvDisco is
     ///         every path that changes a deposit's voting stake, its slot or
     ///         its owner. Zero ⇒ no call.
     address public capVoteHook;
+
+    /// @dev R139: counts every `requestUnstake`. It is part of the request
+    ///      key, so no two requests share a key (and a row), whatever the
+    ///      deposit, the caller and the block. Declared last, so no earlier
+    ///      storage slot moves.
+    uint256 private _unstakeRequestNonce;
 
     /// @notice R136 — gas the hook must have been given before its failure is
     ///         accepted. See `_capVoteSync`. Not a cap on the hook: the call

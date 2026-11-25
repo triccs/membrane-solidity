@@ -61,6 +61,10 @@ contract CapVoteHandler is Test {
     uint256 public nVote;
     uint256 public nClear;
     uint256 public nRequest;
+    /// @dev R139: two requests on one deposit that both landed in one block.
+    uint256 public nSameBlockPair;
+    /// @dev R139: a request whose key an earlier request already had.
+    uint256 public nKeyReused;
     uint256 public nComplete;
     uint256 public nCancel;
     uint256 public nPrune;
@@ -172,22 +176,35 @@ contract CapVoteHandler is Test {
         if (!exists) return;
         // A third of the time the whole deposit, else a part.
         uint256 amt = part % 3 == 0 ? vt : bound(part, 1, vt);
-        // EXCLUDED SHAPE (board R139, found in Q101, not fixed there): the
-        // request key is a hash of (deposit, owner, block time). A second
-        // request on the same deposit in the same block reuses the key and
-        // overwrites the first row, while both reservations stay. T6 would
-        // fail on it. The probe is `design/q101/Q101SameBlockRequestProbe`
-        // on the board. Remove this guard when R139 is fixed.
-        bytes32 expected = keccak256(abi.encode("unstake", k, user, vm.getBlockTimestamp()));
-        (,,,,,, bool taken) = disco.unstakeRequests(expected);
-        if (taken) return;
+        // R139 (fixed in Q102): a second request on the same deposit in the
+        // same block is a request like any other. It has its own key and its
+        // own row. The guard that skipped that shape is removed. One time in
+        // four the handler forces the shape: it splits the amount into two
+        // requests in one block (`part % 4 == 3`, when the amount allows).
+        if (part % 4 == 3 && amt >= 2) {
+            uint256 first = amt / 2;
+            if (_requestOnce(k, user, first)) {
+                if (_requestOnce(k, user, amt - first)) ++nSameBlockPair;
+            }
+            return;
+        }
+        _requestOnce(k, user, amt);
+    }
+
+    /// @dev One `requestUnstake`. A key the handler has seen before is a
+    ///      defect (two requests share a row): it is counted, and
+    ///      `invariant_T6_everyRequestHasItsOwnKey` fails on it.
+    function _requestOnce(bytes32 k, address user, uint256 amt) internal returns (bool landed) {
         vm.prank(user);
         try disco.requestUnstake(k, amt) returns (bytes32 r) {
-            if (!_requestSeen[r]) {
+            if (_requestSeen[r]) {
+                ++nKeyReused;
+            } else {
                 _requestSeen[r] = true;
                 requests.push(r);
             }
             ++nRequest;
+            landed = true;
         } catch {}
     }
 
@@ -359,6 +376,15 @@ contract CapVoteHandler is Test {
 ///         R138 fix T6 fails (the prune keeps the reservation). With the fix
 ///         but with the `_capVoteSync` call left out of the prune, T2 fails
 ///         (the vote is not told). Both logs are in the Q101 knowledge page.
+///
+///         R139 CLASS DETECTOR (Q102): T6 again, now with NO excluded shape.
+///         The handler used to skip a second request on one deposit in one
+///         block, because two such requests shared a key (R139). The skip is
+///         removed and the handler forces the shape one time in four. T6 is
+///         two-sided: `invariant_T6_everyRequestHasItsOwnKey` adds that no
+///         request ever returns a key an earlier request had. NEGATIVE
+///         CONTROL, run 2026-11-24: on the code before the R139 fix T6 and
+///         the key invariant fail. The log is in the Q102 knowledge page.
 contract DiscoCapVotingInvariantsTest is Test {
     CapVoteHandler internal h;
     LtvDisco internal disco;
@@ -552,6 +578,50 @@ contract DiscoCapVotingInvariantsTest is Test {
         _checkReservations();
     }
 
+    /// @notice R139. Every unstake request has its own key, so every request
+    ///         has its own row. A reused key means a row was overwritten, and
+    ///         the reservation of the overwritten request has no request left
+    ///         that can release it.
+    function invariant_T6_everyRequestHasItsOwnKey() public view {
+        assertEq(h.nKeyReused(), 0, "T6: a request got a key that an earlier request had");
+    }
+
+    /// @notice Handler liveness for the R139 shape (validation-and-qa §7.4).
+    ///         Two requests on one deposit in one block must LAND as two
+    ///         rows, and T6 and T2 are then checked. Each is then removed by
+    ///         a different path: one by a cancel, one by a prune.
+    function test_handler_sameBlockPairLands_andT6T2Hold() public {
+        // Actor 0 holds the first opening deposit (1,000 MBRN, counted).
+        // `part = 400e18 + 3`: `part % 3 != 0` (a partial request) and
+        // `part % 4 == 3` (split into two requests in one block).
+        uint256 t0 = vm.getBlockTimestamp();
+        h.requestUnstake(0, 400e18 + 3);
+        assertEq(vm.getBlockTimestamp(), t0, "the two requests are in one block");
+        assertEq(h.nSameBlockPair(), 1, "two requests on one deposit landed in one block");
+        assertEq(h.nRequest(), 2);
+        assertEq(h.requestCount(), 2, "two keys, so two rows");
+        assertEq(h.nKeyReused(), 0);
+        assertEq(disco.depositPendingVt(h.keys(0)), 400e18 + 3, "both reservations are on the deposit");
+        _checkReservations();
+        _checkRecords();
+        (uint256 vtBefore,,,) = voting.countedOf(ASSET, h.keys(0));
+        assertEq(vtBefore, 1_000e18 - (400e18 + 3), "the vote counts the stake that is not leaving");
+
+        h.cancelUnstake(0); // the owner cancels the first of the pair
+        assertEq(h.nCancel(), 1, "the cancel landed");
+        assertEq(disco.depositPendingVt(h.keys(0)), 200e18 + 2, "the second request still reserves its half");
+        _checkReservations();
+        _checkRecords();
+
+        h.pruneExpired(1, 1); // the second is let run out, actor 1 prunes it
+        assertEq(h.nPrune(), 1, "the prune landed");
+        assertEq(disco.depositPendingVt(h.keys(0)), 0, "no reservation is left");
+        _checkReservations();
+        _checkRecords();
+        (uint256 vtAfter,,,) = voting.countedOf(ASSET, h.keys(0));
+        assertEq(vtAfter, 1_000e18, "the vote counts the whole stake again");
+    }
+
     /// @notice Handler liveness for the R138 detector (validation-and-qa
     ///         §7.4). A prune of an expired request must LAND, on a deposit
     ///         the supply-cap vote counts, and T6 and T2 are then checked on
@@ -591,6 +661,7 @@ contract DiscoCapVotingInvariantsTest is Test {
         emit log_named_uint("deposits", h.nDeposit());
         emit log_named_uint("votes", h.nVote());
         emit log_named_uint("unstake requests", h.nRequest());
+        emit log_named_uint("pairs of requests on one deposit in one block", h.nSameBlockPair());
         emit log_named_uint("completions", h.nComplete());
         emit log_named_uint("cancellations", h.nCancel());
         emit log_named_uint("prunes", h.nPrune());
