@@ -1855,10 +1855,12 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   `cancelUnstake` does (`_releaseUnstakeRequest`): it deletes the row, releases `depositPendingVt`,
   rescales the route votes and tells the supply-cap vote. No MBRN moves. Do NOT flag the prune being
   permissionless or the restored votes. DO flag any path that deletes an active unstake request and
-  keeps its reservation, or the reverse. OPEN, not by design (register R139): two requests on one
-  deposit in one block share a request key, the first row is overwritten and its reservation stays.
-  → Source: SPEC_MAP `Q101.fix.disco_prune_releases_reservation`;
-  `test/invariants/DiscoCapVotingInvariants.t.sol` T6.
+  keeps its reservation, or the reverse. FIXED, was not by design (register R139, board Q102): two
+  requests on one deposit in one block shared a request key, the first row was overwritten and its
+  reservation stayed. A counter in the key now makes every key its own. A second request in the
+  same block is accepted on purpose (no new revert). DO flag any request key that can repeat.
+  → Source: SPEC_MAP `Q101.fix.disco_prune_releases_reservation`,
+  `Q102.fix.disco_unique_request_key`; `test/invariants/DiscoCapVotingInvariants.t.sol` T6.
 - **Bad debt on an asset with no Disco stake writes no auction row and does not freeze the asset.**
   Looks like a skipped step of BAD_DEBT_WATERFALL §2.1. Intentional (register R137): the freeze lasts
   for the duration of the auction, and with nothing to reserve there is no auction. Only the Auction

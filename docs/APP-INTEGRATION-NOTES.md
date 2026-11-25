@@ -83,6 +83,10 @@ A short integrator guide (`docs/APP-LENS-GUIDE.md`) covering:
 - Event-indexing requirements: LtvDisco unstake request keys are only
   discoverable from logs (no on-chain enumeration; `pendingUnstakeVt`
   gives aggregates only); sacrifice settlements emit `SacrificeSettled`.
+  A request key cannot be computed off-chain: since R139 it hashes a
+  private counter. Take it from the return value of `requestUnstake` or
+  from `UnstakeRequested`. Two requests on one deposit in one block are
+  two keys.
 - Keeper guidance: NONE NEEDED. The tithe ledger (SacrificeLedger) makes
   sacrifice boosts land the instant revenue arrives — no settlements, no
   pokes, no keeper, at any user count. A sacrificer's pending points
