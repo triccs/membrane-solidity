@@ -529,6 +529,7 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `mapping(address => bool) transmuterOnlyRevenueSources` | separate allowlist for exact native paired revenue routed only to the Transmuter |
 | `address immutable founderRevenueRecipient`     | PORT-ONLY founder skim target (the `FounderRevenue` sweep-vault contract); zero ⇒ skim disabled (`:L142`) |
 | `uint64 immutable founderRevenueExpiry`         | skim auto-expiry = `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`; strict `<` gate (`:L148`) |
+| `bool founderSkimOff`                           | PORT-ONLY one-way switch: set by `turnOffFounderSkim()`, callable only by `founderRevenueRecipient` (the founder acts through `FounderRevenue.turnOffSkim`). Once true the skim never runs again (Q189) |
 
 **Port divergence (founder revenue skim) — PORT-ONLY, no Rust analogue.**
 The Rust contract's "promises" (`SetPromises`/`DistributePromises`) — the only

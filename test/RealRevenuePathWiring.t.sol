@@ -8,6 +8,7 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
 import {Collateral} from "../contracts/Collateral.sol";
+import {FounderRevenue, IFounderSkimSwitch} from "../contracts/FounderRevenue.sol";
 
 /// @title  RealRevenuePathWiring
 /// @notice The structural gap this file closes: NOTHING in the suite wired the
@@ -358,6 +359,24 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         assertEq(
             cdt.balanceOf(address(founderRevenue)), before + founderPortion, "real CDT pushed to the vault"
         );
+    }
+
+    /// @dev Q189: the vault's owner turns the skim off through the REAL
+    ///      vault and the REAL distributor. Balance delta, not the event.
+    function test_Seam_FounderSkimOff_RealVault_NoMoreCdt() public {
+        _accrueRealRevenue();
+        address founder = founderRevenue.owner();
+        vm.prank(ALICE);
+        vm.expectRevert(FounderRevenue.NotOwner.selector);
+        founderRevenue.turnOffSkim(IFounderSkimSwitch(address(revdist)));
+
+        vm.prank(founder);
+        founderRevenue.turnOffSkim(IFounderSkimSwitch(address(revdist)));
+        assertTrue(revdist.founderSkimOff(), "switch reached the distributor");
+
+        uint256 before = cdt.balanceOf(address(founderRevenue));
+        revdist.distribute(WETH);
+        assertEq(cdt.balanceOf(address(founderRevenue)), before, "no CDT pushed after the switch");
     }
 
     // =================================================================

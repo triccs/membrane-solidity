@@ -238,6 +238,9 @@
     "IDebtAuctionStarter": [
       "Auction"
     ],
+    "IFounderSkimSwitch": [
+      "RevenueDistributor"
+    ],
     "IDebtBurnAgainstBadDebt": [
       "Debt"
     ],
