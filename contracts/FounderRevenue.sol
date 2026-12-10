@@ -22,6 +22,11 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 ///         (contracts/lib/AccessControl.sol) rather than OZ Ownable2Step.
 ///         No `_checkInvariants()` tail — this contract holds no protocol
 ///         invariants.
+/// @notice The one call FounderRevenue makes into the RevenueDistributor.
+interface IFounderSkimSwitch {
+    function setFounderSkimOff(bool off) external;
+}
+
 contract FounderRevenue {
     using SafeERC20 for IERC20;
 
@@ -69,6 +74,13 @@ contract FounderRevenue {
         (bool ok,) = to.call{value: amount}("");
         if (!ok) revert NativeTransferFailed();
         emit NativeWithdrawn(to, amount);
+    }
+
+    /// @notice Turn the founder's 1% revenue skim off (`off` true) or back
+    ///         on (`off` false) on `distributor` (the RevenueDistributor
+    ///         that names this vault as its recipient). Owner only.
+    function setSkimOff(IFounderSkimSwitch distributor, bool off) external onlyOwner {
+        distributor.setFounderSkimOff(off);
     }
 
     /// @notice Propose a new owner. Current owner only; the proposed owner

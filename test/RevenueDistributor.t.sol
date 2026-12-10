@@ -1169,6 +1169,65 @@ contract RevenueDistributorTest is Test {
         assertEq(cdt.balanceOf(FOUNDER_VAULT), 10e18, "skim still live one second before expiry");
     }
 
+    // ── Q189, Q191: the founder can turn its own skim off and back on ─────
+    function test_FounderSkimOff_OnlyRecipient() public {
+        RevenueDistributor frd = _founderRd(365 days);
+        vm.expectRevert(abi.encodeWithSelector(RevenueDistributor.NotAuthorized.selector, OWNER));
+        vm.prank(OWNER);
+        frd.setFounderSkimOff(true);
+        vm.expectRevert(abi.encodeWithSelector(RevenueDistributor.NotAuthorized.selector, GOV));
+        vm.prank(GOV);
+        frd.setFounderSkimOff(true);
+        assertFalse(frd.founderSkimOff());
+        assertTrue(frd.founderRevenueActive());
+    }
+
+    /// @dev Three legs on one distributor, each a balance delta of the vault:
+    ///      skim live (control) -> off (no CDT) -> back on (CDT again).
+    function test_FounderSkimOff_Toggle_BalanceDelta() public {
+        RevenueDistributor frd = _founderRd(365 days);
+        _seedRevenueFor(frd, ASSET, 1_000e18);
+        frd.distribute(ASSET);
+        assertEq(cdt.balanceOf(FOUNDER_VAULT), 10e18, "control: skim live before the switch");
+        uint256 reserveBefore = frd.reserveAccumulation();
+
+        vm.prank(FOUNDER_VAULT);
+        frd.setFounderSkimOff(true);
+        assertTrue(frd.founderSkimOff());
+        assertFalse(frd.founderRevenueActive());
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+        _seedRevenueFor(frd, ASSET, 1_000e18);
+        frd.distribute(ASSET);
+        assertEq(cdt.balanceOf(FOUNDER_VAULT), 10e18, "no skim while off");
+        assertEq(frd.reserveAccumulation() - reserveBefore, 40e18, "reserve gets 4% of the full gross");
+
+        vm.prank(FOUNDER_VAULT);
+        frd.setFounderSkimOff(false);
+        assertFalse(frd.founderSkimOff());
+        assertTrue(frd.founderRevenueActive());
+        vm.warp(block.timestamp + MembraneConstants.REVENUE_DISPERSAL_WINDOW_S + 1);
+        _seedRevenueFor(frd, ASSET, 1_000e18);
+        frd.distribute(ASSET);
+        assertEq(cdt.balanceOf(FOUNDER_VAULT), 20e18, "skim runs again after it is turned on; nothing owed for the off period");
+    }
+
+    /// @dev Turning the skim on cannot extend it past the immutable expiry.
+    function test_FounderSkimOff_OnDoesNotOutliveExpiry() public {
+        RevenueDistributor frd = _founderRd(365 days);
+        vm.startPrank(FOUNDER_VAULT);
+        frd.setFounderSkimOff(true);
+        frd.setFounderSkimOff(true);
+        vm.stopPrank();
+        assertTrue(frd.founderSkimOff());
+        vm.warp(block.timestamp + 366 days);
+        vm.prank(FOUNDER_VAULT);
+        frd.setFounderSkimOff(false);
+        assertFalse(frd.founderRevenueActive(), "expired: on has no effect");
+        _seedRevenueFor(frd, ASSET, 1_000e18);
+        frd.distribute(ASSET);
+        assertEq(cdt.balanceOf(FOUNDER_VAULT), 0, "no skim after the expiry");
+    }
+
     function test_FounderSkim_OffAtExactExpiry() public {
         RevenueDistributor frd = _founderRd(365 days);
         uint64 expiry = frd.founderRevenueExpiry();
