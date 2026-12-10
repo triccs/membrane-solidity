@@ -24,7 +24,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 ///         invariants.
 /// @notice The one call FounderRevenue makes into the RevenueDistributor.
 interface IFounderSkimSwitch {
-    function turnOffFounderSkim() external;
+    function setFounderSkimOff(bool off) external;
 }
 
 contract FounderRevenue {
@@ -76,12 +76,11 @@ contract FounderRevenue {
         emit NativeWithdrawn(to, amount);
     }
 
-    /// @notice Turn the founder's 1% revenue skim off for good on
-    ///         `distributor` (the RevenueDistributor that names this vault
-    ///         as its recipient). ONE-WAY: the distributor has no way to
-    ///         turn it back on. Owner only.
-    function turnOffSkim(IFounderSkimSwitch distributor) external onlyOwner {
-        distributor.turnOffFounderSkim();
+    /// @notice Turn the founder's 1% revenue skim off (`off` true) or back
+    ///         on (`off` false) on `distributor` (the RevenueDistributor
+    ///         that names this vault as its recipient). Owner only.
+    function setSkimOff(IFounderSkimSwitch distributor, bool off) external onlyOwner {
+        distributor.setFounderSkimOff(off);
     }
 
     /// @notice Propose a new owner. Current owner only; the proposed owner

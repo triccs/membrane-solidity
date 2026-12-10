@@ -361,22 +361,26 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         );
     }
 
-    /// @dev Q189: the vault's owner turns the skim off through the REAL
-    ///      vault and the REAL distributor. Balance delta, not the event.
-    function test_Seam_FounderSkimOff_RealVault_NoMoreCdt() public {
+    /// @dev Q189, Q191: the vault's owner turns the skim off and back on
+    ///      through the REAL vault and the REAL distributor. Balance delta.
+    function test_Seam_FounderSkimToggle_RealVault() public {
         _accrueRealRevenue();
         address founder = founderRevenue.owner();
         vm.prank(ALICE);
         vm.expectRevert(FounderRevenue.NotOwner.selector);
-        founderRevenue.turnOffSkim(IFounderSkimSwitch(address(revdist)));
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), true);
 
         vm.prank(founder);
-        founderRevenue.turnOffSkim(IFounderSkimSwitch(address(revdist)));
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), true);
         assertTrue(revdist.founderSkimOff(), "switch reached the distributor");
-
         uint256 before = cdt.balanceOf(address(founderRevenue));
         revdist.distribute(WETH);
-        assertEq(cdt.balanceOf(address(founderRevenue)), before, "no CDT pushed after the switch");
+        assertEq(cdt.balanceOf(address(founderRevenue)), before, "no CDT pushed while off");
+
+        vm.prank(founder);
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), false);
+        assertFalse(revdist.founderSkimOff(), "turned back on");
+        assertTrue(revdist.founderRevenueActive());
     }
 
     // =================================================================
