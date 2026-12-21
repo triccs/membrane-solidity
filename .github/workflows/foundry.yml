@@ -291,6 +291,11 @@ jobs:
       - name: state-machine checker test
         run: python3 scripts/test-state-machine.py
 
+      # Fixture test of the integration gate's baseline comparison (no network).
+      # The gate itself is run by the reviewing agent: docs/INTEGRATION-BRANCH.md.
+      - name: known-red checker test
+        run: python3 scripts/test-known-red.py
+
       # The state machine (specs/state-machine/) against the code: fails when a
       # CURRENT trigger or a ref no longer exists (a rename or removal), or when the
       # rendered pages drift from machines.json. New functions and landed assumptions

@@ -1,0 +1,279 @@
+{
+ "chunks": {
+  "10-root-c": {
+   "failed_count": 12,
+   "tests": {
+    "test_AprAllowance_CapLimitsPaymentBelowGain": [
+     "lens applies allowance cap: 9808219178082191780 != 10000000000000000000"
+    ],
+    "test_AprAllowance_CarriesAcrossPositiveGainSettlements": [
+     "first unused slice carries: 58082191780821917808 != 60000000000000000000"
+    ],
+    "test_AprAllowance_PartialLiquidityConsumesOnceAndCarriesArrears": [
+     "unpaid half becomes arrears: 48082191780821917808 != 50000000000000000000"
+    ],
+    "test_AprAllowance_UnboundedAprCapsAtGainAndCarriesUnused": [
+     "unbounded APR allowance exceeds gain: 0 <= 100000000000000000000"
+    ],
+    "test_AprAllowance_ZeroGainSettlementPreservesElapsedHorizon": [
+     "live half-year allowance: 48082191780821917808 != 50000000000000000000"
+    ],
+    "test_CanonicalListedPrimaryVaultRoutesExactNativeAmountWithoutAdminToggle": [
+     "EvmError: Revert"
+    ],
+    "test_CanonicalVaultFeeOnTransferPullRevertsAtomically": [
+     "EvmError: Revert"
+    ],
+    "test_DeclareProtocolRate_SetsRegistryRateAnd7dGateBites": [
+     "registry declaredRate set via wrapper: 0 != 100000000000000000"
+    ],
+    "test_ListedPrimaryVaultWithWrongDistributorWireIsRejected": [
+     "EvmError: Revert"
+    ],
+    "test_OwnerfulPrimaryFactoryVaultIsRejected": [
+     "EvmError: Revert"
+    ],
+    "test_PrimaryVaultBoundToDifferentRegistryIsRejected": [
+     "EvmError: Revert"
+    ],
+    "test_UnlistedPrimaryVaultIsRejectedBeforePull": [
+     "EvmError: Revert"
+    ]
+   }
+  },
+  "11-root-d": {
+   "failed_count": 3,
+   "tests": {
+    "test_DebtDecrement_BacksTheBurn_ThroughTheRealCascade": [
+     "debt repaid = escrowed bid + virtual fill: 0 != 76000000000000000000"
+    ],
+    "test_Gas_ColdRequestAndFinalize": [
+     "assertion failed: 503671 >= 500000"
+    ],
+    "test_Gas_ColdRequestAndProgress": [
+     "assertion failed: 511068 >= 500000"
+    ]
+   }
+  },
+  "13-misc": {
+   "failed_count": 6,
+   "tests": {
+    "test_snapshot_R55": [
+     "r55_worst_call: liquidation gas rose above the committed snapshot: 5669651 > 4685802"
+    ],
+    "test_snapshot_multiSlot": [
+     "multi_slot: liquidation gas rose above the committed snapshot: 1275209 > 1152565"
+    ],
+    "test_snapshot_sharedPrincipal": [
+     "shared_principal: liquidation gas rose above the committed snapshot: 2004319 > 1741509"
+    ],
+    "test_snapshot_smallFullClose": [
+     "small_full_close: liquidation gas rose above the committed snapshot: 797900 > 700390"
+    ],
+    "test_snapshot_typical": [
+     "typical: liquidation gas rose above the committed snapshot: 1432345 > 1248368"
+    ],
+    "test_snapshot_underwaterClose": [
+     "underwater_close: liquidation gas rose above the committed snapshot: 869750 > 741687"
+    ]
+   }
+  },
+  "5-dv-regr-diff": {
+   "failed_count": 16,
+   "tests": {
+    "setUp": [
+     "EvmError: Revert"
+    ],
+    "testFuzz_R22_LossyBurnDebitsPureShareProRata": [
+     "PendingCuratorLoss(); counterexample"
+    ],
+    "test_Gas_RepayUserDebt_WorstCase": [
+     "repayUserDebt exceeds Cdp.VENUE_CALL_GAS_LIMIT: 532571 >= 500000"
+    ],
+    "test_Gas_claimUnstake_permissionlessMatureCrank": [
+     "claimUnstake gas ceiling: 84295 >= 50000"
+    ],
+    "test_Gas_delayedExit_twoCallLifecycle": [
+     "async exit lifecycle gas ceiling: 236349 >= 185000"
+    ],
+    "test_Gas_startCooldown_permissionlessDivestedCrank": [
+     "startCooldown gas ceiling: 152045 >= 140000"
+    ],
+    "test_R124_control_wiredRouter_wallSells_andTheRecordMatches": [
+     "the wall repaid: 0 <= 0"
+    ],
+    "test_R124_noRouter_thinBid_lands_andOnlyTheQueueIsPaid": [
+     "the queue repaid the whole bid: 0 != 50000000000000000000000"
+    ],
+    "test_R136_5000Voters_allCount_andApplyCapGasIsFlat": [
+     "applyCap uses under 1 % of a transaction: 186429 >= 167772"
+    ],
+    "test_R15_ExitCannotManufactureRate": [
+     "precondition: declared APR is canonical: 0 != 100000000000000000"
+    ],
+    "test_R15_VenueMarkdownCannotBuyTopOfLadder": [
+     "precondition: declared APR is canonical: 0 != 100000000000000000"
+    ],
+    "test_R22_AttackerCannotMoveAnotherMintersPrincipal": [
+     "PendingCuratorLoss()"
+    ],
+    "test_R22_LossyFullExitZerosAllocatorPrincipalAndTrackedAum": [
+     "PendingCuratorLoss()"
+    ],
+    "test_R22_MarkdownCannotDecoupleCostBasisBooks": [
+     "PendingCuratorLoss()"
+    ],
+    "test_StableCarry_RecallCures_Commits_KeeperPaid_NoTimer_NoSeizure": [
+     "a SETTLEABLE result was stashed"
+    ],
+    "test_VolatileCarry_RecallCures_KeeperPaid_NoTimerOnHealthyPosition": [
+     "settleable result, not the timer-only lane"
+    ]
+   }
+  },
+  "6-stream-1-4": {
+   "failed_count": 10,
+   "tests": {
+    "test_ArmedTimer_RecallCures_ClearsTimer_PaysKeeper": [
+     "NOT the SavedByDelay lane"
+    ],
+    "test_CreditPriceBelowPeg_RawLtvGovernsPay": [
+     "paid lane, not a revert"
+    ],
+    "test_Delayed_RecallCures_PaysKeeper_NoTimerOnHealthyPosition": [
+     "settleable result"
+    ],
+    "test_Delayed_RecallLeavesInBand_ArmsTimer_Unchanged": [
+     "timer-only lane"
+    ],
+    "test_FeeBase_CappedAtOrdinaryTarget": [
+     "whole debt recalled: 0 != 950000000000000000000"
+    ],
+    "test_OptInInstant_RecallCures_CommitsRecall_NoTimer": [
+     "keeper paid on the recall: 0 !~= 973684210526315789500 (max delta: 1000000, real delta: 973684210526315789500)"
+    ],
+    "test_RecallCures_CollateralExhausted_StampsDiscoClock_AndCloses": [
+     "settleable result, not the timer-only lane"
+    ],
+    "test_SavedByDelay_NoRecall_StaysUnpaid": [
+     "timer-only lane: nothing debited, nobody paid"
+    ],
+    "test_ZeroWindow_RecallCures_CommitsRecall_PaysKeeper_NoTimer": [
+     "settleable result"
+    ],
+    "test_ZeroWindow_RecallDoesNotCure_ProceedsToCascade": [
+     "cascade result stashed"
+    ]
+   }
+  },
+  "8-root-a": {
+   "failed_count": 31,
+   "tests": {
+    "setUp": [
+     "EvmError: Revert"
+    ],
+    "test_Allocate_CreditsActualReceivedWhenInputTokenChargesFee": [
+     "PairedAssetIdentityMismatch(0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, 0x1aF7f588A501EA2B5bB3feeFA744892aA2CF"
+    ],
+    "test_Allocate_RejectsFactoryVaultWithNonCanonicalAssetBeforeTransfer": [
+     "PairedAssetIdentityMismatch(0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9, 0x1aF7f588A501EA2B5bB3feeFA744892aA2CF"
+    ],
+    "test_Allocate_RejectsVaultWithForeignRegistryBeforeTransfer": [
+     "EvmError: Revert"
+    ],
+    "test_BadDebtRecoveryDue_RequiresActivePositionLiquidationContext": [
+     "CuratorAllocatorAlreadyWired()"
+    ],
+    "test_CallbackSnapshotsAndExactDepositRequestProgressCancelOrder": [
+     "ExternalCallFailed(0x40e58ee5)"
+    ],
+    "test_CallbacksLogsAndInstructionOrder": [
+     "ExternalCallFailed(0x39018b8e)"
+    ],
+    "test_CheckpointRejectsCounterIdentityTerminalAndAttemptContradictions": [
+     "ExternalCallFailed(0x39018b8e)"
+    ],
+    "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend": [
+     "failed child not isolated: 0 <= 3888000"
+    ],
+    "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal": [
+     "failed child not isolated: 0 <= 3888000"
+    ],
+    "test_DepositBorrowAndCarry_FixedDestinationAndImmediateZeroInterestCoverage": [
+     "EvmError: Revert"
+    ],
+    "test_GasAndBytecodeCeilings": [
+     "assertion failed: 189539 >= 175000",
+     "assertion failed: 190354 >= 175000"
+    ],
+    "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail": [
+     "healthy tail starved: 0 != 1000000000000000000000"
+    ],
+    "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling": [
+     "gain-bearing five-fact journal exceeded existing ceiling: 2624661 >= 2460000"
+    ],
+    "test_Gas_HealthyFiveRealOwnerlessChildren": [
+     "healthy scale deferred unexpectedly: 1000000000000000000000 != 5000000000000000000000"
+    ],
+    "test_Gas_HealthyTenRealOwnerlessChildren": [
+     "first call served fewer than five healthy children: 1000000000000000000000 < 5000000000000000000000"
+    ],
+    "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState": [
+     "checkpoint stipend lacks measured headroom: 534188 >= 525000"
+    ],
+    "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain": [
+     "idle-liquidity route gas ceiling: 1031267 >= 300000"
+    ],
+    "test_ImmediatePartialAndImmediateTerminal": [
+     "ExternalCallFailed(0x39018b8e)",
+     "ExternalCallFailed(0x39018b8e)"
+    ],
+    "test_Liquidate_TerminalBadDebtWithSurvivingDeploymentRecordsExactPositionCap": [
+     "CuratorAllocatorAlreadyWired()"
+    ],
+    "test_gas_coverageOf_isConstantInQueueLength_pairedInstance": [
+     "EvmError: Revert"
+    ],
+    "test_gas_positionCoverage_threeVenues_tenVenueVaults": [
+     "EvmError: Revert"
+    ],
+    "test_gas_retrievableCdt_bothInstances_mockVenues": [
+     "EvmError: Revert"
+    ]
+   }
+  },
+  "9-root-b": {
+   "failed_count": 1,
+   "tests": {
+    "test_R61_cycledDeposit_4000DeadVoters_applyCapGasIsThatOfOneVoter": [
+     "applyCap uses under 1 % of a transaction: 188742 >= 167772"
+    ]
+   }
+  }
+ },
+ "head_sha": "d21d7847878c036ba5bace3946d9e27f31378f6f",
+ "jobs": {
+  "agent tooling gates": "failure",
+  "build / size gate": "cancelled",
+  "chunk plan": "success",
+  "cold monolithic build gate": "failure",
+  "coverage": "failure",
+  "deploy conformance (sim)": "success",
+  "test (aggregate)": "failure",
+  "test chunk 1": "success",
+  "test chunk 10": "failure",
+  "test chunk 11": "failure",
+  "test chunk 12 (known OOM, non-blocking)": "success",
+  "test chunk 13": "failure",
+  "test chunk 2": "success",
+  "test chunk 3": "success",
+  "test chunk 4": "success",
+  "test chunk 5": "failure",
+  "test chunk 6": "failure",
+  "test chunk 7": "success",
+  "test chunk 8": "failure",
+  "test chunk 9": "failure"
+ },
+ "repo": "triccs/membrane-solidity",
+ "run_id": 45535259594
+}
