@@ -146,8 +146,14 @@ contract LiquidityStressControllerTest is Test {
 
     // ---- growth cap -------------------------------------------------
 
+    /// Owner ruling 2026-12-18 (board Q227): the surcharge is capped at 30 points a year.
+    /// Direction an attacker or a fault profits from: UP (borrowers overcharged past the cap).
+    function test_cap_isThirtyPoints() public view {
+        assertEq(c.S_MAX_WAD(), 0.30e18);
+    }
+
     function test_growth_capsAtSMax_withExactKinkIntegral() public {
-        tr.setUtil(1e18); // 0.10/day ⇒ 10 days to S_MAX
+        tr.setUtil(1e18); // 0.10/day ⇒ 3 days to S_MAX (30 points)
         _shortfallNow();
         c.checkpoint();
         _at(2 days);
@@ -161,8 +167,9 @@ contract LiquidityStressControllerTest is Test {
         }
         _shortfallNow();
         c.checkpoint();
-        assertEq(c.surchargeWad(), c.OWNER_TBD_S_MAX_WAD());
-        uint256 expected = 1e18 * 10 * DAY / 2 + 1e18 * 2 * DAY;
+        assertEq(c.surchargeWad(), c.S_MAX_WAD());
+        // 12 days of growth after the 2-day lead: a 3-day ramp to the cap, then 9 flat days.
+        uint256 expected = 0.3e18 * 3 * DAY / 2 + 0.3e18 * 9 * DAY;
         assertApproxEqAbs(c.cumulativeWadSeconds(), expected, 1e6);
     }
 
@@ -179,8 +186,8 @@ contract LiquidityStressControllerTest is Test {
         _at(12 days);
         _shortfallNow();
         c.checkpoint();
-        assertEq(c.surchargeWad(), c.OWNER_TBD_S_MAX_WAD());
-        assertEq(c.cumulativeWadSeconds(), 1e18 * 10 * DAY / 2 + 1e18 * 2 * DAY);
+        assertEq(c.surchargeWad(), c.S_MAX_WAD());
+        assertEq(c.cumulativeWadSeconds(), 0.3e18 * 3 * DAY / 2 + 0.3e18 * 9 * DAY);
     }
 
     // ---- hold / release / decay ------------------------------------
@@ -252,7 +259,7 @@ contract LiquidityStressControllerTest is Test {
         uint256 d = c.checkpoint();
         assertLe(a, b);
         assertLe(b, d);
-        assertLe(c.surchargeWad(), c.OWNER_TBD_S_MAX_WAD());
+        assertLe(c.surchargeWad(), c.S_MAX_WAD());
     }
 
     // ---- auth ------------------------------------------------------

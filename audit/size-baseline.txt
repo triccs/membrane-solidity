@@ -108,7 +108,7 @@ LiquidationEngine	22923
 LiquidationEngineInvariants	57
 LiquidationEscrow	3057
 LiquidationGasSnapshot	57
-LiquidityStressController	3483
+LiquidityStressController	3517
 LowLevelCall	57
 LqBidderDeployer	21688
 LqBidderVault	17377
