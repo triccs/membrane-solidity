@@ -133,6 +133,14 @@ contract RevenueDistributorHandler is Test {
     uint256 public sumFounderSkimmed;
     /// @notice Skim observed at/after expiry (must stay 0 — strict `<`).
     uint256 public skimmedAfterExpiry;
+    /// @notice Distributes where the vault received something other than the
+    ///         expected skim. Counted, NOT asserted in the handler: an assert
+    ///         here reverts the handler call, the suite runs with
+    ///         `fail_on_revert = false`, and the revert rolls back every ghost
+    ///         written in the same call. The witness erased itself (Q265).
+    uint256 public skimMismatches;
+    /// @notice Distributes where skim + 4-way split != gross. Same reason.
+    uint256 public conservationBreaks;
 
     constructor(
         RevenueDistributor rd_,
@@ -166,9 +174,10 @@ contract RevenueDistributorHandler is Test {
     }
 
     /// @dev Q189 / Q191: flip the founder's own switch, as the founder vault,
-    ///      so the OFF state is fuzzed. `distribute` below reads
-    ///      `founderRevenueActive()` for its expectation, so a skim paid while
-    ///      the switch is off lands in `skimmedAfterExpiry` and fails the suite.
+    ///      so the OFF state is fuzzed. `distribute` below builds its
+    ///      expectation from the raw switch, recipient and expiry, so a skim
+    ///      paid while the switch is off lands in `skimmedAfterExpiry` and
+    ///      fails the suite.
     ///      Direction an attacker profits from: a skim paid while off (UP).
     function flipFounderSkim(bool off) external {
         vm.prank(rd.founderRevenueRecipient());
@@ -182,7 +191,11 @@ contract RevenueDistributorHandler is Test {
 
         // Snapshot pre-state to derive the portions (incl. STEP D-2.5 skim).
         bool bd = rd.badDebtActive();
-        bool founderActive = rd.founderRevenueActive();
+        // Built from the three raw inputs, NOT from `founderRevenueActive()`.
+        // That view is the code under test: reading it here made the handler
+        // agree with a view that ignored the switch (merge review, Q263).
+        bool founderActive = rd.founderRevenueRecipient() != address(0) && !rd.founderSkimOff()
+            && block.timestamp < rd.founderRevenueExpiry();
         uint256 vaultBefore = cdt.balanceOf(rd.founderRevenueRecipient());
         (uint256 dr, uint256 jr,, uint256 rr) = rd.revenueSplit();
 
@@ -206,14 +219,12 @@ contract RevenueDistributorHandler is Test {
             uint256 skimmed = cdt.balanceOf(rd.founderRevenueRecipient()) - vaultBefore;
             sumFounderSkimmed += skimmed;
             if (!founderActive) skimmedAfterExpiry += skimmed;
-            assertEq(skimmed, founderPortion, "actual skim != expected 1% floor");
+            if (skimmed != founderPortion) skimMismatches++;
             // Per-distribute exact conservation (founder_flows.qnt
             // inv_founder_skim_conserved): skim + 4-way == gross.
-            assertEq(
-                skimmed + reservePortion + discoPortion + juniorPortion + seniorPortion,
-                amount,
-                "skim + 4-way != gross"
-            );
+            if (skimmed + reservePortion + discoPortion + juniorPortion + seniorPortion != amount) {
+                conservationBreaks++;
+            }
         } catch {}
     }
 
@@ -418,6 +429,20 @@ contract RevenueDistributorInvariantsTest is Test {
     ///         or after `founderRevenueExpiry` (strict `<`).
     function invariant_founder_no_skim_after_expiry() public view {
         assertEq(handler.skimmedAfterExpiry(), 0);
+    }
+
+    /// @notice The vault received exactly the expected skim on every
+    ///         distribute: 1 % floored while the skim is active, 0 while it
+    ///         is off or expired. Two-sided: a skim paid while off (the
+    ///         founder gains) and a skim withheld while on (the founder
+    ///         loses) both count.
+    function invariant_founder_skim_matches_expectation() public view {
+        assertEq(handler.skimMismatches(), 0, "actual skim != expected");
+    }
+
+    /// @notice founder_flows.qnt inv_founder_skim_conserved, per distribute.
+    function invariant_founder_skim_conserved_per_distribute() public view {
+        assertEq(handler.conservationBreaks(), 0, "skim + 4-way != gross");
     }
 
     function invariant_routing_conservation() public view {

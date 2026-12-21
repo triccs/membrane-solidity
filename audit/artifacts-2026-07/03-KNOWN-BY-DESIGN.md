@@ -39,8 +39,9 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   to turn off its skim") and 2026-12-09 ("make it a toggle"), board Q189 and Q191. The switch is read when
   revenue is DISTRIBUTED, not when it accrues: revenue that accrued while the skim was off is skimmed if the
   switch is on at the distribution, and `distribute` is permissionless, so anyone can settle an epoch while it
-  is off. The founder never receives more than 1% of any revenue. → Do NOT flag the distribution-time read as
-  a defect. Break attempt of 2026-12-20: board Q260.
+  is off. The founder never receives more than 1% of any revenue. → The toggle itself is by design. The
+  distribution-time read is **NOT yet ruled by the owner** (open on board Q261 and Q263): report it as a known
+  open item, not as a new finding and not as settled. Break attempt of 2026-12-20: board Q261.
 
 ## CapController — CDT external-ratio cap (PORT-ONLY; owner-approved 2026-07-22)
 
