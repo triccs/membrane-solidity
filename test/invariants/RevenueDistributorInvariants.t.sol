@@ -137,7 +137,7 @@ contract RevenueDistributorHandler is Test {
     ///         expected skim. Counted, NOT asserted in the handler: an assert
     ///         here reverts the handler call, the suite runs with
     ///         `fail_on_revert = false`, and the revert rolls back every ghost
-    ///         written in the same call. The witness erased itself (Q265).
+    ///         written in the same call. The witness erased itself (Q266).
     uint256 public skimMismatches;
     /// @notice Distributes where skim + 4-way split != gross. Same reason.
     uint256 public conservationBreaks;
