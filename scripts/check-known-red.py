@@ -71,7 +71,10 @@ def gh(path, raw=False):
 
 def unfinished(joblist):
     """Names of test chunks with no conclusion yet. A run read too early looks better than it is."""
-    return sorted(j.get("name", "?") for j in joblist if re.search(r"test chunk \d+", j.get("name", "")) and not j.get("conclusion"))
+    chunks = [j for j in joblist if re.search(r"test chunk \d+", j.get("name", ""))]
+    if not chunks:  # the matrix is created after the plan job. No chunk job yet means no result yet.
+        return ["no test chunk has started"]
+    return sorted(j.get("name", "?") for j in chunks if not j.get("conclusion"))
 
 
 def from_run(run_id):

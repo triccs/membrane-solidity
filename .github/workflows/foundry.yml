@@ -47,7 +47,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Show Foundry versions
         run: |
@@ -336,7 +338,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Remove tracked build state (the checkout is warm; this makes it cold)
         run: rm -rf out cache/solidity-files-cache.json
@@ -415,7 +419,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Run chunk ${{ matrix.chunk }}
         run: bash scripts/test-chunked.sh --chunk ${{ matrix.chunk }} -- -vvv
@@ -426,6 +432,9 @@ jobs:
         with:
           name: chunk-log-${{ matrix.chunk }}
           path: .chunk-logs/
+          # `.chunk-logs` is a hidden directory. upload-artifact v4 skips hidden
+          # files unless told otherwise, so no chunk log was ever uploaded (Q264).
+          include-hidden-files: true
           if-no-files-found: ignore
 
   # QUARANTINE — test/invariants/CuratorRegistryInvariants.t.sol.
@@ -457,7 +466,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Run quarantined chunk ${{ matrix.chunk }}
         run: bash scripts/test-chunked.sh --chunk ${{ matrix.chunk }}
@@ -507,7 +518,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Deploy conformance (sim)
         run: |
@@ -529,7 +542,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: stable
+          # Pinned (Q264). `stable` floated from 1.5.1 to 1.11.0, which turned test
+          # isolation on by default and turned 34 tests red with no code change.
+          version: v1.11.0
 
       - name: Coverage (summary)
         id: coverage

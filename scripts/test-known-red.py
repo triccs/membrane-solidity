@@ -87,6 +87,7 @@ check("a registered fuzz failure that did not fire changes nothing", rc == 0)
 
 # a run that is read before its test chunks finish
 check("an unfinished test chunk is named", ckr.unfinished([{"name": "test chunk 5", "status": "in_progress", "conclusion": None}, {"name": "test chunk 6", "conclusion": "failure"}, {"name": "cold monolithic build gate", "conclusion": None}]) == ["test chunk 5"])
+check("a run with no test chunk yet is unfinished", ckr.unfinished([{"name": "chunk plan", "conclusion": None}, {"name": "coverage", "conclusion": "failure"}]) == ["no test chunk has started"])
 check("a finished run has no unfinished chunk", ckr.unfinished([{"name": "test chunk 5", "conclusion": "success"}]) == [])
 
 # jobs

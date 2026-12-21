@@ -11,6 +11,13 @@ via_ir = true
 # tips a borderline function over the via-IR stack limit ("Variable ... 1
 # too deep", no source location) — piecewise units compile clean.
 dynamic_test_linking = true
+# Each test runs as ONE transaction, as it did when the suite was measured
+# green (forge 1.5.1, where this was the default). forge 1.11.0 turned
+# isolation on by default: every top-level call of a test becomes its own
+# transaction. That clears transient storage between calls and charges cold
+# access and the intrinsic 21000 again. PROBE (board Q264): does this alone
+# explain the red suite.
+isolate = false
 # Lifted to accommodate the 10k-iteration LiqQueue stress port
 # (`test_StressUltra_10000Iters_1MBids_TightAlt`). The Solidity-port-only
 # regime executes ~2.9e9 cumulative gas across the (submitBid → liquidate)
