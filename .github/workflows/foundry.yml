@@ -3,7 +3,9 @@ name: foundry
 on:
   pull_request:
   push:
-    branches: [master]
+    # `integration` runs on every push, so each merge and each checkpoint has a
+    # CI run of its own tip (docs/INTEGRATION-BRANCH.md).
+    branches: [master, integration]
 
 concurrency:
   group: foundry-${{ github.ref }}
