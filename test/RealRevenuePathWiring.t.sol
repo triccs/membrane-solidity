@@ -381,6 +381,11 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), false);
         assertFalse(revdist.founderSkimOff(), "turned back on");
         assertTrue(revdist.founderRevenueActive());
+        // Back on: the next real distribution PAYS the vault (a balance delta, not a flag).
+        _accrueRealRevenue();
+        uint256 beforeOn = cdt.balanceOf(address(founderRevenue));
+        revdist.distribute(WETH);
+        assertGt(cdt.balanceOf(address(founderRevenue)), beforeOn, "skim pushed again once back on");
     }
 
     // =================================================================

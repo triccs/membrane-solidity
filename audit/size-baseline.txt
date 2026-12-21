@@ -83,7 +83,7 @@ Erc4626UnwrapAdapter	2803
 Errors	57
 ExpirySeriesAdapter	4679
 FloorGuarantorInvariants	57
-FounderRevenue	1136
+FounderRevenue	1342
 FrontendLens	8940
 GasAuditAggregator	357
 GasAuditControls	181
@@ -175,7 +175,7 @@ Q85RateSource	477
 RW_DiscoLtv	225
 RW_Oracle	390
 RedemptionEngine	7967
-RevenueDistributor	15873
+RevenueDistributor	16065
 RevenueDistributorInvariants	57
 RevertCallVenue	384
 RevertOnEveryCallVenue	1123

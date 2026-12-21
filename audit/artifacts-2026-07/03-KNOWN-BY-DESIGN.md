@@ -34,6 +34,13 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
 - **9% proportional founder vest** (`Vesting.sol`) + **1% revenue skim** (RevenueDistributor
   STEP D-2.5 → `FounderRevenue.sol`). These have **no Rust counterpart** and are intentional port
   additions. → Parity audits must NOT flag them as drift. Source: `project_founder_vest_port_only`.
+- **The founder can switch its own 1% skim off and on** (`RevenueDistributor.setFounderSkimOff`, reached
+  through `FounderRevenue.setSkimOff`). PORT-ONLY. Owner rulings 2026-12-07 ("Enable the founder address
+  to turn off its skim") and 2026-12-09 ("make it a toggle"), board Q189 and Q191. The switch is read when
+  revenue is DISTRIBUTED, not when it accrues: revenue that accrued while the skim was off is skimmed if the
+  switch is on at the distribution, and `distribute` is permissionless, so anyone can settle an epoch while it
+  is off. The founder never receives more than 1% of any revenue. → Do NOT flag the distribution-time read as
+  a defect. Break attempt of 2026-12-20: board Q260.
 
 ## CapController — CDT external-ratio cap (PORT-ONLY; owner-approved 2026-07-22)
 
