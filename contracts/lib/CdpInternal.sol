@@ -306,32 +306,54 @@ library CdpInternal {
         pure
         returns (uint256)
     {
+        return avgLTV(p, prices, false);
+    }
+
+    /// @notice Value-weighted average of per-asset `max_borrow_LTV`
+    ///         (`maxBorrow = true`) or `max_LTV` (`maxBorrow = false`).
+    ///         Mirrors Rust `calculate_avg_LTV` (`query.rs`, new-age-cdp),
+    ///         which returns both averages from one pass.
+    function avgLTV(Position memory p, uint256[] memory prices, bool maxBorrow)
+        internal
+        pure
+        returns (uint256 weighted)
+    {
         uint256 cv = collateralValue(p, prices);
         if (cv == 0) return 0;
-        uint256 weighted = 0;
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             uint256 px = i < prices.length ? prices[i] : 0;
             uint256 assetV =
                 MembraneMath.mulRatio(px, p.collateral_assets[i].asset_amount, MembraneConstants.DECIMAL_FRACTIONAL);
-            weighted += MembraneMath.mulRatio(p.collateral_assets[i].max_LTV, assetV, cv);
+            CAsset memory c = p.collateral_assets[i];
+            weighted += MembraneMath.mulRatio(maxBorrow ? c.max_borrow_LTV : c.max_LTV, assetV, cv);
         }
-        return weighted;
     }
 
     // -----------------------------------------------------------------
     // insolvent — cdp.qnt:407-412
     // -----------------------------------------------------------------
 
-    /// @notice True iff `debt / collateral_value > avg_max_ltv`. Mirrors
-    ///         Quint `insolvent`. Used as the post-condition of `IncreaseDebt`
-    ///         (`!insolvent`) and the pre-condition of `Liquidate` (`insolvent`).
+    /// @notice True iff `debt / collateral_value > avg_max_ltv` — the
+    ///         LIQUIDATION line. Pre-condition of `Liquidate` (`insolvent`).
+    ///         Borrow-side actions use `insolvent(p, prices, true)`.
     function insolvent(Position memory p, uint256[] memory prices) internal pure returns (bool) {
+        return insolvent(p, prices, false);
+    }
+
+    /// @notice Rust `insolvency_check_calc(..., max_borrow)` (`query.rs`,
+    ///         new-age-cdp `:986-992`; main `:806-813`): `maxBorrow = true`
+    ///         compares against the value-weighted `max_borrow_LTV` (the
+    ///         BORROW line — Rust `increase_debt` `positions.rs:1700-1708` and
+    ///         `withdraw` `:498-507` pass `true`); `false` compares against
+    ///         `max_LTV` (the liquidation line — `liquidations.rs` passes
+    ///         `false`). Q41-W1 / owner ruling 2026-09-20.
+    function insolvent(Position memory p, uint256[] memory prices, bool maxBorrow) internal pure returns (bool) {
         uint256 cv = collateralValue(p, prices);
         uint256 debt = totalPositionDebt(p);
         if (cv == 0) return debt > 0;
         // ratio = debt / cv (DECIMAL_FRACTIONAL units)
         uint256 ratio = MembraneMath.mulRatio(debt, MembraneConstants.DECIMAL_FRACTIONAL, cv);
-        return ratio > avgMaxLTV(p, prices);
+        return ratio > avgLTV(p, prices, maxBorrow);
     }
 
     // -----------------------------------------------------------------

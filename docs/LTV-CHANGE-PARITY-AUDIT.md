@@ -86,6 +86,11 @@ tested as such, rather than papered over with a bound the code does not meet.
 - §5 register candidate: `queryAverageLTV` = MBRN/VT (stake does not move the
   LTV) has still never been registered as its own row.
 - §3 row 4: borrowing gates on `max_LTV`, not `max_borrow_LTV`. Untouched here.
+  **CLOSED 2026-10-29 (Q41-W1, branch `fix/q41-w1-borrow-ltv-gate`)** under
+  owner ruling 2026-09-20: `increaseDebt` and `withdraw` now gate on the
+  value-weighted `max_borrow_LTV` (`CdpInternal.insolvent(p, prices, true)`);
+  `liquidate` still gates on `max_LTV`. Rust parity: `positions.rs:498-507,
+  1700-1708`, `query.rs:986` (new-age-cdp `c87c2ff`).
 - §3 row 7: `setAssetLtvSupplyFloor` outside the timelock. The glide now bounds
   its blast radius to 5 pp per window, which is a real mitigation, but the
   lever itself is unchanged.

@@ -119,13 +119,22 @@ boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
   `_loadMemPosition(p)` (Cdp.sol:1576).
 - `totalDebt(p) := sum_i p.rate_segments[i].amount +
   sum_i p.peg_rate_segments[i].amount + p.pending_interest`
-  (`CdpInternal.totalPositionDebt`, CdpInternal.sol:238).
+  (`CdpInternal.totalPositionDebt`, CdpInternal.sol:237).
 - `collateralValue(p) := sum_i prices[i] * p.collateral_assets[i].asset_amount / 1e18`
-  (`CdpInternal.collateralValue`, CdpInternal.sol:280).
+  (`CdpInternal.collateralValue`, CdpInternal.sol:279).
 - `avgMaxLTV(p) := sum_i (assetValue_i / cv) * max_LTV_i`
-  (`CdpInternal.avgMaxLTV`, CdpInternal.sol:300).
+  (`CdpInternal.avgMaxLTV`, CdpInternal.sol:299).
+- `avgMaxBorrowLTV(p) := sum_i (assetValue_i / cv) * max_borrow_LTV_i`
+  (`CdpInternal.avgLTV(p, prices, true)`, CdpInternal.sol:311), where
+  `max_borrow_LTV = max_LTV − BORROW_LTV_GAP` (3pp).
 - `insolvent(p) := (cv > 0 ⇒ totalDebt/cv > avgMaxLTV) ∧
-  (cv == 0 ⇒ totalDebt > 0)` (CdpInternal.sol:324).
+  (cv == 0 ⇒ totalDebt > 0)` (CdpInternal.sol:334) — the LIQUIDATION line.
+- `borrowInsolvent(p) := (cv > 0 ⇒ totalDebt/cv > avgMaxBorrowLTV) ∧
+  (cv == 0 ⇒ totalDebt > 0)` (`CdpInternal.insolvent(p, prices, true)`,
+  CdpInternal.sol:345) — the BORROW line. Gates `increaseDebt` and `withdraw`
+  (Q41-W1, owner ruling 2026-09-20; Rust `insolvency_check(.., max_borrow =
+  true)`, `positions.rs:498-507, 1700-1708` on new-age-cdp). `liquidate` keeps
+  `insolvent`.
 
 ---
 
@@ -689,8 +698,8 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   `IPositionCustody.sweepTo` + `Collateral.releaseClone` (on demote).
 - **Events:** `Withdraw(owner, positionId, denom, amount)` per fund.
 - **Postconditions:**
-  - `!CdpInternal.insolvent(mp(p), prices)` → else
-    `InsolventAfterAction()`.
+  - `!CdpInternal.insolvent(mp(p), prices, true)` (BORROW line, Q41-W1) →
+    else `InsolventAfterAction()`.
   - `_assertCollateralRateAlignment` holds.
 - **Failure modes:**
   - Asset frozen by §2 onboarding window → revert.
@@ -731,7 +740,8 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   `oracle.getPrice` destination reads were deleted, HP-35.]
 - **Events:** `DebtIncreased(owner, positionId, borrowAsset, amount)`.
 - **Postconditions:**
-  - `!CdpInternal.insolvent(mp(p), prices)`.
+  - `!CdpInternal.insolvent(mp(p), prices, true)` — the BORROW line
+    (avg `max_borrow_LTV`), not the liquidation line (Q41-W1).
   - `totalDebt(p) >= debtMinimum`.
 - **Failure modes:**
   - Wrong borrow asset → `WrongBorrowAsset`; caller closes existing
@@ -2081,7 +2091,7 @@ clone recycling".
 
 | Name | Predicate | Proof obligation | Cost | Runtime |
 |---|---|---|---|---|
-| `inv_position_solvent_before_mint` | Pre-condition: for every position `p` after `increaseDebt`, `¬insolvent(p)` | `increaseDebt` STEP 6 reverts if `insolvent(mp(p), prices)` | structural | no-op |
+| `inv_position_solvent_before_mint` | Pre-condition: for every position `p` after `increaseDebt` (and `withdraw`), `¬borrowInsolvent(p)` — debt/cv ≤ avg `max_borrow_LTV` (Q41-W1, owner ruling 2026-09-20) | `increaseDebt` STEP 7 / `withdraw` STEP 5 revert if `insolvent(mp(p), prices, true)`; detector `testFuzz_Q41W1_NoLtvRaisingActionEndsAboveBorrowLine` (`test/regression/Q41W1BorrowLtvGate.t.sol`) | structural | no-op |
 | **Invariant B** — `inv_position_solvent_post_op` | **NO-WORSE FORM (owner approval 2026-09-22).** For every position `p` at the END of `deposit`, `withdraw`, `increaseDebt`, `repay` and a partial `closePosition` (NOT `liquidate` — see V-CDP-B2; NOT `accrue` — assert removed 2026-09-22): the transaction reverts iff `debtValueUSD > collateralBackedUSD` **AND** the operation RAISED the ratio `debtValueUSD / collateralBackedUSD` versus the pre-op reading. Both readings use the same helper `_solvencyPair` — LIVE oracle + LIVE `currentMaxLTV`, independent of cached `max_borrow_LTV` — and the pre reading is taken on the paths that crank (`deposit`, `withdraw`, `increaseDebt`) AFTER that crank, so both readings see the SAME line; `repay` and `closePosition` deliberately do NOT crank because nothing between their two readings pokes the glide, so they see the same line anyway (refuter M-1). On `repay`/`closePosition` the pre reading is taken after `_accruePosition` so pre-existing interest is not charged to the repayer. Comparison is by cross-multiplication (`postDebt × preColl > preDebt × postColl`), no division. | `_assertPositionSolventPostOp(p, preDebt, preColl)` reverts with `PositionUnsolventPostOp(positionId, debtUsd, backedUsd)`; `_ratioWorsened` handles the zero-collateral cases explicitly. Cost: O(`p.collateral_assets.length`) paid TWICE (pre and post), typically 1–3 each. | structural | revert |
 | **Invariant B — why it is no longer absolute** | The ABSOLUTE form reverted on any under-collateralized result whatever the operation did. Combined with master's `liquidate` gating on the STORED `CAsset.max_LTV` snapshot, a live LTV drop BRICKED the position: partial repay reverted, `accrue` reverted, `withdraw` reverted, and `liquidate` still called it solvent — neither curable nor liquidatable. Only a 100% repay passed, via the `debtValueUSD == 0` early return. `increaseDebt`/`withdraw` worsen by construction so their behaviour is UNCHANGED; `deposit`/`repay`/partial `closePosition` improve the ratio and are the CURE path, now always open. `accrue` drops the assert outright: interest accruing past the line is the expected pre-liquidation state, and solvency is enforced at `liquidate`, which since 2026-09-22 refreshes the line (STEP 2.3) before its gate. Provenance: `docs/LTV-CHANGE-PARITY-AUDIT.md` §3 row 5b + §7; `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`. | — | structural | — |
 | `inv_credit_minted_nonneg` | `creditMinted ≥ 0` | All decrements (`repay`, `closePosition`, `liquidate`) use `satSub` | cheap | revert |
@@ -2941,8 +2951,8 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 |---|---|---|---|
 | V-C-01 | `creditMinted` is non-negative at every reachable state | every `Cdp` external | trivial |
 | V-C-02 | `pendingBadDebt` is non-negative at every reachable state | `recordPendingBadDebt`, cascade | trivial |
-| V-C-03 | After `increaseDebt(pid, …, amount)`, `!insolvent(_positions[pid])` (or the call reverts) | `increaseDebt` | structural |
-| V-C-04 | After `withdraw(pid, funds)`, `!insolvent(_positions[pid])` (or the call reverts) | `withdraw` | structural |
+| V-C-03 | After `increaseDebt(pid, …, amount)`, `!insolvent(_positions[pid], true)` — at or below the BORROW line (or the call reverts) | `increaseDebt` | structural |
+| V-C-04 | After `withdraw(pid, funds)`, `!insolvent(_positions[pid], true)` — at or below the BORROW line (or the call reverts) | `withdraw` | structural |
 | V-C-05 | If `liquidate(pid, owner)` reverts with `LiquidationGraceActive`, then `now < freezeTimer.endTime + 1h` | `liquidate` | trivial |
 | V-C-06 | If `liquidate(pid, owner)` returns successfully, `_positions[pid].exists == false` | `liquidate` | structural (B-1 fix) |
 | V-C-07 | `liquidationStatsLength ≤ liquidationStatLimit` is invariant | `liquidate`, `_applyConfigChange` | trivial |
@@ -3172,7 +3182,7 @@ Debt   ─── cdt (CDT ERC20)
 | `LiqQueue._drainSlot` | LiqQueue.sol | 900-950 |
 | `LiqQueue._partialDraw` | LiqQueue.sol | 966-1018 |
 | `LiqQueue._processWaitingBids` | LiqQueue.sol | 1025-1074 |
-| `CdpInternal.insolvent` | CdpInternal.sol | 324-331 |
+| `CdpInternal.insolvent` | CdpInternal.sol | 334-352 |
 | `CdpInternal.insuranceRatio` | [removed 2026-07-21 — HP-35] | — |
 | `CdpInternal.lendingPoolComparativeRate` | [removed 2026-07-21 — HP-35] | — |
 | `CdpInternal.discoComparativeRate` | [removed 2026-07-21 — HP-35] | — |
