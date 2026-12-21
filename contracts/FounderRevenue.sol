@@ -4,6 +4,11 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
+/// @notice The one call FounderRevenue makes into the RevenueDistributor.
+interface IFounderSkimSwitch {
+    function setFounderSkimOff(bool off) external;
+}
+
 /// @title  FounderRevenue
 /// @notice PORT-ONLY (no Rust analogue). Receiving vault for the founder's
 ///         1% revenue skim (RevenueDistributor STEP D-2.5, active until
@@ -22,11 +27,6 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 ///         (contracts/lib/AccessControl.sol) rather than OZ Ownable2Step.
 ///         No `_checkInvariants()` tail — this contract holds no protocol
 ///         invariants.
-/// @notice The one call FounderRevenue makes into the RevenueDistributor.
-interface IFounderSkimSwitch {
-    function setFounderSkimOff(bool off) external;
-}
-
 contract FounderRevenue {
     using SafeERC20 for IERC20;
 

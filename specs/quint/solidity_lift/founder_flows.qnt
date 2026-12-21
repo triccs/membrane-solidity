@@ -11,6 +11,11 @@
 // remaining 99% flows through the existing 4-way reserve/disco/junior/senior
 // split unchanged (senior absorbs the 4-way rounding dust, RDP-20).
 //
+// Switch (Q189, Q191): the founder can turn the skim off and back on
+// (`RevenueDistributor.setFounderSkimOff`, callable only by the founder
+// vault). The switch is read when revenue is DISTRIBUTED, not when it
+// accrues. While it is off the whole gross amount goes to the 4-way split.
+//
 // The founder VEST side lives in organs/vesting.qnt (WithdrawFounderUnlocked,
 // inv_founder_minted_under_max_basis); this module models the amount-level
 // revenue carve + expiry coupling that the Rust-shaped organ spec
@@ -36,16 +41,19 @@ module founder_flows {
     junior_portion: Uint128,
     senior_portion: Uint128,
     at: Timestamp,
+    skim_off: bool,
   }
 
   var founder_recipient: Option[Addr]   // None => skim disabled
   var founder_expiry: Timestamp         // founderVestStart + FOUNDER_VEST_DURATION_S
+  var founder_skim_off: bool            // the founder's own switch (Q189, Q191)
   var total_skimmed: Uint128
   var records: List[DistributionRecord]
 
   action init(recipient: Option[Addr], expiry: Timestamp): bool = all {
     founder_recipient' = recipient,
     founder_expiry' = expiry,
+    founder_skim_off' = false,
     total_skimmed' = 0,
     records' = List(),
     block_time' = 0, block_height' = 0,
@@ -59,7 +67,8 @@ module founder_flows {
 
   // --- distribute() STEPs D-2.5 + D-3, amount level ---
   action Distribute(gross: Uint128): bool = {
-    val active: bool = founder_recipient != None and block_time < founder_expiry
+    val active: bool =
+      founder_recipient != None and block_time < founder_expiry and not(founder_skim_off)
     val founder_portion: Uint128 =
       if (active) fee_floor(FOUNDER_REVENUE_RATIO, gross) else 0
     val rem: Uint128 = gross - founder_portion
@@ -78,9 +87,11 @@ module founder_flows {
         junior_portion: junior_p,
         senior_portion: senior_p,
         at: block_time,
+        skim_off: founder_skim_off,
       }),
       founder_recipient' = founder_recipient,
       founder_expiry' = founder_expiry,
+      founder_skim_off' = founder_skim_off,
       block_time' = block_time, block_height' = block_height,
       balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
     }
@@ -91,8 +102,23 @@ module founder_flows {
     advance_time(dt),
     founder_recipient' = founder_recipient,
     founder_expiry' = founder_expiry,
+    founder_skim_off' = founder_skim_off,
     total_skimmed' = total_skimmed,
     records' = records,
+  }
+
+  // setFounderSkimOff(off): only the founder vault may call it, so the
+  // action exists only when a recipient is set. A toggle: on and off, any
+  // number of times.
+  action SetFounderSkimOff(off: bool): bool = all {
+    founder_recipient != None,
+    founder_skim_off' = off,
+    founder_recipient' = founder_recipient,
+    founder_expiry' = founder_expiry,
+    total_skimmed' = total_skimmed,
+    records' = records,
+    block_time' = block_time, block_height' = block_height,
+    balances' = balances, msg_queue' = msg_queue, pending_reply' = pending_reply,
   }
 
   // ================================================================
@@ -124,9 +150,15 @@ module founder_flows {
   val inv_founder_skim_disabled: bool =
     founder_recipient != None or total_skimmed == 0
 
+  // Switched off => that distribution skims nothing.
+  val inv_founder_skim_switched_off: bool =
+    records.indices().forall(i =>
+      records[i].skim_off implies (records[i].founder_portion == 0))
+
   val safety: bool =
     inv_founder_skim_conserved and
     inv_founder_skim_expired and
     inv_founder_skim_bounded and
-    inv_founder_skim_disabled
+    inv_founder_skim_disabled and
+    inv_founder_skim_switched_off
 }
