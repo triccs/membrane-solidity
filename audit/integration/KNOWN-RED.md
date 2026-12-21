@@ -119,3 +119,11 @@ The grouping below is by test name and message. No test was diagnosed. Each grou
 | 8-root-a | `setUp` | EvmError: Revert |
 | 8-root-a | `test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend` | failed child not isolated: 0 <= 3888000 |
 | 8-root-a | `test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal` | failed child not isolated: 0 <= 3888000 |
+
+## Found by the fuzzer after checkpoint 0 (1)
+
+These tests fail on the base commit when the counterexample is replayed. They are red only in a run where the fuzzer finds the case.
+
+| Chunk | Test | What happens | State |
+|---|---|---|---|
+| 5-dv-regr-diff | `testFuzz_R22_LedgerTracksShareBasisAcrossSequences` | Two mark-downs leave the venue at 1 wei. The next allocation overflows in the test venue. `venueTotal` reads the failed call as 0. `CuratorVault.deposit` reverts with panic 0x11. | Not diagnosed. Seeds are in `known-red.json`. |

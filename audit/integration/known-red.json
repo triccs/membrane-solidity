@@ -251,6 +251,28 @@
    }
   }
  },
+ "fuzz_found": {
+  "5-dv-regr-diff": {
+   "testFuzz_R22_LedgerTracksShareBasisAcrossSequences": {
+    "counterexample_seeds": [
+     "0",
+     "2**256-2",
+     "0",
+     "2**256-2",
+     "0",
+     "27108797842607698460409751999838781593836762572735",
+     "0",
+     "1"
+    ],
+    "file": "test/regression/R22AllocatorCostBasis.t.sol",
+    "found_in_run": 50710307648,
+    "found_on": "40c4588f",
+    "replayed_on": "40c4588f (same contracts and tests as d21d7847)",
+    "status": "not diagnosed. Open: is the overflow only in the test venue, and is a failed venue read as 0 safe.",
+    "what_happens": "Two mark-downs leave the venue at 1 wei. The next allocation gets 9.4e58 venue shares. MarkableVenue.convertToAssets overflows. CuratorIncentiveFacet.venueTotal reads the failed call as 0. CuratorVault.deposit then reverts with panic 0x11."
+   }
+  }
+ },
  "head_sha": "d21d7847878c036ba5bace3946d9e27f31378f6f",
  "jobs": {
   "agent tooling gates": "failure",

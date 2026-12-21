@@ -71,6 +71,24 @@ K3["chunks"]["8-root-a"]["failed_count"] = 3  # one failure of the baseline is n
 rc, out = run([], {"a.log": LOG.replace("] test_alpha() (gas: 1)", "] test_alpha() (gas: 1)\nx   [FAIL: EvmError: Revert] test_alpha() (gas: 1)").replace("(2 failed)", "(3 failed)")}, known=K3)
 check("one more failing suite is caught when the count does not rise", rc == 1 and "more suites" in out)
 
+# a fuzz test with a counterexample that was replayed on the base commit
+gam = LOG.replace("] test_beta() (gas: 2)", "] test_beta() (gas: 2)\nx   [FAIL: panic; counterexample] testFuzz_gamma(uint256) (runs: 3)").replace("(2 failed)", "(3 failed)")
+rc, out = run([], {"a.log": gam})
+check("a fuzz failure that is not registered exits 1", rc == 1 and "testFuzz_gamma" in out)
+K4 = json.loads(json.dumps(KNOWN)); K4["fuzz_found"] = {"8-root-a": {"testFuzz_gamma": {"counterexample": "0x00"}}}
+rc, out = run([], {"a.log": gam}, known=K4)
+check("a registered fuzz failure exits 0", rc == 0 and "NO WORSE" in out)
+rc, out = run([], {"a.log": gam.replace("testFuzz_gamma", "testFuzz_delta")}, known=K4)
+check("a registered fuzz failure does not hide another new test", rc == 1 and "testFuzz_delta" in out)
+rc, out = run([], {"a.log": gam.replace("(3 failed)", "(4 failed)")}, known=K4)
+check("a registered fuzz failure allows one more failure, not two", rc == 1)
+rc, out = run([], {"a.log": LOG}, known=K4)
+check("a registered fuzz failure that did not fire changes nothing", rc == 0)
+
+# a run that is read before its test chunks finish
+check("an unfinished test chunk is named", ckr.unfinished([{"name": "test chunk 5", "status": "in_progress", "conclusion": None}, {"name": "test chunk 6", "conclusion": "failure"}, {"name": "cold monolithic build gate", "conclusion": None}]) == ["test chunk 5"])
+check("a finished run has no unfinished chunk", ckr.unfinished([{"name": "test chunk 5", "conclusion": "success"}]) == [])
+
 # jobs
 w, f = ckr.compare(KNOWN, {"deploy conformance (sim)": "failure"}, {})
 check("a job green on the baseline and red now is worse", len(w) == 1 and "deploy conformance" in w[0])

@@ -69,11 +69,19 @@ def gh(path, raw=False):
     return r.stdout if raw else json.loads(r.stdout)
 
 
+def unfinished(joblist):
+    """Names of test chunks with no conclusion yet. A run read too early looks better than it is."""
+    return sorted(j.get("name", "?") for j in joblist if re.search(r"test chunk \d+", j.get("name", "")) and not j.get("conclusion"))
+
+
 def from_run(run_id):
     if not re.fullmatch(r"\d+", run_id or ""):
         die("the run id must be a number, got %r" % run_id)
     data = gh("repos/%s/actions/runs/%s/jobs?per_page=100" % (REPO, run_id))
     jobs, chunks = {}, {}
+    late = unfinished(data.get("jobs", []))
+    if late:
+        die("run %s is not finished: %s. Wait for the test chunks, then run again." % (run_id, ", ".join(late)))
     for j in data.get("jobs", []):
         jobs[j["name"]] = j.get("conclusion") or j.get("status") or "unknown"
         if re.search(r"test chunk \d+", j["name"]) and j.get("conclusion") == "failure":
@@ -112,6 +120,10 @@ def compare(known, jobs, chunks):
     kc = known.get("chunks", {})
     for chunk, c in sorted(chunks.items()):
         base = kc.get(chunk, {"failed_count": 0, "tests": {}})
+        # A fuzz test that failed on the base commit when its counterexample was replayed there.
+        # It is red only when the fuzzer finds the case, so it is known but not counted.
+        ff = [t for t in known.get("fuzz_found", {}).get(chunk, {}) if t in c["tests"] and t not in base["tests"]]
+        base = {"failed_count": base["failed_count"] + len(ff), "tests": dict(base["tests"], **{t: c["tests"][t][:1] for t in ff})}
         for t in sorted(c["tests"]):
             if t not in base["tests"]:
                 worse.append("chunk %s: new failing test %s  [%s]" % (chunk, t, c["tests"][t][0]))
@@ -143,6 +155,11 @@ def main(argv=None):
             die("--write needs --run")
         sha = (data.get("jobs") or [{}])[0].get("head_sha", "")
         out = {"repo": REPO, "run_id": int(a.run), "head_sha": sha, "jobs": jobs, "chunks": chunks}
+        try:  # the fuzz register is written by hand and is kept
+            with open(a.known) as fh:
+                out["fuzz_found"] = json.load(fh).get("fuzz_found", {})
+        except (OSError, ValueError):
+            out["fuzz_found"] = {}
         with open(a.known, "w") as fh:
             json.dump(out, fh, indent=1, sort_keys=True, ensure_ascii=False)
             fh.write("\n")

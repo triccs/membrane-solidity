@@ -49,6 +49,11 @@ A separate model reviews the whole branch again before launch. The trailers tell
 - `audit/integration/KNOWN-RED.md` sorts them by cause.
 - **The baseline only shrinks between checkpoints.** A change that fixes a red test says so. The list is rewritten at a checkpoint, never to let a new red in.
 - To rewrite it: `python3 scripts/check-known-red.py --write --run <run id of the integration tip>`.
+- **Fuzz tests are not seeded, so a run can find a failure that the base also has.** Such a failure blocks the merge until someone replays its counterexample on the base commit.
+  - If it fails on the base too, add it to `fuzz_found` in `known-red.json` with the counterexample, and open a board entry for the defect.
+  - If it passes on the base, the change caused it. Fix the change.
+  - A `fuzz_found` test is known but not counted. It leaves the list when its defect is fixed.
+- The checker refuses a run whose test chunks are not finished (exit 2). A run read too early looks better than it is.
 
 ## Checkpoints
 
