@@ -962,8 +962,6 @@ contract CarryRedemptionHealthyGasHarnessTest is CarryRedemptionGasHarnessBase {
         assertGt(genericGas, rawFastGas, "benchmark did not isolate wrapper overhead");
     }
 
-    /// @dev Needs one transaction per top-level call (written under forge's isolation mode, Q264).
-    /// forge-config: default.isolate = true
     function test_Gas_HealthyOneRealOwnerlessChild() public {
         _assertHealthyScale(1, true);
     }

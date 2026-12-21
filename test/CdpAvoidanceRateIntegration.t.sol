@@ -147,8 +147,6 @@ contract CdpAvoidanceRateIntegrationTest is CdpTest {
     // G8b — the rate TRACKS the registry: it moves when avoidanceRate moves
     // ================================================================
 
-    /// @dev Needs one transaction per top-level call (written under forge's isolation mode, Q264).
-    /// forge-config: default.isolate = true
     function test_CdpRate_TracksRegistryAvoidanceUpward() public {
         _wireRegistry();
         // Bootstrap at genesis.
