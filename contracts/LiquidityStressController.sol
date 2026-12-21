@@ -62,6 +62,9 @@ interface ILiquidityStressIndex {
 ///         (covered) principal never pays it.
 ///
 ///         All OWNER_TBD_* values are placeholders pending simulation.
+///         `S_MAX_WAD` is ruled (30 points). The ruled trigger (unpaid exit
+///         claims), schedule and no points-first lead are NOT built here:
+///         they need the exit queue (board Q240, Q242).
 contract LiquidityStressController is ILiquidityStressIndex {
     uint256 public constant WAD = 1e18;
     uint256 public constant DAY = 1 days;
@@ -75,7 +78,9 @@ contract LiquidityStressController is ILiquidityStressIndex {
     uint256 public constant OWNER_TBD_K_P_WAD = 1e18;
     /// @notice Linear decay per day, as a fraction of the level at release (WAD).
     uint256 public constant OWNER_TBD_K_DOWN_WAD = 0.2e18;
-    uint256 public constant OWNER_TBD_S_MAX_WAD = 1e18;
+    /// @notice Cap of the surcharge: 30 points a year (owner ruling 2026-12-18,
+    ///         board Q227). It replaces the placeholder of 100 %.
+    uint256 public constant S_MAX_WAD = 0.30e18;
 
     ITransmuterUtilizationView public immutable transmuter;
     IRedemptionShortfallView public immutable redemptionEngine;
@@ -197,10 +202,10 @@ contract LiquidityStressController is ILiquidityStressIndex {
                 uint256 perDay = u > U_GATE_WAD ? OWNER_TBD_K_P_WAD * (u - U_GATE_WAD) / WAD : 0;
                 uint256 dt = nowTs - growFrom;
                 uint256 sEnd = s + perDay * dt / DAY;
-                if (sEnd > OWNER_TBD_S_MAX_WAD && perDay > 0) {
-                    uint256 tCap = (OWNER_TBD_S_MAX_WAD - s) * DAY / perDay; // s < S_MAX here
-                    cum += (s + OWNER_TBD_S_MAX_WAD) * tCap / 2 + OWNER_TBD_S_MAX_WAD * (dt - tCap);
-                    sEnd = OWNER_TBD_S_MAX_WAD;
+                if (sEnd > S_MAX_WAD && perDay > 0) {
+                    uint256 tCap = (S_MAX_WAD - s) * DAY / perDay; // s < S_MAX here
+                    cum += (s + S_MAX_WAD) * tCap / 2 + S_MAX_WAD * (dt - tCap);
+                    sEnd = S_MAX_WAD;
                 } else {
                     cum += (s + sEnd) * dt / 2;
                 }
