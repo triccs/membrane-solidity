@@ -1407,6 +1407,100 @@ contract LiquidationEngineTest is Test {
     }
 
     // -----------------------------------------------------------------
+    // POC Q26-R43 / safeguard spec item 8 (owner decision pending —
+    // docs/OWNER-DECISIONS-2026-10-29.md §2). These assert the CURRENT
+    // behaviour and WILL FLIP when the paid timer-start / timer-clear keeper
+    // lands. Rewrite them as regressions then.
+    // -----------------------------------------------------------------
+
+    function _engineWithFees() internal returns (LiquidationEngine e, MockFeeExtractor ext) {
+        ext = new MockFeeExtractor();
+        e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        vm.prank(OWNER);
+        e.initialize(address(sink), address(da), address(ext), address(lq), address(view_), address(0x9999), address(0));
+    }
+
+    /// @notice Item 8: arming the timer pays the keeper nothing — the
+    ///         TimerStarted lane returns before Step 9 (fee transfer).
+    ///         Attacker/neglect direction: no keeper is paid to start the
+    ///         clock, so in a fast fall the first paid call is the band hit.
+    function test_POC_R43_TimerStartPaysKeeperNothing() public {
+        (LiquidationEngine e, MockFeeExtractor ext) = _engineWithFees();
+        view_.setDebt(50e18, 1e18, 0);
+        // line 5e17, band 5.5e17; position at 5.2e17 ⇒ TimerStarted.
+        view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), 5e17, 5e17, 1e17, 52e16, false);
+        vm.prank(address(view_));
+        e.liquidate(201, POS_OWNER, LIQUIDATOR);
+        assertTrue(e.isTimerActive(201, POS_OWNER), "timer armed");
+        assertEq(ext.callsLength(), 0, "CURRENT: no fee leg on timer start");
+    }
+
+    /// @notice Item 8: `clearRecoveredTimer` is permissionless, unpaid, and has
+    ///         no minimum timer age — anyone can clear a timer the moment the
+    ///         position dips back under the line (owner design: min 4 h default,
+    ///         user-adjustable, paid keeper).
+    function test_POC_R43_ClearRecoveredTimerUnpaidNoMinAge() public {
+        (LiquidationEngine e, MockFeeExtractor ext) = _engineWithFees();
+        view_.setDebt(50e18, 1e18, 0);
+        view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), 5e17, 5e17, 1e17, 52e16, false);
+        vm.prank(address(view_));
+        e.liquidate(202, POS_OWNER, LIQUIDATOR);
+
+        // 1 second later the position is back under the line.
+        vm.warp(block.timestamp + 1);
+        view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), 5e17, 5e17, 1e17, 49e16, false);
+        vm.prank(address(0xBEEF)); // arbitrary address
+        e.clearRecoveredTimer(202, POS_OWNER);
+        assertFalse(e.isTimerActive(202, POS_OWNER), "CURRENT: cleared at age 1 s by anyone");
+        assertEq(ext.callsLength(), 0, "CURRENT: clearer is paid nothing");
+    }
+
+    /// @notice Item 8 harm (R36/R43): with nobody paid to clear, a recovered
+    ///         position keeps its stale timer; a re-dip to just over the line
+    ///         in hours 8–16 is liquidated AT ONCE (DelayExpired) instead of
+    ///         getting a fresh 8 h window. Control position B was cleared and
+    ///         gets the fresh window.
+    function test_POC_R43_StaleTimerRedipLiquidatesAtOnce() public {
+        view_.setDebt(50e18, 1e18, 0);
+        bytes32[] memory a = _arrB(ATOM);
+        uint256[] memory n = _arrU(100e18);
+        uint256[] memory r = _arrU(1e18);
+        uint256[] memory pr = _arrU(1e18);
+
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 52e16, false);
+        vm.prank(address(view_));
+        engine.liquidate(301, POS_OWNER, LIQUIDATOR); // A: arm
+        vm.prank(address(view_));
+        engine.liquidate(302, POS_OWNER, LIQUIDATOR); // B: arm
+
+        // Both recover under the line within the hour. Only B is cleared.
+        vm.warp(block.timestamp + 1 hours);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 45e16, false);
+        engine.clearRecoveredTimer(302, POS_OWNER);
+
+        // Hour 9: the same shallow re-dip (5.2e17, below the 5.5e17 band).
+        vm.warp(block.timestamp + 8 hours);
+        view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 52e16, false);
+        lq.setReturn(ATOM, 50e18, 50e18);
+
+        vm.recordLogs();
+        vm.prank(address(view_));
+        engine.liquidate(302, POS_OWNER, LIQUIDATOR);
+        StatsAppendedProbe.Stat memory sb = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
+        assertEq(sb.outcome, uint256(LiquidationEngine.LiquidationOutcome.TimerStarted), "B: fresh 8 h window");
+
+        vm.recordLogs();
+        vm.prank(address(view_));
+        engine.liquidate(301, POS_OWNER, LIQUIDATOR);
+        StatsAppendedProbe.Stat memory sa = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
+        assertEq(
+            sa.outcome,
+            uint256(LiquidationEngine.LiquidationOutcome.DelayExpired),
+            "CURRENT: A (uncleared) is liquidated at once on a shallow re-dip"
+        );
+    }
+
+    // -----------------------------------------------------------------
     // Step 9 — FeeTransfer (LE-D-01)
     // -----------------------------------------------------------------
 
