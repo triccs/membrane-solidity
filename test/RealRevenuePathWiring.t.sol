@@ -8,6 +8,7 @@ import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
 import {Collateral} from "../contracts/Collateral.sol";
+import {FounderRevenue, IFounderSkimSwitch} from "../contracts/FounderRevenue.sol";
 
 /// @title  RealRevenuePathWiring
 /// @notice The structural gap this file closes: NOTHING in the suite wired the
@@ -358,6 +359,33 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         assertEq(
             cdt.balanceOf(address(founderRevenue)), before + founderPortion, "real CDT pushed to the vault"
         );
+    }
+
+    /// @dev Q189, Q191: the vault's owner turns the skim off and back on
+    ///      through the REAL vault and the REAL distributor. Balance delta.
+    function test_Seam_FounderSkimToggle_RealVault() public {
+        _accrueRealRevenue();
+        address founder = founderRevenue.owner();
+        vm.prank(ALICE);
+        vm.expectRevert(FounderRevenue.NotOwner.selector);
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), true);
+
+        vm.prank(founder);
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), true);
+        assertTrue(revdist.founderSkimOff(), "switch reached the distributor");
+        uint256 before = cdt.balanceOf(address(founderRevenue));
+        revdist.distribute(WETH);
+        assertEq(cdt.balanceOf(address(founderRevenue)), before, "no CDT pushed while off");
+
+        vm.prank(founder);
+        founderRevenue.setSkimOff(IFounderSkimSwitch(address(revdist)), false);
+        assertFalse(revdist.founderSkimOff(), "turned back on");
+        assertTrue(revdist.founderRevenueActive());
+        // Back on: the next real distribution PAYS the vault (a balance delta, not a flag).
+        _accrueRealRevenue();
+        uint256 beforeOn = cdt.balanceOf(address(founderRevenue));
+        revdist.distribute(WETH);
+        assertGt(cdt.balanceOf(address(founderRevenue)), beforeOn, "skim pushed again once back on");
     }
 
     // =================================================================

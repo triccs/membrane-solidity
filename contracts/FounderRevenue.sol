@@ -4,6 +4,11 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
+/// @notice The one call FounderRevenue makes into the RevenueDistributor.
+interface IFounderSkimSwitch {
+    function setFounderSkimOff(bool off) external;
+}
+
 /// @title  FounderRevenue
 /// @notice PORT-ONLY (no Rust analogue). Receiving vault for the founder's
 ///         1% revenue skim (RevenueDistributor STEP D-2.5, active until
@@ -69,6 +74,13 @@ contract FounderRevenue {
         (bool ok,) = to.call{value: amount}("");
         if (!ok) revert NativeTransferFailed();
         emit NativeWithdrawn(to, amount);
+    }
+
+    /// @notice Turn the founder's 1% revenue skim off (`off` true) or back
+    ///         on (`off` false) on `distributor` (the RevenueDistributor
+    ///         that names this vault as its recipient). Owner only.
+    function setSkimOff(IFounderSkimSwitch distributor, bool off) external onlyOwner {
+        distributor.setFounderSkimOff(off);
     }
 
     /// @notice Propose a new owner. Current owner only; the proposed owner

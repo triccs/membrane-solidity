@@ -529,6 +529,7 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `mapping(address => bool) transmuterOnlyRevenueSources` | separate allowlist for exact native paired revenue routed only to the Transmuter |
 | `address immutable founderRevenueRecipient`     | PORT-ONLY founder skim target (the `FounderRevenue` sweep-vault contract); zero ⇒ skim disabled (`:L142`) |
 | `uint64 immutable founderRevenueExpiry`         | skim auto-expiry = `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`; strict `<` gate (`:L148`) |
+| `bool founderSkimOff`                           | PORT-ONLY toggle: set by `setFounderSkimOff(bool)`, callable only by `founderRevenueRecipient` (the founder acts through `FounderRevenue.setSkimOff`). While true no skim runs. The founder can turn it back on, never past `founderRevenueExpiry` (Q189, Q191) |
 
 **Port divergence (founder revenue skim) — PORT-ONLY, no Rust analogue.**
 The Rust contract's "promises" (`SetPromises`/`DistributePromises`) — the only
@@ -554,7 +555,8 @@ deploy script's conformance gate asserts
 `founderRevenueExpiry == vesting.founderVestStart() + FOUNDER_VEST_DURATION_S`.
 Amount-level model + invariants: `quint/solidity_lift/founder_flows.qnt`
 (`inv_founder_skim_conserved`, `inv_founder_skim_expired`,
-`inv_founder_skim_bounded`, `inv_founder_skim_disabled`).
+`inv_founder_skim_bounded`, `inv_founder_skim_disabled`,
+`inv_founder_skim_switched_off`).
 
 **REMEDIATION (RevDist lender-pool cleanup).** The `lendingPool` storage,
 `ILenderCountSource` interface, and `lendersFor(asset)` view are deleted.
@@ -1560,7 +1562,8 @@ RevenueDistributor no longer calls Debt at all. See 01-credit-core.md
   // STEP D-2.5 (PORT-ONLY): founder off-the-top skim — 1% of GROSS,
   // strict `<` expiry; feeSplit floors the cut, exact complement.
   gross := amount
-  if founderRevenueRecipient != 0 ∧ block.timestamp < founderRevenueExpiry:
+  // The founder's switch is read HERE, at distribution, not at accrual.
+  if founderRevenueRecipient != 0 ∧ block.timestamp < founderRevenueExpiry ∧ ¬founderSkimOff:
       (founderPortion, amount) := feeSplit(FOUNDER_REVENUE_RATIO, amount)
 
   reservePortion := amount × s.reserve_ratio / 1e18

@@ -175,6 +175,13 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         `<` — off the same second the founder vest curve completes).
     uint64 public immutable founderRevenueExpiry;
 
+    /// @notice PORT-ONLY: true while the founder has its own skim turned off
+    ///         (`setFounderSkimOff`). A TOGGLE: the founder can turn the
+    ///         skim back on, never past `founderRevenueExpiry`. While true
+    ///         the full revenue goes through the 4-way split. Owner
+    ///         instructions 2026-12-07 and 2026-12-09 (board Q189, Q191).
+    bool public founderSkimOff;
+
     // -----------------------------------------------------------------
     // Storage
     // -----------------------------------------------------------------
@@ -403,6 +410,9 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         `Distributed.totalAmount` stays GROSS (pre-skim) — this event
     ///         is the additive skim record.
     event FounderRevenueSkimmed(bytes32 indexed asset, uint256 amount);
+    /// @notice PORT-ONLY: the founder turned its skim off (`off` true) or
+    ///         back on (`off` false).
+    event FounderSkimOffSet(bool off);
 
     // -----------------------------------------------------------------
     // Modifiers
@@ -750,7 +760,7 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // (Lean anchor: FeeSplit.fee_split_exact), so
         // founderPortion + amount' == (post-recap amount) exactly.
         uint256 founderPortion;
-        if (founderRevenueRecipient != address(0) && block.timestamp < founderRevenueExpiry) {
+        if (founderRevenueActive()) {
             (founderPortion, amount) = MembraneMath.feeSplit(MembraneConstants.FOUNDER_REVENUE_RATIO, amount);
         }
         // [/STEP D-2.5]
@@ -1118,9 +1128,22 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     }
 
     /// @notice True while the PORT-ONLY founder skim (STEP D-2.5) is live:
-    ///         recipient wired and `block.timestamp < founderRevenueExpiry`.
+    ///         recipient wired, not turned off by the founder, and
+    ///         `block.timestamp < founderRevenueExpiry`.
     function founderRevenueActive() public view returns (bool) {
-        return founderRevenueRecipient != address(0) && block.timestamp < founderRevenueExpiry;
+        return founderRevenueRecipient != address(0) && !founderSkimOff && block.timestamp < founderRevenueExpiry;
+    }
+
+    /// @notice PORT-ONLY: turn the founder skim off or back on. Callable
+    ///         only by `founderRevenueRecipient` (the FounderRevenue vault,
+    ///         whose owner is the founder). Idempotent. Turning it on never
+    ///         extends the skim: the rate and `founderRevenueExpiry` are
+    ///         immutable. Revenue distributed while it is off is split with
+    ///         no skim and is not owed to the founder later.
+    function setFounderSkimOff(bool off) external {
+        if (msg.sender != founderRevenueRecipient) revert NotAuthorized(msg.sender);
+        founderSkimOff = off;
+        emit FounderSkimOffSet(off);
     }
 
     // REMEDIATION (Phase O Stream 3.D — `setRevenueDispersalWindow`

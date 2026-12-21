@@ -165,6 +165,16 @@ contract RevenueDistributorHandler is Test {
         totalRevenueIn += amount;
     }
 
+    /// @dev Q189 / Q191: flip the founder's own switch, as the founder vault,
+    ///      so the OFF state is fuzzed. `distribute` below reads
+    ///      `founderRevenueActive()` for its expectation, so a skim paid while
+    ///      the switch is off lands in `skimmedAfterExpiry` and fails the suite.
+    ///      Direction an attacker profits from: a skim paid while off (UP).
+    function flipFounderSkim(bool off) external {
+        vm.prank(rd.founderRevenueRecipient());
+        rd.setFounderSkimOff(off);
+    }
+
     function distribute(uint256 idx) external {
         bytes32 a = _pickAsset(idx);
         uint256 amount = rd.epochRevenueAccumulation(a);
