@@ -169,6 +169,12 @@ contract PhiRegistryHarness {
         released = abi.decode(_delegate(abi.encodeCall(CuratorPhiFacet.setStickyMode, (vault, enabled))), (bool));
     }
 
+    uint256 public missedWad = 1e18;
+
+    function setMissed(uint256 next) external {
+        missedWad = next;
+    }
+
     function recordPhiBreach() external returns (bool tripped, uint256 paid, uint256 charge) {
         require(msg.sender == engine, "not engine");
         uint256 avoidance = lastAvoidanceRate;
@@ -176,7 +182,7 @@ contract PhiRegistryHarness {
             _delegate(
                 abi.encodeCall(
                     CuratorPhiFacet.trip,
-                    (vault, declaredRate, avoidance, declaredRate > avoidance ? declaredRate : avoidance, trackedAum, address(escrow), address(router))
+                    (vault, declaredRate, avoidance, declaredRate > avoidance ? declaredRate : avoidance, trackedAum, missedWad, address(escrow), address(router))
                 )
             ),
             (bool, uint256, uint256)
@@ -634,5 +640,112 @@ contract CuratorPhiTest is Test {
         assertEq(paired.balanceOf(payer), 300_000);
         assertEq(paired.balanceOf(address(registry)), 0);
         assertEq(paired.balanceOf(TRANSMUTER), 0);
+    }
+
+    // =================================================================
+    // Every miss is charged, by the part missed (owner 2026-12-23, board Q288)
+    // =================================================================
+
+    function _miss(uint256 missed) internal returns (bool tripped, uint256 paid, uint256 charge) {
+        registry.setMissed(missed);
+        vm.prank(ENGINE);
+        return registry.recordPhiBreach();
+    }
+
+    function test_MissAboveAvoidanceIsChargedWithoutTouchingRankOrDeclaration() public {
+        _fund(500_000);
+        _seedDeclared(5e16);
+        registry.setAvoidanceRate(2e16);
+        (bool tripped, uint256 paid, uint256 charge) = _miss(1e18);
+        assertFalse(tripped, "rank is about the ladder, not delivery");
+        assertEq(charge, 500_000);
+        assertEq(paid, 500_000);
+        assertEq(paired.balanceOf(TRANSMUTER), 500_000, "lenders receive the charge in full");
+        assertEq(registry.phiRankRate(), 0);
+        assertEq(registry.phiLockUntil(), 0);
+        assertEq(registry.declaredRate(), 5e16);
+        _declare(4e16);
+        assertEq(registry.declaredRate(), 4e16, "a charge alone does not lock the declaration");
+    }
+
+    function test_ChargeScalesWithPartMissed() public {
+        _fund(500_000);
+        _seedDeclared(5e16);
+        (,, uint256 charge) = _miss(25e16);
+        assertEq(charge, 125_000);
+    }
+
+    /// @dev Attacker = the curator. It wants the charge LOW: provoke a dust miss
+    ///      first, then fail the real recall inside the window for free.
+    function test_DustMissDoesNotShieldALargeOne() public {
+        _fund(500_000);
+        _seedDeclared(5e16);
+        (,, uint256 first) = _miss(1e16);
+        (,, uint256 second) = _miss(1e18);
+        assertEq(first, 5_000);
+        assertEq(first + second, 500_000);
+        (,, uint256 third) = _miss(1e18);
+        assertEq(third, 0, "one full bond for each window");
+    }
+
+    /// @dev Attacker = the curator with no bond: a dust debt must not shield the
+    ///      next window. Attacker = a caller: the debt must not pass one bond.
+    function test_UnpaidDustDebtDoesNotShieldNextWindowAndDebtStopsAtOneBond() public {
+        _seedDeclared(5e16);
+        _miss(1e16);
+        assertEq(registry.owedPhi(), 5_000);
+        vm.warp(block.timestamp + 12 hours);
+        (,, uint256 charge) = _miss(1e18);
+        assertEq(charge, 495_000);
+        assertEq(registry.owedPhi(), 500_000);
+        vm.warp(block.timestamp + 12 hours);
+        (,, charge) = _miss(1e18);
+        assertEq(charge, 0);
+        assertEq(registry.owedPhi(), 500_000);
+    }
+
+    /// @dev Two-sided (N10). Inside one window the total equals the full bond x
+    ///      the WORST part missed: never less (curator's gain), never more
+    ///      (a caller that splits its exit into many asks).
+    function testFuzz_WindowTotalEqualsWorstMiss(uint256[6] memory parts, uint256 bond, uint256 rate) public {
+        bond = bound(bond, 0, 1_000_000);
+        if (bond != 0) _fund(bond);
+        _seedDeclared(bound(rate, 0, 1e17));
+        registry.setAvoidanceRate(3e16);
+        uint256 worst;
+        uint256 total;
+        uint256 paidTotal;
+        for (uint256 i; i < parts.length; ++i) {
+            uint256 part = bound(parts[i], 0, 1e18);
+            if (part > worst) worst = part;
+            (, uint256 paid, uint256 charge) = _miss(part);
+            total += charge;
+            paidTotal += paid;
+            vm.warp(block.timestamp + 1 hours);
+        }
+        uint256 expected = (500_000 * worst + 1e18 - 1) / 1e18;
+        assertEq(total, expected);
+        assertEq(registry.owedPhi(), total - paidTotal);
+        assertLe(registry.owedPhi(), 500_000);
+        assertEq(paired.balanceOf(TRANSMUTER), paidTotal);
+    }
+
+    /// @dev An unpaid incident stays open: an equal failure later is free, as
+    ///      ruled on 2026-11-13. After repayment the next failure charges.
+    function test_EqualMissWhileUnpaidIsNotChargedAgainUntilRepaid() public {
+        _seedDeclared(5e16);
+        _miss(4e17);
+        assertEq(registry.owedPhi(), 200_000);
+        _fund(500_000);
+        vm.warp(block.timestamp + 3 days);
+        (, uint256 paid, uint256 charge) = _miss(4e17);
+        assertEq(charge, 0);
+        assertEq(paid, 0);
+        paired.mint(address(this), 200_000);
+        paired.approve(address(registry), 200_000);
+        registry.repayPhi(200_000);
+        (, paid, charge) = _miss(4e17);
+        assertEq(charge, 200_000);
+        assertEq(paid, 200_000);
     }
 }

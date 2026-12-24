@@ -93,7 +93,7 @@ contract ShareRedemptionRegistryMock {
         owedPhi[candidate] = amount;
     }
 
-    function recordPhiBreach(address) external pure returns (bool tripped, uint256 paid, uint256 charge) {
+    function recordPhiBreach(address, uint256) external pure returns (bool tripped, uint256 paid, uint256 charge) {
         return (false, 0, 0);
     }
 

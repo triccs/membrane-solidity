@@ -327,7 +327,7 @@ contract MockRedRegistry {
         return NO;
     }
 
-    function recordPhiBreach(address vault) external returns (bool, uint256, uint256) {
+    function recordPhiBreach(address vault, uint256 missedWad) external returns (bool, uint256, uint256) {
         ++phiBreachCalls[vault];
         uint256 target = phiReindexTarget[vault];
         if (target == 0) return (false, 0, 0);

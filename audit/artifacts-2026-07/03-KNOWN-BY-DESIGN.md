@@ -1923,3 +1923,12 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   sink is attached with `setSink` (once, by the Cdp owner, before the renounce). Where recovered
   tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
   → Source: SPEC_MAP `Q94.port.protocol_treasury`.
+
+## Q294 every missed recall is charged (PORT-ONLY; board Q288 and Q294; owner ruling 2026-12-23)
+
+- **A vault above the avoidance rate is charged φ when it misses a recall.** Looks like the avoidance
+  test was lost. Intentional: the charge is about delivery, the rank is about the ladder. Only a vault
+  below avoidance is re-ranked and locked.
+- **A second miss in the same incident may be charged.** Looks like a double charge. It pays only the
+  difference to the worst part missed, so one incident never costs more than one full φ. Without it a
+  provoked dust miss would shield the vault from the charge for the real one.

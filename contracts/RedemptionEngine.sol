@@ -334,12 +334,15 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 }
                 // Phi is a consequence of failing to honor a positive
                 // assignment at the vault's current ladder spot. Full service
-                // is never an incident. The Registry remains responsible for
-                // deciding whether the under-served vault was below avoidance
-                // and for idempotently charging/latching the incident.
+                // is never an incident. Every miss is charged by the part
+                // missed, whatever the vault's rate (owner, board Q288). The
+                // Registry decides whether the vault is also re-ranked, and
+                // bounds the charge for each window.
                 if (got < requestedNative) {
                     lastShortfallAt = uint64(block.timestamp);
-                    registry.recordPhiBreach(vault);
+                    registry.recordPhiBreach(
+                        vault, Math.mulDiv(requestedNative - got, 1e18, requestedNative, Math.Rounding.Ceil)
+                    );
                 }
                 // Under-service is aggregate-only at this layer. The unserved
                 // CDT remains in the engine and is returned to the Transmuter;

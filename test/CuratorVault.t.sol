@@ -318,7 +318,7 @@ contract MockRegistry is ICuratorRegistry {
         return type(uint256).max;
     }
 
-    function recordPhiBreach(address) external pure override returns (bool, uint256, uint256) {
+    function recordPhiBreach(address, uint256) external pure override returns (bool, uint256, uint256) {
         return (false, 0, 0);
     }
 

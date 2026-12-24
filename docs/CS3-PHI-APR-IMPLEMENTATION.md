@@ -178,6 +178,10 @@ vault recapitalization callback
 (`contracts/vaults/CuratorBondEscrow.sol:496-531`;
 `test/CuratorBondEscrow.t.sol:396-534,687-703`).
 
+**Changed 2026-12-23 (owner, board Q288, built Q294):** EVERY under-served assignment is charged, whatever the vault's rate, scaled by the part missed. The most is one full φ for each incident. An incident lasts 12 hours, or until its unpaid part is repaid. A worse miss inside it pays the difference, so a dust miss buys no shelter. The rank, the declaration write and the lock still need a rate below avoidance.
+Where the text that follows says "under-avoidance" for the charge, this note
+replaces it.
+
 The production φ tripwire is now operating. Primary paired CuratorVaults are
 classified through the ownerless canonical factory and escrow. A positive
 under-avoidance redemption assignment calls `recordPhiBreach` only when actual

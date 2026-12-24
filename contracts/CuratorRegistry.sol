@@ -985,7 +985,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     }
 
     /// @inheritdoc ICuratorRegistry
-    function recordPhiBreach(address vault)
+    function recordPhiBreach(address vault, uint256 missedWad)
         external
         onlyRedemptionEngine
         nonReentrant
@@ -1010,11 +1010,21 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
             address(_curatorPhiFacet),
             abi.encodeCall(
                 CuratorPhiFacet.trip,
-                (vault, current, avoidanceSnapshot, declarationFloor, trackedAum[vault], escrow, revenueDistributor)
+                (
+                    vault,
+                    current,
+                    avoidanceSnapshot,
+                    declarationFloor,
+                    trackedAum[vault],
+                    missedWad,
+                    escrow,
+                    revenueDistributor
+                )
             )
         );
         (tripped, paid, charge) = abi.decode(result, (bool, uint256, uint256));
-        if (!tripped) return (false, 0, 0);
+        // Every miss is charged (Q288). Only a rank change moves the declaration.
+        if (!tripped) return (false, paid, charge);
 
         // H=2-fixed never turns a curator's independent upward declaration
         // into a decrease. The phi obligation/rank may ratchet while the
