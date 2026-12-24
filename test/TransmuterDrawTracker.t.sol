@@ -501,12 +501,11 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedSwappedIn(), 1000e18);
         assertEq(tr.cumulativePairedDeposited(), 1000e18);
 
-        // Public non-allowlisted paired→CDT now reverts on the floor. At u=1
-        // the public fee is the curve max (5%), so effectiveOffered = 9.5 and
-        // requested = 1000 + 9.5 = 1009.5. (Floor check precedes the pull, so
-        // LP needs no allowance to hit it.)
+        // Public non-allowlisted paired→CDT now reverts on the bound. The flat
+        // 1% fixture fee leaves 9.9 effective, so requested = 1009.9. (The
+        // check precedes the pull, so LP needs no allowance to hit it.)
         vm.prank(LP);
-        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10_095e17, 1000e18));
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10_099e17, 1000e18));
         tr.transmute(false, 10e18, LP);
 
         // Vault retire (within budget) succeeds — EXEMPT from the floor, and
@@ -520,69 +519,150 @@ contract TransmuterDrawTrackerTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // HP-13 utilization-curve fee
+    // Public swaps open both ways: flat fee, pocket, peg borrows
+    // (owner rulings T22, T27, T30. Board Q294)
     // -----------------------------------------------------------------
 
-    /// @notice Drives `cumulativePairedSwappedIn` to an EXACT value using a
-    ///         fee-exempt (allowlisted) swap, so the utilization is exact.
-    function _driveUtilization(uint256 deposited, uint256 swappedIn) internal {
-        _depositPairedLP(LP, deposited);
-        vm.prank(OWNER);
-        tr.setSwapAllowlisted(ALLOW, true);
-        if (swappedIn > 0) {
-            vm.prank(ALLOW);
-            tr.transmute(false, swappedIn, ALLOW); // fee-exempt ⇒ swappedIn exact
-        }
-        assertEq(tr.cumulativePairedSwappedIn(), swappedIn);
-        assertEq(tr.cumulativePairedDeposited(), deposited);
+    function _publicBuy(uint256 pairedIn) internal returns (uint256 cdtOut) {
+        vm.startPrank(LP);
+        paired.approve(address(tr), pairedIn);
+        (cdtOut,) = tr.transmute(false, pairedIn, LP);
+        vm.stopPrank();
     }
 
-    function test_utilizationFee_atZeroEqualsBase() public {
-        // No LP deposited: u = 0 ⇒ base.
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
-        // With LP but no swaps: still u = 0.
+    function _publicSell(uint256 cdtIn) internal returns (uint256 pairedOut) {
+        vm.prank(VAULT2); // holds CDT, is not a listed vault: an ordinary user
+        (pairedOut,) = tr.transmute(true, cdtIn, VAULT2);
+    }
+
+    function _pegBorrow(uint256 cdtIn) internal {
+        vm.prank(OWNER);
+        cdt.mint(CDP, cdtIn);
+        vm.startPrank(CDP);
+        cdt.approve(address(tr), cdtIn);
+        tr.transmute(true, cdtIn, CDP);
+        vm.stopPrank();
+    }
+
+    function test_PublicFeeIsFlatAndEqualInBothDirections() public {
         _depositPairedLP(LP, 1000e18);
         assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        uint256 lpCdt = cdt.balanceOf(LP);
+        assertEq(_publicBuy(900e18), 891e18);
+        assertEq(cdt.balanceOf(LP) - lpCdt, 891e18);
+        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE, "no curve near the bound");
+
+        uint256 userCdt = cdt.balanceOf(VAULT2);
+        uint256 userPaired = paired.balanceOf(VAULT2);
+        assertEq(_publicSell(100e18), 99e18);
+        assertEq(userCdt - cdt.balanceOf(VAULT2), 100e18);
+        assertEq(paired.balanceOf(VAULT2) - userPaired, 99e18);
+        assertEq(tr.undistributedFees(), 1e18, "the sell fee stays in CDT (T33)");
     }
 
-    function test_utilizationFee_atHalfEqualsBasePlusQuarterGap() public {
-        _driveUtilization(1000e18, 500e18); // u = 0.5
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 expected = BASE_FEE + (maxFee - BASE_FEE) / 4; // u^2 = 0.25
-        assertEq(tr.currentUtilizationFeeWad(), expected);
+    function test_PublicSellIsBoundedByWhatBuyersBroughtIn() public {
+        _depositPairedLP(LP, 1000e18);
+        vm.prank(VAULT2);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsPublicPocket.selector, 99e18, 0));
+        tr.transmute(true, 100e18, VAULT2);
+
+        _publicBuy(100e18);
+        assertEq(tr.publicExitCapacity(), 99e18);
+        assertEq(_publicSell(100e18), 99e18);
+        assertEq(tr.publicExitCapacity(), 0);
+        vm.prank(VAULT2);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsPublicPocket.selector, 99e16, 0));
+        tr.transmute(true, 1e18, VAULT2);
     }
 
-    function test_utilizationFee_atOneEqualsMax() public {
-        _driveUtilization(1000e18, 1000e18); // u = 1.0
-        assertEq(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
-    }
-
-    /// @notice The curve is applied on the PUBLIC swap only: a non-allowlisted
-    ///         paired→CDT swap at u=0.5 pays the curve rate (2%), higher than
-    ///         the flat 1% base; vault draw/retire pay nothing.
-    function test_utilizationFee_appliedOnPublicSwapOnly() public {
-        _driveUtilization(1000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
-        uint256 curveRate = tr.currentUtilizationFeeWad();
-        assertEq(curveRate, 2e16);
-
-        // Public swap of 10 paired pays fee = 10 * 2% = 0.2 (not the flat 1%).
-        // (Re-approve: _driveUtilization's LP deposit consumed LP's allowance.)
-        vm.startPrank(LP);
-        paired.approve(address(tr), 10e18);
-        (uint256 received, uint256 fee) = tr.transmute(false, 10e18, LP);
+    function test_CarryDrawAndPegBorrowCannotTakePocket() public {
+        uint256 free = paired.balanceOf(address(tr));
+        _publicBuy(100e18); // pocket 99, pending fee 1
+        uint256 open = paired.balanceOf(address(tr)) - 99e18;
+        assertGe(open, free);
+        vm.prank(OWNER);
+        cdt.mint(VAULT, 10_000_000e18);
+        vm.prank(VAULT);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.PocketReserved.selector, open + 1, open));
+        tr.drawForVault(open + 1);
+        vm.prank(OWNER);
+        cdt.mint(CDP, open + 1);
+        vm.startPrank(CDP);
+        cdt.approve(address(tr), open + 1);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.PocketReserved.selector, open + 1, open));
+        tr.transmute(true, open + 1, CDP);
         vm.stopPrank();
-        assertEq(fee, 10e18 * curveRate / 1e18); // 0.2e18
-        assertEq(received, 10e18 - fee);
+        vm.prank(VAULT);
+        assertEq(tr.drawForVault(open), open);
+        assertEq(_publicSell(100e18), 99e18, "sellers are still served");
+    }
 
-        // Vault flows remain fee-exempt.
-        registry.setListed(VAULT, true);
+    /// @dev The loop of a peg borrower: draw USDC, later buy CDT to repay. It
+    ///      must not move lender USDC into the pocket nor use up buy capacity.
+    function test_PegBorrowThenBuyToRepayLeavesNoTrace() public {
+        _depositPairedLP(LP, 1000e18);
+        vm.prank(OWNER);
+        tr.setSwapAllowlisted(ALLOW, true);
+        for (uint256 i; i < 5; ++i) {
+            _pegBorrow(600e18);
+            assertEq(tr.pegPairedOut(), 600e18);
+            vm.prank(ALLOW);
+            tr.transmute(false, 600e18, ALLOW);
+        }
+        assertEq(tr.pegPairedOut(), 0);
+        assertEq(tr.cumulativePairedSwappedIn(), 0);
+    }
+
+    /// @dev Vault flows keep their own budget and pay nothing.
+    function test_VaultFlowsPayNoFeeAndDoNotMoveThePocket() public {
+        _publicBuy(100e18);
         vm.startPrank(VAULT);
-        uint256 usdcOut = tr.drawForVault(50e18);
-        assertEq(usdcOut, 50e18);
-        uint256 cdtOut = tr.retireForVault(50e18);
-        assertEq(cdtOut, 50e18);
-        assertEq(registry.redemptionExposure(VAULT), 0);
+        assertEq(tr.drawForVault(50e18), 50e18);
+        assertEq(tr.retireForVault(50e18), 50e18);
         vm.stopPrank();
+        assertEq(tr.cumulativePairedSwappedIn(), 99e18);
+        assertEq(registry.redemptionExposure(VAULT), 0);
+    }
+
+    /// @dev Two-sided (N10). Attacker = a seller who wants lender USDC: the
+    ///      pocket may never pay out more than public buys brought in. Attacker
+    ///      = a griefer who wants sellers stuck: what buys brought in beyond the
+    ///      peg borrows must stay payable, whatever the order of calls.
+    function testFuzz_PocketEqualsNetPublicInflow(uint8[24] memory ops, uint64[24] memory amounts) public {
+        _depositPairedLP(LP, 500e18);
+        uint256 pocket;
+        uint256 pegOut;
+        for (uint256 i; i < ops.length; ++i) {
+            uint256 amount = bound(amounts[i], 1e12, 100e18);
+            uint256 op = ops[i] % 4;
+            if (op == 0) {
+                uint256 net = amount - (amount * BASE_FEE) / 1e18;
+                uint256 settled = net < pegOut ? net : pegOut;
+                if (pocket + net - settled > 500e18) continue;
+                _publicBuy(amount);
+                pegOut -= settled;
+                pocket += net - settled;
+            } else if (op == 1) {
+                uint256 out = amount - (amount * BASE_FEE) / 1e18;
+                if (out > pocket) {
+                    vm.prank(VAULT2);
+                    vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsPublicPocket.selector, out, pocket));
+                    tr.transmute(true, amount, VAULT2);
+                    continue;
+                }
+                assertEq(_publicSell(amount), out);
+                pocket -= out;
+            } else if (op == 2) {
+                _pegBorrow(amount);
+                pegOut += amount;
+            } else {
+                vm.prank(VAULT);
+                tr.drawForVault(amount);
+            }
+            assertEq(tr.cumulativePairedSwappedIn(), pocket);
+            assertEq(tr.pegPairedOut(), pegOut);
+            assertGe(paired.balanceOf(address(tr)), pocket, "the pocket is always backed");
+        }
     }
 }
 

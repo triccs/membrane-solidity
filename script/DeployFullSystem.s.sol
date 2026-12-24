@@ -597,7 +597,7 @@ contract DeployFullSystem is Script {
             revenue_distributor: address(s.revdist),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
-            usage_fee: 3e15, // 30 bp public USDC→CDT base fee
+            usage_fee: 5e14, // flat 5 bp on public swaps, both directions (T27)
             affiliate_fee: 1e16,
             send_swap_fee: false,
             revenue_distributor_fee_percentage: 1e17,

@@ -1923,3 +1923,13 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   sink is attached with `setSink` (once, by the Cdp owner, before the renounce). Where recovered
   tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
   → Source: SPEC_MAP `Q94.port.protocol_treasury`.
+
+## Q294 public CDT→USDC lane (PORT-ONLY; board Q294; owner rulings T22, T27, T30 of 2026-10-10)
+
+- **Anyone can swap CDT for USDC in the Transmuter.** Looks like the Rust restriction
+  (`contract.rs:958-964`, CDP or self only) was lost. Intentional (T22). The lane pays out only the USDC
+  that public buyers brought in, so it cannot take lender deposits.
+  → Source: SPEC_MAP `TR.port.public_cdt_exit`.
+- **`cumulativePairedSwappedIn` goes down.** Looks like a broken monotone counter. Intentional: it is the
+  net pocket now. The name is kept for ABI compatibility. A public buy settles `pegPairedOut` first, so
+  a peg borrower that buys CDT to repay does not move lender USDC into the pocket.

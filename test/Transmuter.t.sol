@@ -1484,17 +1484,18 @@ contract TransmuterTest is Test {
         assertEq(tr.pendingPairedRevenue(), 1e18);
     }
 
-    /// @notice CDT→paired direction is restricted to CDP or self.
-    function test_transmute_cdtToPairedRestrictedToCdp() public {
+    /// @notice CDT→paired is open to everyone, but only for USDC that public
+    ///         buyers brought in (T22). Lender USDC is out of reach.
+    function test_transmute_publicSellCannotTakeLenderPaired() public {
         _seedPaired(1000e18);
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsPublicPocket.selector, 99e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }
 
-    /// @notice CDP-as-caller bypasses CDT-to-paired restriction.
+    /// @notice CDP-as-caller (peg borrow) is not a public seller.
     function test_transmute_cdpCdtToPairedAllowed() public {
         _seedPaired(1000e18);
         // Give CDP CDT and approve.
@@ -2330,8 +2331,8 @@ contract TransmuterTest is Test {
         cdt.mint(ALICE, 100e18); // top-up
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        // ALICE is a venue but not CDP/self — cdtIn still requires CDP-or-self.
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        // A venue is a public seller too: bounded by the pocket, which is empty.
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsPublicPocket.selector, 100e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }

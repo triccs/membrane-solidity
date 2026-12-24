@@ -658,10 +658,23 @@ contract Transmuter is
     /// @notice All-time monotonically-increasing paired-asset deposited as LP.
     uint256 public cumulativePairedDeposited;
 
-    /// @notice All-time monotonically-increasing USDC swapped in (paired went out).
-    ///         Enforced: cumulativePairedSwappedIn ≤ cumulativePairedDeposited
-    ///         before each USDC→CDT transmute.
+    /// @notice Net USDC that public swaps brought in and that is still here for
+    ///         public sellers (the "pocket", rulings T22 and T30). A public buy
+    ///         adds to it, a public sell takes from it. In native paired units.
+    ///         Bounds: a public sell never exceeds it, so sellers can only take
+    ///         out what buyers brought in. A public buy never lifts it above
+    ///         `cumulativePairedDeposited`, which bounds lender USDC exposure.
+    /// @dev The name is kept for ABI compatibility. Before Q294 it was a
+    ///      lifetime counter: every borrower who bought CDT to repay used up
+    ///      buy capacity for ever.
     uint256 public cumulativePairedSwappedIn;
+    /// @notice USDC that peg borrows took out and that public buys have not
+    ///         brought back yet, in native paired units. A public buy settles
+    ///         this first and fills the pocket with the rest.
+    /// @dev Without it a peg borrower that buys CDT to repay would move lender
+    ///      USDC into the pocket, out of reach of carry draws and peg borrows,
+    ///      a little more on each loan.
+    uint256 public pegPairedOut;
 
     // =================================================================
     // Per-vault draw/retire budget (W4 — ITransmuterDrawTracker, HP-23)
@@ -807,7 +820,10 @@ contract Transmuter is
     error ExitPayoutShortfall(uint256 stake, uint256 available);
     error ExitPayoutNotRepresentable(uint256 stake, uint256 cdtAvailable, uint256 pairedScale);
     error RepayExceedsFreeCdt(uint256 requested, uint256 free);
-    error CdtToPairedRestricted();
+    /// @dev A public CDT→USDC sell larger than the pocket.
+    error ExceedsPublicPocket(uint256 requested, uint256 available);
+    /// @dev A carry draw or peg borrow that would take pocket USDC (T30).
+    error PocketReserved(uint256 requested, uint256 available);
     error UsageFeeBlocks();
     error UsageFeeZero();
     error AffiliateLimit();
@@ -2014,8 +2030,10 @@ contract Transmuter is
 
     /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Applies
     ///         `config.usage_fee` to non-allowlisted callers. Allowlisted
-    ///         callers (governance-set + CDP) pay no fee. CDT→paired_asset
-    ///         direction is restricted to the contract itself or the CDP.
+    ///         callers (governance-set + CDP) pay no fee. Both directions are
+    ///         open to everyone (owner rulings T22 and T27, 2026-10-10): the
+    ///         same flat fee each way. A public CDT→paired sell is bounded by
+    ///         the USDC that public buys brought in.
     /// @dev    Rust source: `contract.rs:937-1094` `execute_transmute`.
     ///         Volume window + transmute history append per Rust:1026-1043.
     ///         Fee distribution branch on `send_swap_fee`:
@@ -2037,26 +2055,19 @@ contract Transmuter is
         stressCheckpointed
         returns (uint256 received, uint256 fee)
     {
-        // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
-        // curve + the STEP-2b monotone floor + accumulator increment ON.
-        return _transmuteCore(cdtIn, amount, recipient, true, false, true);
+        // Public path: flat fee, the STEP-2b buy bound and the STEP-4 pocket.
+        return _transmuteCore(cdtIn, amount, recipient, false, true);
     }
 
     /// @notice Shared swap engine behind the public `transmute` and the W4
     ///         vault draw/retire entrypoints. Flags select the caller policy:
-    /// @param  gated       apply the STEP-1 CDT→paired restriction
-    ///                     (self/CDP only). OFF for `drawForVault` — the
-    ///                     registry check has already authorized the vault
-    ///                     (HP-12: vaults reach CDT→USDC ONLY via drawForVault).
     /// @param  feeExempt   force zero fee (vault draw/retire; matches the CDP
     ///                     fee-exemption on the existing self/CDP path).
-    /// @param  publicPath  true ⇒ this is the end-user swap: apply the HP-13
-    ///                     utilization-curve fee on !cdtIn, enforce the STEP-2b
-    ///                     monotone LP floor, and increment the accumulator.
-    ///                     false ⇒ vault-internal flow: the retire path is
-    ///                     EXEMPT from both the floor and the accumulator
-    ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
-    function _transmuteCore(bool cdtIn, uint256 amount, address recipient, bool gated, bool feeExempt, bool publicPath)
+    /// @param  publicPath  true ⇒ the end-user swap: enforce the STEP-2b buy
+    ///                     bound and the STEP-4 pocket bound, and move the
+    ///                     pocket. false ⇒ vault-internal flow (HP-23 — its
+    ///                     budget is enforced by `retiredOf ≤ drawnOf`).
+    function _transmuteCore(bool cdtIn, uint256 amount, address recipient, bool feeExempt, bool publicPath)
         internal
         returns (uint256 received, uint256 fee)
     {
@@ -2065,29 +2076,24 @@ contract Transmuter is
 
         address rcpt = recipient == address(0) ? msg.sender : recipient;
 
-        // [STEP 1: gate the CDT→paired direction to contract-self or CDP
-        //          (Rust:958-964). The CDP redeems bad CDT for paired_asset.
-        //          End-users go paired→CDT.]
-        if (cdtIn && gated) {
-            if (msg.sender != address(this) && msg.sender != config.cdp_contract) {
-                revert CdtToPairedRestricted();
-            }
-        }
+        // [STEP 1: classify the caller. The CDP (peg borrows) and the contract
+        //          itself use the public entrypoint but are not public sellers.
+        //          Rust restricted CDT→paired to those two (Rust:958-964). The
+        //          owner opened it on 2026-10-10 (T22). PORT-ONLY divergence.]
+        bool internalCaller = msg.sender == address(this) || msg.sender == config.cdp_contract;
+        bool publicSell = cdtIn && publicPath && !internalCaller;
         // [/STEP 1]
 
         // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
         //          contract itself, and fee-exempt vault flows bypass the fee.
-        //          For the public USDC→CDT path the flat `usage_fee` is
-        //          REPLACED by the HP-13 utilization curve (=usage_fee at u=0,
-        //          so existing flat-fee behaviour is preserved when no USDC LP
-        //          has been swapped in). usage_fee==0 or ≥1.0 are both
-        //          error-cases for non-exempt callers (Rust's strict policy).]
+        //          The fee is flat and equal in both directions (T27). A fee of
+        //          0 or ≥1.0 is an error for non-exempt callers (Rust's policy).]
         bool exempt =
-            feeExempt || swapAllowlist[msg.sender] || msg.sender == config.cdp_contract || msg.sender == address(this);
+            feeExempt || swapAllowlist[msg.sender] || internalCaller;
 
         uint256 effectiveOffered = amount;
         if (!exempt) {
-            uint256 uf = (!cdtIn && publicPath) ? _currentUtilizationFeeWad() : config.usage_fee;
+            uint256 uf = config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
             fee = Math.mulDiv(amount, uf, MembraneConstants.DECIMAL_FRACTIONAL);
@@ -2095,18 +2101,18 @@ contract Transmuter is
         }
         // [/STEP 2]
 
-        // [STEP 2b: anti-depeg floor check (public path only).
-        //           For USDC→CDT swaps (paired asset coming IN, CDT going OUT):
-        //           cumulative USDC swapped in cannot exceed cumulative USDC deposited as LP.
-        //           This prevents the swap pool from issuing CDT beyond its LP-backed capacity.
-        //           Checked BEFORE the pull (CEI) so a revert does not strand funds.
-        //           Only enforced if any USDC has been deposited as LP (cumulativePairedDeposited > 0).
+        // [STEP 2b: buy bound (public path only). The USDC that public buys
+        //           bring in beyond what peg borrows took out may not exceed the
+        //           USDC that lenders deposited. It bounds how far a USDC depeg
+        //           can turn lender CDT into USDC. Checked BEFORE the pull (CEI).
         //           Vault retirement (publicPath == false) is EXEMPT (HP-23):
         //           its budget is bounded by `retiredOf ≤ drawnOf` instead.]
         if (!cdtIn && publicPath && cumulativePairedDeposited > 0) {
-            // effectiveOffered = amount - fee = USDC entering the transmuter
-            if (cumulativePairedSwappedIn + effectiveOffered > cumulativePairedDeposited) {
-                revert ExceedsUsdcLpFloor(cumulativePairedSwappedIn + effectiveOffered, cumulativePairedDeposited);
+            uint256 pegOut = pegPairedOut;
+            uint256 pocketAfter =
+                cumulativePairedSwappedIn + (effectiveOffered > pegOut ? effectiveOffered - pegOut : 0);
+            if (pocketAfter > cumulativePairedDeposited) {
+                revert ExceedsUsdcLpFloor(pocketAfter, cumulativePairedDeposited);
             }
         }
         // [/STEP 2b]
@@ -2155,6 +2161,14 @@ contract Transmuter is
             // adding the netting.
             uint256 pairedBal = _freePairedBalance();
             if (pairedBal < received) revert InsufficientPairedBalance();
+            uint256 pocket = cumulativePairedSwappedIn;
+            if (publicSell) {
+                if (received > pocket) revert ExceedsPublicPocket(received, pocket);
+            } else {
+                // T30: carry draws and peg borrows may not take pocket USDC.
+                uint256 open = pairedBal > pocket ? pairedBal - pocket : 0;
+                if (received > open) revert PocketReserved(received, open);
+            }
         } else {
             // Offer paired, receive CDT. We must have CDT balance.
             uint256 cdtBal = cdt.balanceOf(address(this));
@@ -2228,11 +2242,18 @@ contract Transmuter is
         }
         // [/STEP 8]
 
-        // Commit anti-depeg accumulator and notify CapController. Only the
-        // public path consumes recall budget; vault retirement (HP-23) is
-        // exempt from the accumulator (see STEP 2b).
-        if (!cdtIn && publicPath) {
-            cumulativePairedSwappedIn += effectiveOffered; // USDC actually entering (paired - fee)
+        // Move the pocket (public path only) and notify CapController.
+        if (publicPath) {
+            if (publicSell) {
+                cumulativePairedSwappedIn -= received; // bounded in STEP 4
+            } else if (cdtIn) {
+                pegPairedOut += received; // peg borrow
+            } else {
+                uint256 pegOut = pegPairedOut;
+                uint256 settled = effectiveOffered < pegOut ? effectiveOffered : pegOut;
+                if (settled != 0) pegPairedOut = pegOut - settled;
+                cumulativePairedSwappedIn += effectiveOffered - settled;
+            }
         }
         if (address(capController) != address(0)) {
             // Best-effort: a broken CapController must not block swaps.
@@ -2491,9 +2512,9 @@ contract Transmuter is
         // draw receives its B=1 bootstrap rate. Any later failure rolls this
         // checkpoint back with the surrounding transaction.
         _requireListedVault(true, postDrawExposure);
-        // cdtIn=true swap: vault transfers CDT in, receives USDC. gated=false
-        // (registry-authorized), feeExempt=true, publicPath=false.
-        (usdcOut,) = _transmuteCore(true, cdtIn, msg.sender, false, true, false);
+        // cdtIn=true swap: vault transfers CDT in, receives USDC. 
+        // Registry-authorized, feeExempt=true, publicPath=false.
+        (usdcOut,) = _transmuteCore(true, cdtIn, msg.sender, true, false);
         drawnOf[msg.sender] = drawnAfter;
         emit VaultDrawn(msg.sender, canonicalDrawn, usdcOut, drawnAfter);
     }
@@ -2515,7 +2536,7 @@ contract Transmuter is
         uint256 closed = retiredOf[vault] + redeemedOf[vault];
         uint256 postDrawExposure = drawnAfter - closed;
         _requireListedVaultFor(vault, true, postDrawExposure);
-        (pairedOut,) = _transmuteCore(true, cdtIn, vault, false, true, false);
+        (pairedOut,) = _transmuteCore(true, cdtIn, vault, true, false);
         drawnOf[vault] = drawnAfter;
         emit VaultDrawn(vault, canonicalDrawn, pairedOut, drawnAfter);
     }
@@ -2540,7 +2561,7 @@ contract Transmuter is
         }
         // !cdtIn swap: vault transfers USDC in, receives CDT. feeExempt=true,
         // publicPath=false ⇒ no floor, no accumulator increment.
-        (cdtOut,) = _transmuteCore(false, usdcIn, msg.sender, false, true, false);
+        (cdtOut,) = _transmuteCore(false, usdcIn, msg.sender, true, false);
         retiredOf[msg.sender] = retiredAfter;
         // Per-call invariant (HP-23): a vault never retires more than it drew.
         if (retiredOf[msg.sender] > drawnOf[msg.sender] - redeemedOf[msg.sender]) {
@@ -2562,7 +2583,7 @@ contract Transmuter is
         if (!ICuratorVaultFactoryMin(primaryFactory).isFactoryVault(msg.sender)) {
             revert NotPrimaryCuratorVault(msg.sender);
         }
-        (cdtOut,) = _transmuteCore(false, pairedIn, msg.sender, false, true, false);
+        (cdtOut,) = _transmuteCore(false, pairedIn, msg.sender, true, false);
     }
 
     /// @notice Redeem up to `vtAmount` of the caller's internal tranche shares
@@ -2741,26 +2762,20 @@ contract Transmuter is
         return _currentUtilizationFeeWad();
     }
 
-    /// @notice HP-13 congestion curve. Utilization `u = swappedIn / deposited`
-    ///         (WAD, ∈ [0,1] by the STEP-2b floor). Fee scales convexly:
-    ///         `fee = baseFee + (MAX_USAGE_FEE − baseFee)·u²`, computed with
-    ///         floor `mulDiv` (u² = u·u/1e18). Monotone in u, equals
-    ///         `baseFee` at u=0 (reduces to the flat fee, preserving legacy
-    ///         behaviour and existing fixtures) and `MAX_USAGE_FEE` at u=1;
-    ///         never exceeds the cap. Curve params are code constants
-    ///         (`config.usage_fee` as the floor, `MAX_USAGE_FEE` as the
-    ///         ceiling). Cites HP-13 / CAPITAL_LOSS_SURFACE HP-A5.
+    /// @notice The public swap fee. Flat and equal in both directions (T27).
+    ///         The HP-13 curve and its 5 % ceiling are retired. The name stays
+    ///         for ABI compatibility.
     function _currentUtilizationFeeWad() internal view returns (uint256) {
-        uint256 baseFee = config.usage_fee;
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 deposited = cumulativePairedDeposited;
-        if (deposited == 0) return baseFee; // u = 0
-        uint256 wad = MembraneConstants.DECIMAL_FRACTIONAL;
-        uint256 u = MembraneMath.mulRatio(cumulativePairedSwappedIn, wad, deposited);
-        if (u > wad) u = wad; // defensive clamp (floor guarantees u ≤ 1e18)
-        uint256 uSq = MembraneMath.mulRatio(u, u, wad); // u²/1e18, WAD
-        if (maxFee <= baseFee) return baseFee; // usage_fee is capped at MAX_USAGE_FEE
-        return baseFee + MembraneMath.mulRatio(maxFee - baseFee, uSq, wad);
+        return config.usage_fee;
+    }
+
+    /// @notice USDC a public seller of CDT can take out now, before the fee is
+    ///         taken from the CDT it offers. Native paired units.
+    function publicExitCapacity() external view returns (uint256) {
+        if (address(pairedAsset) == address(0)) return 0;
+        uint256 free = _freePairedBalance();
+        uint256 pocket = cumulativePairedSwappedIn;
+        return free < pocket ? free : pocket;
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.
