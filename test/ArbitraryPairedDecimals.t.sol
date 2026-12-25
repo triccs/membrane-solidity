@@ -157,10 +157,10 @@ contract DecimalVaultEngine {
 
     function serve(CuratorVault vault, uint256 requestedNative, uint256 allocatedCdt, address receiver)
         external
-        returns (uint256)
+        returns (uint256 served)
     {
         cdt.approve(address(vault), allocatedCdt);
-        return vault.serveRedemption(requestedNative, allocatedCdt, receiver);
+        (served,) = vault.serveRedemption(requestedNative, allocatedCdt, receiver);
     }
 }
 

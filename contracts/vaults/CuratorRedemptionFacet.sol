@@ -121,13 +121,13 @@ contract CuratorRedemptionFacet {
         returns (uint256 gathered)
     {
         address[] memory queue = venues;
-        gathered = _drainForRedemption(queue, need, asset_, managedBasis);
+        (gathered,) = _drainForRedemption(queue, need, asset_, managedBasis);
     }
 
     function serveRedemption(uint256 requested, uint256 cdtIn, address settlementReceiver)
         external
         delegated
-        returns (uint256 served)
+        returns (uint256 served, uint256 missed)
     {
         ICuratorRedemptionVaultState vault = ICuratorRedemptionVaultState(address(this));
         address engine = msg.sender;
@@ -135,6 +135,9 @@ contract CuratorRedemptionFacet {
         uint8 servedDecimals = _servedAssetDecimals(engine, servedAsset);
         address asset_ = vault.asset();
         uint256 gathered;
+        // Dollars this call reached and could not deliver. Money in venues that
+        // the call had no gas to reach is not a miss: the curator did not fail.
+        uint256 unreached;
 
         if (asset_ == servedAsset) {
             uint256 idle = vault.idleLedger();
@@ -148,7 +151,7 @@ contract CuratorRedemptionFacet {
                     pairedDecimals,
                     Math.Rounding.Floor
                 );
-                gathered = _drainForRedemption(venues, requested - idle, asset_, managedBasis);
+                (gathered, unreached) = _drainForRedemption(venues, requested - idle, asset_, managedBasis);
                 idle += gathered;
             }
             served = requested < idle ? requested : idle;
@@ -162,6 +165,8 @@ contract CuratorRedemptionFacet {
             servedDecimals,
             Math.Rounding.Floor
         );
+        missed = requested - served;
+        missed = missed > unreached ? missed - unreached : 0;
         uint256 maxAllocated = DecimalNormalizer.toCanonical(requested, servedDecimals, Math.Rounding.Floor);
         if (cdtIn > maxAllocated) cdtIn = maxAllocated;
         uint256 exactServedCdt = DecimalNormalizer.toCanonical(served, servedDecimals, Math.Rounding.Floor);
@@ -172,17 +177,18 @@ contract CuratorRedemptionFacet {
 
     function _drainForRedemption(address[] memory venues, uint256 need, address asset_, uint256 managedBasis)
         private
-        returns (uint256 gathered)
+        returns (uint256 gathered, uint256 unreached)
     {
         S.Layout storage s = S.layout();
         DrainState memory d = DrainState({need: need, gathered: 0, factCount: 0, start: 0, len: venues.length});
-        if (d.len == 0) return 0;
+        if (d.len == 0) return (0, 0);
         address ledger = s.carryLedger;
         bool deferJournal = ledger != address(0);
         uint256 batchCapacity = d.len < 8 ? d.len : 8;
         ICuratorCarryLedger.WithdrawalFact[] memory facts = new ICuratorCarryLedger.WithdrawalFact[](batchCapacity);
         d.start = s.redemptionChildCursor % d.len;
-        for (uint256 inspected; inspected < d.len && d.need != 0 && d.factCount < batchCapacity; ++inspected) {
+        uint256 inspected;
+        for (; inspected < d.len && d.need != 0 && d.factCount < batchCapacity; ++inspected) {
             uint256 index = d.start + inspected;
             if (index >= d.len) index -= d.len;
             address venue = venues[index];
@@ -237,6 +243,19 @@ contract CuratorRedemptionFacet {
             }
             if (got >= d.need) d.need = 0;
             else d.need -= got;
+        }
+        // Stopped for gas or batch size with money still owed: what the venues
+        // not reached hold is not counted as missed. Principal is the measure,
+        // so it costs one storage read for each venue and no external call.
+        if (d.need != 0) {
+            for (; inspected < d.len && unreached < d.need; ++inspected) {
+                uint256 index = d.start + inspected;
+                if (index >= d.len) index -= d.len;
+                // A venue in its failure delay is known to be stuck.
+                if (block.timestamp >= s.venueRedemptionRetryAt[venues[index]]) {
+                    unreached += s.venuePrincipal[venues[index]];
+                }
+            }
         }
         if (d.factCount != 0) _commitFacts(s, ledger, facts, d.factCount, managedBasis);
         gathered = d.gathered;

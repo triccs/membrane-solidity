@@ -984,7 +984,7 @@ contract CarryRedemptionHealthyGasHarnessTest is CarryRedemptionGasHarnessBase {
         _coolRedemption(vault, dvs, venues);
         vm.prank(address(engine));
         uint256 beforeGas = gasleft();
-        uint256 served = vault.serveRedemption(5 * PER_CHILD, 5 * PER_CHILD, LENDER);
+        (uint256 served,) = vault.serveRedemption(5 * PER_CHILD, 5 * PER_CHILD, LENDER);
         uint256 gasUsed = beforeGas - gasleft();
         CuratorCarryLedger ledger = CuratorCarryLedger(cvFactory.carryLedgerOf(address(vault)));
         emit log_named_uint("gain-bearing five-fact redemption gas", gasUsed);

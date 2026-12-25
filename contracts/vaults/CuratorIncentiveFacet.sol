@@ -416,8 +416,8 @@ contract CuratorIncentiveFacet {
         return abi.decode(ret, (uint256));
     }
 
-    function serveRedemption(uint256, uint256, address) external delegated returns (uint256 served) {
-        served = abi.decode(_forwardRedemption(msg.data), (uint256));
+    function serveRedemption(uint256, uint256, address) external delegated returns (uint256 served, uint256 missed) {
+        (served, missed) = abi.decode(_forwardRedemption(msg.data), (uint256, uint256));
     }
 
     function rebalanceBuffer() external delegated {

@@ -93,7 +93,7 @@ contract ShareRedemptionRegistryMock {
         owedPhi[candidate] = amount;
     }
 
-    function recordPhiBreach(address) external pure returns (bool tripped, uint256 paid, uint256 charge) {
+    function recordPhiBreach(address, uint256) external pure returns (bool tripped, uint256 paid, uint256 charge) {
         return (false, 0, 0);
     }
 
@@ -231,11 +231,15 @@ contract ShareRedemptionVaultMock {
         transmuter.retireForVault(amount);
     }
 
-    function serveRedemption(uint256 requested, uint256 cdtIn, address recipient) external returns (uint256 served) {
+    function serveRedemption(uint256 requested, uint256 cdtIn, address recipient)
+        external
+        returns (uint256 served, uint256 missed)
+    {
         served = requested;
         if (served > serveCap) served = serveCap;
         uint256 liquid = usdc.balanceOf(address(this));
         if (served > liquid) served = liquid;
+        missed = requested - served;
         uint256 scale = 10 ** (18 - IERC20Metadata(address(usdc)).decimals());
         require(cdtIn == requested * scale, "not normalized par");
         if (extraCdtDonationToEngine != 0) cdt.transfer(msg.sender, extraCdtDonationToEngine);

@@ -72,6 +72,7 @@ contract MockRedemptionVault {
     uint256 public liquidity; // reported instant liquidity
     uint256 public serveCap; // actual servable this call (defaults to liquidity)
     bool public capSet;
+    uint256 public unreached;
     uint256 public owedProtocol;
 
     constructor(address cdt_, address usdc_) {
@@ -89,6 +90,10 @@ contract MockRedemptionVault {
         capSet = true;
     }
 
+    function setUnreached(uint256 amount) external {
+        unreached = amount;
+    }
+
     function setOwedProtocol(uint256 owed) external {
         owedProtocol = owed;
     }
@@ -97,9 +102,15 @@ contract MockRedemptionVault {
         return liquidity;
     }
 
-    function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender) external returns (uint256 served) {
+    function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender)
+        external
+        returns (uint256 served, uint256 missed)
+    {
         uint256 servable = capSet ? serveCap : liquidity;
         served = usdcRequested < servable ? usdcRequested : servable;
+        missed = usdcRequested - served;
+        // Venues the call had no gas to reach are not a miss.
+        missed = missed > unreached ? missed - unreached : 0;
         // G2: pull ONLY the CDT matching what we serve (1:1), never the full cdtIn.
         if (cdtIn > usdcRequested) cdtIn = usdcRequested;
         uint256 requestedFee = usdcRequested - cdtIn;
@@ -131,7 +142,7 @@ contract MockOtherAssetVault {
         return 1_000_000e18;
     }
 
-    function serveRedemption(uint256, uint256, address) external pure returns (uint256) {
+    function serveRedemption(uint256, uint256, address) external pure returns (uint256, uint256) {
         revert("should not be called");
     }
 }
@@ -147,8 +158,12 @@ contract MockMalformedOwedVault {
         liquidity = liquidity_;
     }
 
-    function serveRedemption(uint256 requested, uint256 cdtIn, address lender) external returns (uint256 served) {
+    function serveRedemption(uint256 requested, uint256 cdtIn, address lender)
+        external
+        returns (uint256 served, uint256 missed)
+    {
         served = requested < liquidity ? requested : liquidity;
+        missed = requested - served;
         if (cdtIn > 0) cdt.transferFrom(msg.sender, address(this), cdtIn);
         usdc.transfer(lender, served);
         liquidity -= served;
@@ -192,9 +207,10 @@ contract MockScaledRedemptionVault {
 
     function serveRedemption(uint256 nativeRequested, uint256, address settlementReceiver)
         external
-        returns (uint256 served)
+        returns (uint256 served, uint256 missed)
     {
         served = nativeRequested < nativeCap ? nativeRequested : nativeCap;
+        missed = nativeRequested - served;
         if (served != 0) {
             cdt.transferFrom(msg.sender, address(this), served * scale);
             paired.transfer(settlementReceiver, served);
@@ -212,6 +228,7 @@ contract MockRedRegistry {
     mapping(address => bool) internal _notExposed; // default: exposed
     mapping(address => uint256) public realizedRate;
     mapping(address => uint256) public phiBreachCalls;
+    mapping(address => uint256) public phiMissed;
     mapping(address => uint256) public phiTrips;
     mapping(address => uint256) public phiReindexTarget;
     mapping(address => uint256) public checkpointReindexTarget;
@@ -327,8 +344,9 @@ contract MockRedRegistry {
         return NO;
     }
 
-    function recordPhiBreach(address vault) external returns (bool, uint256, uint256) {
+    function recordPhiBreach(address vault, uint256 missedNative) external returns (bool, uint256, uint256) {
         ++phiBreachCalls[vault];
+        phiMissed[vault] = missedNative;
         uint256 target = phiReindexTarget[vault];
         if (target == 0) return (false, 0, 0);
 
@@ -486,6 +504,25 @@ contract RedemptionEngineTest is Test {
 
         assertEq(served, actual);
         assertEq(registry.phiBreachCalls(address(vault)), actual < requested ? 1 : 0);
+    }
+
+    /// @dev The charge input is what the vault reached and did not deliver.
+    ///      Attacker = the curator: it cannot report more than it holds back,
+    ///      and the engine never passes more than the real shortfall.
+    function testFuzz_MissedDollarsLeaveOutUnreachedVenues(uint96 want, uint96 have, uint96 unreachedSeed) public {
+        uint256 requested = bound(uint256(want), 1, 1_000_000e18);
+        uint256 actual = bound(uint256(have), 0, requested);
+        uint256 unreached = bound(uint256(unreachedSeed), 0, requested);
+        MockRedemptionVault vault = _mkVault(requested);
+        vault.setServeCap(actual);
+        vault.setUnreached(unreached);
+        _bucket(1, address(vault), requested);
+        _redeem(requested, 0, 1);
+        uint256 shortfall = requested - actual;
+        uint256 expected = shortfall > unreached ? shortfall - unreached : 0;
+        assertEq(registry.phiMissed(address(vault)), expected);
+        assertEq(registry.phiBreachCalls(address(vault)), expected == 0 ? 0 : 1);
+        assertEq(engine.lastShortfallAt(), shortfall == 0 ? 0 : block.timestamp, "stress still sees every shortfall");
     }
 
     function test_PhiReindexPreservesSwapPopCursorReplacement() public {

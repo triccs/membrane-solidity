@@ -280,7 +280,7 @@ contract CuratorPhiIntegrationTest is Test {
         uint256 bridgeBefore = lowEscrow.bridgeAvailable();
 
         vm.prank(address(redemptionEngine));
-        (bool tripped, uint256 paid, uint256 charge) = registry.recordPhiBreach(address(lowVault));
+        (bool tripped, uint256 paid, uint256 charge) = registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertTrue(tripped, "authenticated under-service incident trips phi");
         assertEq(paid, EXACT_PHI_NATIVE, "ordinary paired bond pays full phi");
@@ -307,7 +307,7 @@ contract CuratorPhiIntegrationTest is Test {
         uint256 incidentAt = uint256(checkpointBefore) + 1 days;
         vm.warp(incidentAt);
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertEq(registry.declaredRate(address(lowVault)), avoidance, "phi consequence is immediate");
         (pending, validAt) = registry.pendingRate(address(lowVault));
@@ -337,7 +337,7 @@ contract CuratorPhiIntegrationTest is Test {
         uint256 incidentAt = uint256(checkpointBefore) + 1 days;
         vm.warp(incidentAt);
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertEq(registry.declaredRate(address(lowVault)), avoidance, "phi raises only to the incident snapshot");
         (uint256 pending, uint64 validAt) = registry.pendingRate(address(lowVault));
@@ -540,6 +540,20 @@ contract CuratorPhiIntegrationTest is Test {
         assertEq(registry.declaredRate(address(lowVault)), incidentRate, "incident snaps obligation");
     }
 
+    /// @dev Attacker = a lender that asks for one unit while the venue is empty.
+    ///      Through the real route it costs the vault one unit, not a full phi.
+    function test_OneUnitAskThroughRealRouteCostsOneUnit() public {
+        lowVenue.lend(LOW_AUM / PAIRED_SCALE);
+        uint256 bonded = lowEscrow.totalBonded();
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, PAIRED_SCALE, LENDER, 0, 1);
+        assertEq(bonded - lowEscrow.totalBonded(), 1);
+        assertEq(transmuter.unallocatedPairedRevenue(), 1, "lenders receive it");
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, REDEEM_CANONICAL, LENDER, 0, 1);
+        assertEq(transmuter.unallocatedPairedRevenue(), EXACT_PHI_NATIVE, "the real miss pays the rest");
+    }
+
     function test_ZeroServiceThroughRealRouteTripsPhiAndRoutesExactFundedCharge() public {
         lowVenue.lend(LOW_AUM / PAIRED_SCALE);
         assertEq(lowVenue.maxWithdraw(address(lowVault)), 0, "fixture has zero instant liquidity");
@@ -576,7 +590,7 @@ contract CuratorPhiIntegrationTest is Test {
 
         uint256 avoidance = registry.avoidanceRate();
         vm.prank(address(redemptionEngine));
-        (bool tripped, uint256 actualPaid, uint256 charge) = registry.recordPhiBreach(address(lowVault));
+        (bool tripped, uint256 actualPaid, uint256 charge) = registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertTrue(tripped);
         assertEq(actualPaid, paid);
@@ -596,7 +610,7 @@ contract CuratorPhiIntegrationTest is Test {
         registry.debitPairedBondForLoss(address(lowVault), keccak256("pre-repayment-loss"), owed, 1);
 
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
         assertEq(registry.owedPhi(address(lowVault)), owed, "recorded incident creates exact liability");
         assertEq(transmuter.unallocatedPairedRevenue(), initiallyPaid, "funded portion already reached reserve");
 
@@ -617,7 +631,7 @@ contract CuratorPhiIntegrationTest is Test {
 
     function test_HigherAvoidanceBandsRatchetAtThreeAndElevenHoursWithoutRechargingOrExtending() public {
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
         uint64 originalDeadline = registry.phiLockUntil(address(lowVault));
         uint256 routedAfterIncident = transmuter.unallocatedPairedRevenue();
 
@@ -626,7 +640,7 @@ contract CuratorPhiIntegrationTest is Test {
         registry.pokeRank(address(anchorVault));
         uint256 threeHourAvoidance = registry.avoidanceRate();
         vm.prank(address(redemptionEngine));
-        (bool tripped, uint256 paid, uint256 charge) = registry.recordPhiBreach(address(lowVault));
+        (bool tripped, uint256 paid, uint256 charge) = registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertTrue(tripped, "higher rounded band updates the active incident");
         assertEq(paid, 0, "ratchet debits no second phi");
@@ -642,7 +656,7 @@ contract CuratorPhiIntegrationTest is Test {
         registry.pokeRank(address(anchorVault));
         uint256 elevenHourAvoidance = registry.avoidanceRate();
         vm.prank(address(redemptionEngine));
-        (tripped, paid, charge) = registry.recordPhiBreach(address(lowVault));
+        (tripped, paid, charge) = registry.recordPhiBreach(address(lowVault), 1e18);
 
         assertTrue(tripped);
         assertEq(paid, 0);
@@ -662,7 +676,7 @@ contract CuratorPhiIntegrationTest is Test {
         registry.debitPairedBondForLoss(address(lowVault), keccak256("twelve-hour-partial-bond"), owed, 1);
 
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
         uint64 deadline = registry.phiLockUntil(address(lowVault));
         uint256 incidentRate = registry.phiRankRate(address(lowVault));
         assertEq(registry.owedPhi(address(lowVault)), owed);
@@ -682,7 +696,7 @@ contract CuratorPhiIntegrationTest is Test {
 
     function test_StickyOptOutSurvivesDeadlineUntilCuratorExplicitlyDisablesItOnRealStack() public {
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
         uint64 deadline = registry.phiLockUntil(address(lowVault));
         uint256 incidentRate = registry.phiRankRate(address(lowVault));
 
@@ -955,7 +969,7 @@ contract CuratorPhiIntegrationTest is Test {
 
     function test_AfterPhiReleaseRedemptionRankFallsBackToOrdinaryRate() public {
         vm.prank(address(redemptionEngine));
-        registry.recordPhiBreach(address(lowVault));
+        registry.recordPhiBreach(address(lowVault), 1e18);
         uint64 releaseAt = registry.phiLockUntil(address(lowVault));
 
         vm.warp(releaseAt);
