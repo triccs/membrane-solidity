@@ -138,9 +138,9 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         _renounce();
         address seeder = address(0x5EED);
         vm.prank(OWNER);
-        cdt.mint(seeder, 200e18);
+        usdc.mint(seeder, 200e18);
         vm.startPrank(seeder);
-        cdt.approve(address(transmuter), 200e18);
+        usdc.approve(address(transmuter), 200e18);
         bytes32[] memory assets = new bytes32[](1);
         bool[] memory juniors = new bool[](1);
         uint256[] memory amounts = new uint256[](1);
@@ -149,11 +149,11 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
 
         assets[0] = newDenom;
         vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, newDenom));
-        transmuter.enterVault(seeder, 100e18, 0, assets, juniors, amounts, bytes32(0));
+        transmuter.enterVault(seeder, 0, 100e18, assets, juniors, amounts, bytes32(0));
         assertFalse(disco.assetBootstrapped(newDenom), "swallowed alias bootstrap left no state");
 
         assets[0] = LABEL;
-        transmuter.enterVault(seeder, 100e18, 0, assets, juniors, amounts, bytes32(0));
+        transmuter.enterVault(seeder, 0, 100e18, assets, juniors, amounts, bytes32(0));
         vm.stopPrank();
         assertEq(transmuter.trancheTotalStaked(LABEL), 100e18, "label tranche deposit landed");
     }

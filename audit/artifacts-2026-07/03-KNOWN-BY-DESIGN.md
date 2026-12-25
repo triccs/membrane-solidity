@@ -53,8 +53,7 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   Solidity-native managed-float mechanism. → Parity audits must NOT flag it as
   missing-Rust drift. Wired LIVE: constructed `DeployFullSystem.s.sol:374`, back-wired
   into Transmuter (`:545`, `require` `:625`), consumed every swap (`Transmuter.sol:1739`)
-  and enforced as a deposit gate (`Transmuter.sol:1211-1223`; `cap==0` = free passage
-  until the 180-day activation). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
+  and enforced as a deposit gate (`Transmuter.sol:1211-1223`; `cap==0` admits no CDT, see Q295 below). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
   the always-0 `elapsed` fail-open.
 
 ## Cdp supply-cap decimals normalization (PORT-ONLY; added 2026-08-14)
@@ -1923,3 +1922,14 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   sink is attached with `setSink` (once, by the Cdp owner, before the renounce). Where recovered
   tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
   → Source: SPEC_MAP `Q94.port.protocol_treasury`.
+
+## Q295 lenders may leave in either token for no fee (PORT-ONLY; board Q26-HOLD2, Q295; owner rulings 2026-10-28 and 2026-12-24)
+
+- **A CDT deposit followed by a USDC exit is a free CDT to USDC swap.** Looks like a way around the swap
+  fee. Accepted: the pool must act like a normal lending pool. The CDT deposit limit bounds it.
+  `lenderCdtNet` (CDT lenders put in less CDT they took out) may not pass
+  `cap x min(lender USDC, CDT supply)`. The cap starts at zero and opens with CDT held outside.
+- **A USDC deposit followed by a CDT exit is a free USDC to CDT swap.** Not bounded by this limit.
+  It avoids a 5 bp fee at par. In a USDC depeg it needs the breaker (T25, T26, T47), which is not built.
+- **CDT deposits revert before the CapController activates**, also for TrancheVault and LqBidderVault.
+  Intentional: no vault is exempt (owner 2026-10-30, board Q26-PICKS).

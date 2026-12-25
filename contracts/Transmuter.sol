@@ -628,6 +628,12 @@ contract Transmuter is
     /// @notice Paired-asset deposited as LP (net: deposits − withdrawals),
     ///         normalized to canonical 18-decimal value units.
     uint256 public pairedSideTotal;
+    /// @notice CDT that lenders deposited less CDT that lenders took out. This
+    ///         is the most USDC that lenders can have pulled by depositing CDT
+    ///         and leaving in USDC (owner, 2026-12-24, board Q295).
+    /// @dev Unlike `cdtSideTotal`, an exit paid in USDC does not lower it. A
+    ///      deposit-and-exit loop therefore cannot reopen the deposit limit.
+    uint256 public lenderCdtNet;
 
     // =================================================================
     // Composition targeting (P-19 port — Rust `cdt_target_ratio` +
@@ -1244,6 +1250,32 @@ contract Transmuter is
         _shrinkSideTotals(loss);
     }
 
+    /// @dev CDT left the pool to a lender (exit) or for a lender (liquidation).
+    ///      A curator recall is not counted: it pays USDC for the lender's CDT.
+    function _lowerLenderCdt(uint256 amount) internal {
+        uint256 net = lenderCdtNet;
+        lenderCdtNet = net > amount ? net - amount : 0;
+    }
+
+    /// @dev The cap and what it applies to: the smaller of lender USDC and the
+    ///      CDT supply. Lender USDC alone can be inflated for one transaction
+    ///      with a flash loan. CDT supply needs new collateralized debt.
+    function _cdtDepositBase(uint256 pairedAfter) internal view returns (uint256 cap, uint256 base) {
+        try capController.getCurrentCap() returns (uint256 c) {
+            cap = c;
+        } catch {}
+        uint256 supply = cdt.totalSupply();
+        base = pairedAfter < supply ? pairedAfter : supply;
+    }
+
+    /// @notice CDT that lenders can still deposit now.
+    function cdtDepositRoom() external view returns (uint256) {
+        if (address(capController) == address(0)) return type(uint256).max;
+        (uint256 cap, uint256 base) = _cdtDepositBase(pairedSideTotal);
+        uint256 limit = Math.mulDiv(cap, base, MembraneConstants.DECIMAL_FRACTIONAL);
+        return limit > lenderCdtNet ? limit - lenderCdtNet : 0;
+    }
+
     /// @notice Reduce the CDT/paired LP-composition tallies proportionally to
     ///         `amount` of stake that just left `totalTrancheStaked` (callers
     ///         decrement it first, so the pre-debit total is `+ amount`).
@@ -1622,27 +1654,19 @@ contract Transmuter is
         }
         // [/STEP 4]
 
-        // [STEP 4b: CDT deposit cap.
-        //          Semantics: CDT deposited as LP <= cap * USDC deposited as LP.
-        //          This is NOT a TVL-fraction check — the denominator is pairedSideTotal (USDC only),
-        //          not total LP TVL (CDT + USDC). Example: cap=10%, USDC=100M → CDT cap=10M.
-        //          The current deposit's fundsPaired is included in pairedAfter so a simultaneous
-        //          CDT+USDC deposit is evaluated against the post-deposit USDC state (more permissive,
-        //          correctly reflecting that the depositor is also adding USDC capacity).
+        // [STEP 4b: CDT deposit limit (owner, 2026-10-28 board Q26-HOLD2 and
+        //          2026-12-24 board Q295). Lenders may leave in either token and
+        //          pay no fee, so a CDT deposit can become free USDC. The limit
+        //          on CDT deposits is therefore the limit on free USDC pulled.
+        //          It starts at zero and opens as CDT held outside the protocol
+        //          ratchets the CapController cap up. Fails CLOSED: a zero cap
+        //          and an unreadable cap both admit no CDT. No vault is exempt
+        //          (owner, 2026-10-30, board Q26-PICKS), only the acquisition path.]
         if (!isAcquisitionPath && fundsCdt > 0 && address(capController) != address(0)) {
-            uint256 cap;
-            try capController.getCurrentCap() returns (uint256 c) {
-                cap = c;
-            } catch {}
-            // cap == 0: controller exists but not yet activated → free passage.
-            if (cap > 0) {
-                uint256 cdtAfter = cdtSideTotal + fundsCdt;
-                uint256 pairedAfter = pairedSideTotal + fundsPairedCanonical;
-                // Require: cdtAfter <= cap * pairedAfter
-                // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
-                if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
-                    revert CapExceeded(cdtAfter, pairedAfter, cap);
-                }
+            (uint256 cap, uint256 base) = _cdtDepositBase(pairedSideTotal + fundsPairedCanonical);
+            uint256 cdtAfter = lenderCdtNet + fundsCdt;
+            if (cdtAfter > Math.mulDiv(cap, base, MembraneConstants.DECIMAL_FRACTIONAL)) {
+                revert CapExceeded(cdtAfter, base, cap);
             }
         }
         // [/STEP 4b]
@@ -1703,6 +1727,7 @@ contract Transmuter is
             // contract's total staked value. The CDT fraction of any redeemed stake =
             // cdtSideTotal / totalTrancheStaked (contract-wide ratio, not deposit-time ratio).
             cdtSideTotal += fundsCdt;
+            lenderCdtNet += fundsCdt;
             pairedSideTotal += fundsPairedCanonical;
             cumulativePairedDeposited += fundsPaired; // anti-depeg accumulator (monotone)
             emit CdtSideTotalsUpdated(cdtSideTotal, pairedSideTotal);
@@ -1924,7 +1949,10 @@ contract Transmuter is
                 uint256 pairedBalNative = address(pairedAsset) == address(0) ? 0 : _freePairedBalance();
                 (uint256 cdtOut, uint256 pairedOutNative) =
                     _selectExitPayout(stake, cdtFree, pairedBalNative, withdrawAs);
-                if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                if (cdtOut > 0) {
+                    if (!isAcquisition) _lowerLenderCdt(cdtOut);
+                    Tokenfactory.send(cdt, rcpt, cdtOut);
+                }
                 if (pairedOutNative > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOutNative);
                 _assertPairedRevenueBacked();
             }
@@ -3053,6 +3081,7 @@ contract Transmuter is
 
         // LP-composition ledger: the drawn leg is CDT, priced like an exit.
         _shrinkSideTotals(drawn);
+        _lowerLenderCdt(drawn);
         {
             uint256 base = userPrincipalBase[user];
             userPrincipalBase[user] = drawn > base ? 0 : base - drawn;

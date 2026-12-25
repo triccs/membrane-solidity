@@ -358,17 +358,25 @@ abstract contract AutonomousCollateralWiringFixture is Test {
     ///         Mirrors RealWiringFixture._seedTranche.
     function _seedJuniorTranche(bytes32 asset, uint256 amount) internal {
         address seeder = address(0x5EED);
-        vm.prank(OWNER);
-        cdt.mint(seeder, amount);
+        // CDT deposits are closed until the CapController opens them (Q295):
+        // the lender deposits USDC and a peg borrow supplies the CDT.
+        vm.startPrank(OWNER);
+        usdc.mint(seeder, amount);
+        cdt.mint(address(cdp), amount);
+        vm.stopPrank();
         vm.startPrank(seeder);
-        cdt.approve(address(transmuter), amount);
+        usdc.approve(address(transmuter), amount);
         bytes32[] memory assets = new bytes32[](1);
         bool[] memory juniors = new bool[](1);
         uint256[] memory amounts = new uint256[](1);
         assets[0] = asset;
         juniors[0] = true;
         amounts[0] = amount;
-        transmuter.enterVault(seeder, amount, 0, assets, juniors, amounts, bytes32(0));
+        transmuter.enterVault(seeder, 0, amount, assets, juniors, amounts, bytes32(0));
+        vm.stopPrank();
+        vm.startPrank(address(cdp));
+        cdt.approve(address(transmuter), amount);
+        transmuter.transmute(true, amount, address(0xB0B0));
         vm.stopPrank();
     }
 

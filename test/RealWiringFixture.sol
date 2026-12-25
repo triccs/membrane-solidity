@@ -398,18 +398,29 @@ abstract contract RealWiringFixture is Test {
     ///         entrypoint so `total_staked` / `vault_token_supply` are live
     ///         (a tranche credit against a zero-supply tranche would be
     ///         indistinguishable from a no-op).
+    /// @dev Gives `who` a claim of `amount` backed by CDT inventory. CDT
+    ///      deposits are closed until the CapController opens them (Q26-HOLD2,
+    ///      Q295), so this uses the production route: the lender deposits USDC
+    ///      and a peg borrow swaps CDT into the pool against that USDC.
     function _seedTranche(address who, bytes32 asset, bool junior, uint256 amount) internal {
-        vm.prank(OWNER);
-        cdt.mint(who, amount);
+        uint256 native = (amount * 10 ** usdc.decimals()) / 1e18;
+        vm.startPrank(OWNER);
+        usdc.mint(who, native);
+        cdt.mint(address(cdp), amount);
+        vm.stopPrank();
         vm.startPrank(who);
-        cdt.approve(address(transmuter), amount);
+        usdc.approve(address(transmuter), native);
         bytes32[] memory assets = new bytes32[](1);
         bool[] memory juniors = new bool[](1);
         uint256[] memory amounts = new uint256[](1);
         assets[0] = asset;
         juniors[0] = junior;
         amounts[0] = amount;
-        transmuter.enterVault(who, amount, 0, assets, juniors, amounts, bytes32(0));
+        transmuter.enterVault(who, 0, native, assets, juniors, amounts, bytes32(0));
+        vm.stopPrank();
+        vm.startPrank(address(cdp));
+        cdt.approve(address(transmuter), amount);
+        transmuter.transmute(true, amount, address(0xB0B0));
         vm.stopPrank();
     }
 

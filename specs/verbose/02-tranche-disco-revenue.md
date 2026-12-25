@@ -839,6 +839,13 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   target or move toward it (`_ensureDepositAlignment`, see the
   `cdtTargetRatio` storage entry in §2.1.1). Applies to acquisition-path
   deposits too (Rust parity).
+- **CDT deposit limit (STEP 4b) [Q26-HOLD2, Q295]:** `lenderCdtNet + fundsCdt ≤
+  cap × min(pairedSideTotal + fundsPaired, CDT totalSupply)`. `lenderCdtNet` is
+  CDT that lenders deposited less CDT that lenders took out (exit or liquidation
+  draw). An exit paid in USDC does not lower it, so an in-and-out loop cannot
+  reopen the limit. The supply term stops a flash loan of USDC from lifting it.
+  A cap of 0 and an unreadable cap admit no CDT. Only the acquisition path is
+  exempt. View: `cdtDepositRoom()`. A curator recall does not lower it.
 - **Failure modes:** `ZeroAmount`, `WindowMalformed`, `InvalidSwapFunds`,
   `InvalidCollateralAsset`, `AffiliateLimit`,
   `DepositMisaligned(newRatio, target, leeway)`, `CapExceeded`.
