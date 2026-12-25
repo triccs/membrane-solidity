@@ -1238,9 +1238,9 @@ contract CuratorVault is ERC4626, ReentrancyGuardTransient, ICuratorVault, ICarr
         override
         onlyRedemptionEngine
         nonReentrant
-        returns (uint256 usdcServed)
+        returns (uint256 usdcServed, uint256 usdcMissed)
     {
-        usdcServed = abi.decode(_delegateIncentives(msg.data), (uint256));
+        (usdcServed, usdcMissed) = abi.decode(_delegateIncentives(msg.data), (uint256, uint256));
     }
 
     /// @dev Redemption-facet state/custody primitive. The public wrapper owns

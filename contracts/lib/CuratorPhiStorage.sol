@@ -26,11 +26,11 @@ library CuratorPhiStorage {
         ///      economic identity of the pending user notice.
         mapping(address vault => uint256 rateWad) pendingDeclaredRate;
         mapping(address vault => uint64 timestamp) pendingDeclaredRateValidAt;
-        /// @dev End of the open miss incident and the largest part missed in it.
-        ///      It also stays open while `owedPhi` is unpaid. A worse miss in it pays only the difference, so a
-        ///      small miss cannot buy immunity for a large one (Q288, Q294).
+        /// @dev End of the open miss incident and the paired amount charged in
+        ///      it. It also stays open while `owedPhi` is unpaid. A larger miss
+        ///      pays only the difference (Q288, Q294, Q295).
         mapping(address vault => uint64 timestamp) missWindowUntil;
-        mapping(address vault => uint256 shareWad) missWindowShare;
+        mapping(address vault => uint256 amount) missWindowCharged;
     }
 
     function layout() internal pure returns (Layout storage state) {

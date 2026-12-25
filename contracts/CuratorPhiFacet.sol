@@ -26,7 +26,6 @@ contract CuratorPhiFacet {
     uint256 private constant APR_ALLOWANCE_DENOMINATOR = 1e18 * 365 days;
     bytes32 private constant PHI_INCIDENT_DOMAIN = keccak256("MEMBRANE_CURATOR_PHI_V1");
     bytes32 private constant MISS_DOMAIN = keccak256("MEMBRANE_CURATOR_MISS_V1");
-    uint256 private constant WAD = 1e18;
     address private immutable SELF = address(this);
 
     error DirectFacetCall();
@@ -49,7 +48,7 @@ contract CuratorPhiFacet {
     event MissCharged(
         address indexed vault,
         bytes32 indexed chargeId,
-        uint256 missedWad,
+        uint256 missedNative,
         uint256 charge,
         uint256 paid,
         uint256 owedPhi,
@@ -149,17 +148,17 @@ contract CuratorPhiFacet {
 
     /// @notice Charge one under-served assignment, then latch the rank if the
     ///         vault was below avoidance.
-    /// @dev Owner ruling 2026-12-23 (board Q288): EVERY missed recall is
-    ///      charged, whatever the vault's rate, scaled by the part it missed.
-    ///      The most is one full bond (`MAX_PHI_WAD` of tracked AUM) for each
-    ///      incident: 12 hours, or until its unpaid part is repaid. The rank override, the forced declaration and the
+    /// @dev Owner rulings 2026-12-23 and 2026-12-24 (board Q288, Q295):
+    ///      EVERY missed recall is charged, whatever the vault's rate. The
+    ///      charge is the dollars missed, at most one full bond
+    ///      (`MAX_PHI_WAD` of tracked AUM) for each incident. The rank override, the forced declaration and the
     ///      declaration lock still need a rate below avoidance: rank is about
     ///      the ladder, the charge is about delivery.
     ///      The Registry authenticates the RedemptionEngine, which invokes this
     ///      only after observing actual service below the positive assignment.
     ///      Ordinary bond insufficiency is represented by `owedPhi`; malformed
     ///      escrow/token/revenue infrastructure reverts the whole redemption.
-    /// @param missedWad Part of the assignment that was not delivered (1e18 = all).
+    /// @param missedNative Paired tokens (native units) the vault was asked for and failed to deliver.
     /// @return tripped Whether the rank override changed. A charge alone is false.
     function trip(
         address vault,
@@ -167,7 +166,7 @@ contract CuratorPhiFacet {
         uint256 avoidanceRate,
         uint256 declarationFloor,
         uint256 currentAum,
-        uint256 missedWad,
+        uint256 missedNative,
         address escrow,
         address revenueDistributor
     ) external onlyDelegateCall returns (bool tripped, uint256 paid, uint256 charge) {
@@ -176,7 +175,7 @@ contract CuratorPhiFacet {
         bytes32 incidentId = keccak256(
             abi.encode(PHI_INCIDENT_DOMAIN, vault, state.declarationVersion[vault], incidentNonce, avoidanceRate)
         );
-        (paid, charge) = _chargeMiss(state, vault, incidentId, currentAum, missedWad, escrow, revenueDistributor);
+        (paid, charge) = _chargeMiss(state, vault, incidentId, currentAum, missedNative, escrow, revenueDistributor);
 
         uint64 lockUntil = state.phiLockUntil[vault];
         if (block.timestamp < lockUntil) {
@@ -202,47 +201,48 @@ contract CuratorPhiFacet {
         return (true, paid, charge);
     }
 
-    /// @dev Charge = full bond x (largest part missed in the window - the part
-    ///      already charged in it). Bounds, both ways:
+    /// @dev Charge = min(dollars missed, one full bond) less what this incident
+    ///      already charged (owner, 2026-12-24, board Q295). It follows the
+    ///      LARGEST single miss of the incident, not the sum. Bounds, both ways:
     ///      - a vault cannot lower it: a small miss first does not shield a
     ///        large one, and a small unpaid charge does not either;
-    ///      - a caller cannot raise it: splitting one exit into many asks never
-    ///        charges more than one full bond for each window, and `owedPhi`
-    ///        never exceeds one full bond (owner, 2026-11-13).
+    ///      - a caller cannot raise it: it never costs more than the caller's
+    ///        own missed ask, asking again for the same dollars adds nothing,
+    ///        and one incident never costs more than one full bond.
     function _chargeMiss(
         CuratorPhiStorage.Layout storage state,
         address vault,
         bytes32 incidentId,
         uint256 currentAum,
-        uint256 missedWad,
+        uint256 missedNative,
         address escrow,
         address revenueDistributor
     ) private returns (uint256 paid, uint256 charge) {
-        if (missedWad > WAD) missedWad = WAD;
-        uint256 already = state.missWindowShare[vault];
+        if (missedNative == 0) return (0, 0);
+        ICuratorBondEscrow bondEscrow = ICuratorBondEscrow(escrow);
+        uint256 full = bondEscrow.requiredBondForAum(currentAum);
+        uint256 target = missedNative < full ? missedNative : full;
+        uint256 already = state.missWindowCharged[vault];
         uint64 windowUntil = state.missWindowUntil[vault];
         uint256 owed = state.owedPhi[vault];
         // One open incident at a time (owner, 2026-11-13 and 2026-11-15: "do not
         // charge a curator for something it cannot learn to avoid"). An
-        // incident with an unpaid part stays open past its 12 hours, so an
-        // equal failure brings no new charge until `repay` clears it. A worse
-        // one pays the difference.
-        if (block.timestamp >= windowUntil && owed == 0) {
-            if (missedWad == 0) return (0, 0);
-            already = 0;
-            windowUntil = uint64(block.timestamp + PHI_LOCK_S);
-            state.missWindowUntil[vault] = windowUntil;
-        }
-        if (missedWad <= already) return (0, 0);
-        state.missWindowShare[vault] = missedWad;
-
-        ICuratorBondEscrow bondEscrow = ICuratorBondEscrow(escrow);
-        uint256 full = bondEscrow.requiredBondForAum(currentAum);
-        charge = Math.mulDiv(full, missedWad, WAD, Math.Rounding.Ceil)
-            - Math.mulDiv(full, already, WAD, Math.Rounding.Ceil);
+        // incident lasts 12 hours, or until its unpaid part is repaid,
+        // whichever is later.
+        if (block.timestamp >= windowUntil && owed == 0) already = 0;
+        if (target <= already) return (0, 0);
+        charge = target - already;
         uint256 room = full > owed ? full - owed : 0;
         if (charge > room) charge = room;
         if (charge == 0) return (0, 0);
+        // The 12 hours restart when a miss at least doubles the incident. A
+        // smaller top-up keeps the clock, so a vault cannot hold an incident
+        // open for ever with one-cent misses.
+        if (charge >= already) {
+            windowUntil = uint64(block.timestamp + PHI_LOCK_S);
+            state.missWindowUntil[vault] = windowUntil;
+        }
+        state.missWindowCharged[vault] = already + charge;
 
         // Each debit needs its own id: the escrow refuses a repeated one.
         state.incidentNonce[vault] += 1;
@@ -263,7 +263,7 @@ contract CuratorPhiFacet {
         }
         owed += charge - paid;
         state.owedPhi[vault] = owed;
-        emit MissCharged(vault, incidentId, missedWad, charge, paid, owed, windowUntil);
+        emit MissCharged(vault, incidentId, missedNative, charge, paid, owed, windowUntil);
     }
 
     /// @notice Settle a vault's outstanding phi liability in its paired asset.

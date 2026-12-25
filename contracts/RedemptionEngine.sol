@@ -81,10 +81,10 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
     uint256 public cursorIndex;
 
     /// @notice Timestamp of the most recent under-service by ANY vault
-    ///         (`got < requestedNative`), phi-eligible or not. Read by
+    ///         (`got < requestedNative`), charged or not. Read by
     ///         `LiquidityStressController` as the recall-failure half of the
     ///         lender-illiquidity gate (POINTS-ALLOCATION-RESEARCH §5, F-1b:
-    ///         phi trips skip vaults above avoidance, so they cannot be the
+    ///         the phi rank skips vaults above avoidance, so it cannot be the
     ///         sole signal). A slippage revert erases it with the rest of the
     ///         redemption; accepted, since a lender taking a partial fill
     ///         records it (R14).
@@ -313,8 +313,10 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 uint256 pairedAfter = IERC20(servedAsset).balanceOf(address(this));
                 uint256 delivered = pairedAfter > pairedBefore ? pairedAfter - pairedBefore : 0;
                 uint256 got;
-                if (ok && result.length == 32) {
-                    got = abi.decode(result, (uint256)); // native paired units
+                // A call that failed or answered badly missed all of it.
+                uint256 missed = requestedNative;
+                if (ok && result.length == 64) {
+                    (got, missed) = abi.decode(result, (uint256, uint256)); // native paired units
                     if (got > requestedNative) revert InvalidVaultSettlement(vault, got, 0);
                     if (!DecimalNormalizer.isCanonicalRepresentable(got, servedAssetDecimals)) {
                         revert InvalidVaultSettlement(vault, got, pulled);
@@ -334,15 +336,16 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 }
                 // Phi is a consequence of failing to honor a positive
                 // assignment at the vault's current ladder spot. Full service
-                // is never an incident. Every miss is charged by the part
-                // missed, whatever the vault's rate (owner, board Q288). The
+                // is never an incident. Every miss is charged by the dollars
+                // missed, whatever the vault's rate (owner, board Q288, Q295).
+                // Money in venues the call had no gas to reach is no miss. The
                 // Registry decides whether the vault is also re-ranked, and
                 // bounds the charge for each window.
                 if (got < requestedNative) {
                     lastShortfallAt = uint64(block.timestamp);
-                    registry.recordPhiBreach(
-                        vault, Math.mulDiv(requestedNative - got, 1e18, requestedNative, Math.Rounding.Ceil)
-                    );
+                    uint256 shortfall = requestedNative - got;
+                    if (missed > shortfall) missed = shortfall;
+                    if (missed != 0) registry.recordPhiBreach(vault, missed);
                 }
                 // Under-service is aggregate-only at this layer. The unserved
                 // CDT remains in the engine and is returned to the Transmuter;

@@ -55,10 +55,12 @@ interface ICuratorVault {
     ///         canonical 18-decimal allocation. A partial fill pulls only its
     ///         proportional canonical CDT. Under-service leaves CDT for refund;
     ///         exact child-venue failures use the vault's venue-keyed retry.
+    ///         `usdcMissed` is what the vault reached and could not deliver.
+    ///         It leaves out money in venues the call had no gas to reach.
     ///         Auth: engine only.
     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
         external
-        returns (uint256 usdcServed);
+        returns (uint256 usdcServed, uint256 usdcMissed);
 
     /// @notice Instantly-serveable USDC (buffer-adjacent + venue instant
     ///         liquidity) — the declared instant-liquidity fraction made

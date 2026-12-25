@@ -178,7 +178,7 @@ vault recapitalization callback
 (`contracts/vaults/CuratorBondEscrow.sol:496-531`;
 `test/CuratorBondEscrow.t.sol:396-534,687-703`).
 
-**Changed 2026-12-23 (owner, board Q288, built Q294):** EVERY under-served assignment is charged, whatever the vault's rate, scaled by the part missed. The most is one full φ for each incident. An incident lasts 12 hours, or until its unpaid part is repaid. A worse miss inside it pays the difference, so a dust miss buys no shelter. The rank, the declaration write and the lock still need a rate below avoidance.
+**Changed 2026-12-23 and 2026-12-24 (owner, board Q288 and Q295):** EVERY under-served assignment is charged, whatever the vault's rate. The charge is the dollars missed, at most one full φ for each incident. An incident lasts 12 hours or until its unpaid part is repaid, whichever is later. A larger miss inside it pays the difference, and restarts the 12 hours when it at least doubles the incident. Money in venues that the call had no gas to reach is not a miss. The rank, the declaration write and the lock still need a rate below avoidance.
 Where the text that follows says "under-avoidance" for the charge, this note
 replaces it.
 

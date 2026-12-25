@@ -506,6 +506,11 @@ contract MockLossPoints {
     // =====================================================================
 
     contract CuratorVaultTest is Test {
+        /// @dev First return value only: the dollars served.
+        function _served(uint256 want, uint256 cdtIn, address to) internal returns (uint256 served) {
+            (served,) = vault.serveRedemption(want, cdtIn, to);
+        }
+
         MockToken internal cdt;
         MockToken internal usdc;
         MockRegistry internal registry;
@@ -1031,7 +1036,7 @@ contract MockLossPoints {
             uint256 bobBefore = usdc.balanceOf(BOB);
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 500e18);
-            uint256 served = vault.serveRedemption(500e18, 500e18, BOB);
+            (uint256 served,) = vault.serveRedemption(500e18, 500e18, BOB);
             vm.stopPrank();
 
             assertEq(served, 300e18, "partial fill = available liquidity");
@@ -1100,7 +1105,7 @@ contract MockLossPoints {
             uint256 bobBefore = usdc.balanceOf(BOB);
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 475e18);
-            uint256 served = vault.serveRedemption(500e18, 475e18, BOB);
+            (uint256 served,) = vault.serveRedemption(500e18, 475e18, BOB);
             vm.stopPrank();
 
             assertEq(served, 300e18);
@@ -1195,7 +1200,7 @@ contract MockLossPoints {
             uint256 bobBefore = usdc.balanceOf(BOB);
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 200e18);
-            uint256 served = vault.serveRedemption(200e18, 200e18, BOB);
+            (uint256 served,) = vault.serveRedemption(200e18, 200e18, BOB);
             vm.stopPrank();
 
             assertEq(served, 100e18, "healthy sibling still serves");
@@ -1218,7 +1223,7 @@ contract MockLossPoints {
             uint256 failedAt = block.timestamp;
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            assertEq(vault.serveRedemption(100e18, 100e18, BOB), 0);
+            assertEq(_served(100e18, 100e18, BOB), 0);
             vm.stopPrank();
 
             assertEq(vault.venueRedemptionRetryAt(address(venueA)), failedAt + 12 hours);
@@ -1236,7 +1241,7 @@ contract MockLossPoints {
             _wireEngine();
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            uint256 served = vault.serveRedemption(100e18, 100e18, BOB);
+            (uint256 served,) = vault.serveRedemption(100e18, 100e18, BOB);
             vm.stopPrank();
 
             assertEq(served, 100e18);
@@ -1261,12 +1266,14 @@ contract MockLossPoints {
                 address(vault).call{gas: 400_000}(abi.encodeCall(CuratorVault.serveRedemption, (100e18, 100e18, BOB)));
             vm.stopPrank();
             assertTrue(ok, "bounded first walk completes");
-            assertEq(abi.decode(ret, (uint256)), 0, "tail is deferred by the gas reserve");
+            (uint256 cutServed, uint256 cutMissed) = abi.decode(ret, (uint256, uint256));
+            assertEq(cutServed, 0, "tail is deferred by the gas reserve");
+            assertEq(cutMissed, 0, "money the call had no gas to reach is no miss (Q295)");
             assertEq(vault.venueRedemptionRetryAt(address(venueA)), 0, "honest empty head is not failed");
 
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            assertEq(vault.serveRedemption(100e18, 100e18, BOB), 100e18, "next walk resumes at healthy tail");
+            assertEq(_served(100e18, 100e18, BOB), 100e18, "next walk resumes at healthy tail");
             vm.stopPrank();
         }
 
@@ -1279,7 +1286,7 @@ contract MockLossPoints {
 
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            assertEq(vault.serveRedemption(100e18, 100e18, BOB), 0);
+            assertEq(_served(100e18, 100e18, BOB), 0);
             vm.stopPrank();
             uint64 retryAt = vault.venueRedemptionRetryAt(address(venueA));
 
@@ -1287,14 +1294,14 @@ contract MockLossPoints {
             vm.warp(uint256(retryAt) - 1);
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            assertEq(vault.serveRedemption(100e18, 100e18, BOB), 0, "still skipped at 12h-1");
+            assertEq(_served(100e18, 100e18, BOB), 0, "still skipped at 12h-1");
             vm.stopPrank();
             assertEq(vault.venueRedemptionRetryAt(address(venueA)), retryAt, "skip does not roll deadline");
 
             vm.warp(retryAt);
             vm.startPrank(ENGINE);
             cdt.approve(address(vault), 100e18);
-            assertEq(vault.serveRedemption(100e18, 100e18, BOB), 100e18, "retry allowed at exact boundary");
+            assertEq(_served(100e18, 100e18, BOB), 100e18, "retry allowed at exact boundary");
             vm.stopPrank();
             assertEq(vault.venueRedemptionRetryAt(address(venueA)), 0, "successful retry clears mark");
         }

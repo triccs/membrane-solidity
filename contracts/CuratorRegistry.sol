@@ -985,7 +985,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     }
 
     /// @inheritdoc ICuratorRegistry
-    function recordPhiBreach(address vault, uint256 missedWad)
+    function recordPhiBreach(address vault, uint256 missedNative)
         external
         onlyRedemptionEngine
         nonReentrant
@@ -1016,7 +1016,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
                     avoidanceSnapshot,
                     declarationFloor,
                     trackedAum[vault],
-                    missedWad,
+                    missedNative,
                     escrow,
                     revenueDistributor
                 )

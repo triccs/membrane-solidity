@@ -2262,9 +2262,10 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   (`contracts/RedemptionEngine.sol:125-177,185-303`;
   `contracts/vaults/CuratorVault.sol:1187-1245`;
   `test/TransmuterShareRedemption.t.sol:500-596,723-758`). A positive
-  under-avoidance assignment invokes the Registry φ state machine after service
-  only when actual service is smaller than the assignment; full service is not
-  an incident;
+  assignment invokes the Registry φ state machine after service only when actual
+  service is smaller than the assignment, whatever the vault's rate [Q288,
+  Q295]. The charge is the dollars missed, at most one bond for each incident;
+  full service is not an incident;
   it never withholds lender or vault settlement. Before each service attempt,
   the Engine gives the Registry rate checkpoint 525,000 gas and retains its
   EIP-150 margin plus the complete service/post-service envelope. A successful
@@ -2305,8 +2306,9 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   the avoidance snapshot, opens the twelve-hour decrease lock, records any
   shortfall as `owedPhi`, and accepts permissionless exact repayment. [Q93,
   2026-11-18, owner rulings 2026-11-13 and 2026-11-15] While `owedPhi > 0`
-  a new incident takes NO new charge (one open incident at a time, so the
-  most a vault owes is one bond); the rank, the forced declaration and the
+  the incident stays open: an equal or smaller miss takes NO new charge and a
+  larger one pays the difference [Q294, Q295], so the most a vault owes is
+  one bond; the rank, the forced declaration and the
   lock still apply, and a failure after `repayPhi` charges again. Owed φ
   blocks new Transmuter draws and ordinary-bond withdrawal while lender
   redemption remains live. Paid value uses the paired-only RevenueDistributor

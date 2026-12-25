@@ -151,13 +151,13 @@ interface ICuratorRegistry {
     function noBucketSentinel() external pure returns (uint256);
 
     /// @notice Charge one positive assignment that was actually under-served,
-    ///         by the part missed. A vault below avoidance is also re-ranked.
-    /// @param missedWad Part of the assignment not delivered (1e18 = all of it).
+    ///         by the dollars missed. A vault below avoidance is also re-ranked.
+    /// @param missedNative Paired tokens (native units) reached and not delivered.
     /// @dev Auth: redemption engine only; the engine calls this hook only after
     ///      observing actual service below its positive assignment. Ordinary
     ///      bond insufficiency records `owedPhi` and does not block lender
     ///      service; infrastructure failure reverts the whole route.
-    function recordPhiBreach(address vault, uint256 missedWad)
+    function recordPhiBreach(address vault, uint256 missedNative)
         external
         returns (bool tripped, uint256 paid, uint256 charge);
 

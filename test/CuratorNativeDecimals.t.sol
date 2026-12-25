@@ -124,10 +124,10 @@ contract NativeDecimalsEngine {
 
     function serve(CuratorVault vault, uint256 nativeRequested, uint256 canonicalCdt, address receiver)
         external
-        returns (uint256)
+        returns (uint256 served)
     {
         cdt.approve(address(vault), canonicalCdt);
-        return vault.serveRedemption(nativeRequested, canonicalCdt, receiver);
+        (served,) = vault.serveRedemption(nativeRequested, canonicalCdt, receiver);
     }
 
     function repay(CuratorVault vault, address user, uint256 canonicalAmount) external returns (uint256) {

@@ -3189,11 +3189,12 @@ The draw coverage gate funds the live φ tripwire. The escrow has a Registry-onl
 amount from ordinary bond under its own incident latch, leaves bridge custody
 intact, rechecks combined backing, and does not invoke the vault recap callback
 (`contracts/vaults/CuratorBondEscrow.sol:496-531`). The Engine calls the
-Registry/facet when a vault under-serves a positive assignment, with the part
-missed; full service never charges φ. Every miss is charged, whatever the
-vault's rate (owner, board Q288): `ceil(0.05% × tracked AUM × part missed)`, at
-most one full charge for each incident (12 hours, or until the unpaid part is
-repaid). A vault below avoidance also has its declaration and redemption rank
+Registry/facet when a vault under-serves a positive assignment, with the
+dollars missed; full service never charges φ. Every miss is charged, whatever
+the vault's rate (owner, board Q288 and Q295): `min(dollars missed, ceil(0.05% ×
+tracked AUM))` less what the incident already charged. An incident lasts 12
+hours or until the unpaid part is repaid, whichever is later. Dollars in venues
+that the call had no gas to reach are not missed. A vault below avoidance also has its declaration and redemption rank
 written to the avoidance snapshot, under the twelve-hour decrease lock. Underfunding
 records `owedPhi` without blocking lender service; new draws and ordinary-bond
 withdrawal remain blocked until permissionless exact repayment. Paid value uses

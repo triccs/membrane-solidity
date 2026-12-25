@@ -531,15 +531,27 @@ contract CuratorPhiIntegrationTest is Test {
         assertEq(paired.balanceOf(LENDER) - lenderPairedBefore, 4e6, "lender receives exact partial service");
         assertEq(cdt.balanceOf(address(lowVault)) - vaultCdtBefore, 4e18, "vault pulls only matching CDT");
         assertEq(lowVault.cdtBufferLedger(), 4e18, "vault books only matching CDT");
-        // 4 of 10 delivered: 60 % of the full charge (Q288).
-        uint256 scaled = EXACT_PHI_NATIVE * 6 / 10;
-        assertEq(lowEscrow.totalBonded(), EXACT_PHI_NATIVE - scaled, "only the part missed is charged");
+        assertEq(lowEscrow.totalBonded(), 0, "one phi incident consumes the ordinary bond");
         assertEq(registry.owedPhi(address(lowVault)), 0, "funded incident leaves no remainder");
-        assertEq(transmuter.unallocatedPairedRevenue(), scaled, "the scaled charge reaches the lender reserve");
+        assertEq(transmuter.unallocatedPairedRevenue(), EXACT_PHI_NATIVE, "exact phi reaches lender reserve");
         uint256 incidentRate = registry.phiRankRate(address(lowVault));
         assertGt(incidentRate, avoidanceBefore, "served-exposure closure refreshes avoidance before the incident");
         assertGe(registry.avoidanceRate(), incidentRate, "phi reindex cannot lower the incident's avoidance rate");
         assertEq(registry.declaredRate(address(lowVault)), incidentRate, "incident snaps obligation");
+    }
+
+    /// @dev Attacker = a lender that asks for one unit while the venue is empty.
+    ///      Through the real route it costs the vault one unit, not a full phi.
+    function test_OneUnitAskThroughRealRouteCostsOneUnit() public {
+        lowVenue.lend(LOW_AUM / PAIRED_SCALE);
+        uint256 bonded = lowEscrow.totalBonded();
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, PAIRED_SCALE, LENDER, 0, 1);
+        assertEq(bonded - lowEscrow.totalBonded(), 1);
+        assertEq(transmuter.unallocatedPairedRevenue(), 1, "lenders receive it");
+        vm.prank(LENDER);
+        transmuter.redeemTrancheShares(PAIRED_DENOM, false, REDEEM_CANONICAL, LENDER, 0, 1);
+        assertEq(transmuter.unallocatedPairedRevenue(), EXACT_PHI_NATIVE, "the real miss pays the rest");
     }
 
     function test_ZeroServiceThroughRealRouteTripsPhiAndRoutesExactFundedCharge() public {
@@ -797,16 +809,11 @@ contract CuratorPhiIntegrationTest is Test {
 
         // Leave 7,000 of the 25,000 bond, so the first incident is underfunded.
         uint256 firstPaid = 7000;
+        uint256 owed = EXACT_PHI_NATIVE - firstPaid;
         vm.prank(address(lowVault));
-        registry.debitPairedBondForLoss(
-            address(lowVault), keccak256("q88-t16-loss"), EXACT_PHI_NATIVE - firstPaid, 1
-        );
+        registry.debitPairedBondForLoss(address(lowVault), keccak256("q88-t16-loss"), owed, 1);
 
-        // Incident 1: 18,000 of 4,000,000 is delivered, so 99.55 % is missed.
-        // Charge 24,888 (rounded up), paid 7,000, owed 17,888.
-        uint256 firstCharge = 24_888;
-        uint256 topUp = EXACT_PHI_NATIVE - firstCharge;
-        uint256 owed = firstCharge - firstPaid;
+        // Incident 1: charge 25,000, paid 7,000, owed 18,000.
         vm.prank(LENDER);
         transmuter.redeemTrancheShares(PAIRED_DENOM, false, REDEEM_CANONICAL, LENDER, 0, 1);
         assertEq(registry.owedPhi(address(lowVault)), owed, "incident 1 leaves the unpaid part as debt");
@@ -831,12 +838,10 @@ contract CuratorPhiIntegrationTest is Test {
         vm.prank(LENDER);
         transmuter.redeemTrancheShares(PAIRED_DENOM, false, LATER_REDEEM, LENDER, 0, 1);
 
-        // Nothing is delivered now, a slightly worse miss than 99.55 %. The open
-        // incident takes the difference and no second charge.
         assertEq(registry.owedPhi(address(lowVault)), owed, "no new debt while the first is unpaid");
-        assertEq(lowEscrow.totalBonded(), EXACT_PHI_NATIVE - topUp, "no second charge on the refilled bond");
-        assertEq(escrowPairedBefore - paired.balanceOf(address(lowEscrow)), topUp, "only the difference left");
-        assertEq(transmuter.unallocatedPairedRevenue(), firstPaid + topUp, "one incident, one full bond at most");
+        assertEq(lowEscrow.totalBonded(), EXACT_PHI_NATIVE, "the refilled bond is not charged");
+        assertEq(paired.balanceOf(address(lowEscrow)), escrowPairedBefore, "no token left the escrow");
+        assertEq(transmuter.unallocatedPairedRevenue(), firstPaid, "no new charge reached the reserve");
         assertEq(
             registry.phiRankRate(address(lowVault)), registry.avoidanceRate(), "the rank still moves to avoidance"
         );
@@ -859,12 +864,10 @@ contract CuratorPhiIntegrationTest is Test {
         vm.prank(LENDER);
         transmuter.redeemTrancheShares(PAIRED_DENOM, false, LATER_REDEEM, LENDER, 0, 1);
 
-        assertEq(registry.owedPhi(address(lowVault)), topUp, "incident 3 charges the full bond again");
-        assertEq(lowEscrow.totalBonded(), 0, "incident 3 took what the bond held");
+        assertEq(registry.owedPhi(address(lowVault)), 0, "incident 3 was paid in full");
+        assertEq(lowEscrow.totalBonded(), 0, "incident 3 took the bond");
         assertEq(
-            transmuter.unallocatedPairedRevenue(),
-            2 * EXACT_PHI_NATIVE - topUp,
-            "a new failure charges again after repayment"
+            transmuter.unallocatedPairedRevenue(), 2 * EXACT_PHI_NATIVE, "a new failure charges again after repayment"
         );
     }
 

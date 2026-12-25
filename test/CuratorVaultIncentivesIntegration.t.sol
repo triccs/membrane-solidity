@@ -687,6 +687,11 @@ contract CuratorVaultIncentivesIntegrationTest is CuratorVaultIncentivesFixture 
 }
 
 contract CuratorVaultIncentivesEdgeRegressionTest is CuratorVaultIncentivesFixture {
+    /// @dev First return value only: the dollars served.
+    function _served(uint256 want, uint256 cdtIn, address to) internal returns (uint256 served) {
+        (served,) = vault.serveRedemption(want, cdtIn, to);
+    }
+
     function test_TwoVenueLossIsIndependentOfRetirementGrouping() public {
         IncentiveTestVenue second = _configureTwoVenueSplit();
         _allocate(ALICE, 1000e18);
@@ -769,7 +774,7 @@ contract CuratorVaultIncentivesEdgeRegressionTest is CuratorVaultIncentivesFixtu
         cdt.mint(engine, 750e18);
         vm.startPrank(engine);
         cdt.approve(address(vault), type(uint256).max);
-        assertEq(vault.serveRedemption(250e18, 250e18, BONDER), 250e18);
+        assertEq(_served(250e18, 250e18, BONDER), 250e18);
         vm.stopPrank();
         vault.retryCuratorLoss();
 
@@ -777,7 +782,7 @@ contract CuratorVaultIncentivesEdgeRegressionTest is CuratorVaultIncentivesFixtu
         assertEq(vault.maxDeposit(ALICE), type(uint256).max, "processed loss keeps deposits available");
 
         vm.prank(engine);
-        assertEq(vault.serveRedemption(500e18, 500e18, BONDER), 500e18);
+        assertEq(_served(500e18, 500e18, BONDER), 500e18);
 
         assertEq(second.balanceOf(address(vault)), 0, "last venue principal retires losslessly");
         assertEq(registry.bondOf(address(vault)), 75e18, "lossless retirement adds no slash");
