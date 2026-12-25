@@ -515,14 +515,10 @@ abstract contract DeploymentVaultBase is
             return depositTokenLiquid + cdtBufferLedger;
         }
         // USDC vault: conversion capped by the Transmuter's LIVE bounds —
-        // mirror transmute STEP 2b (LP floor) + STEP 4 (escrow-only,
+        // mirror transmute STEP 4 (escrow-only,
         // post-P-19), then haircut by the max usage fee (conservative:
         // never over-promise the LE).
-        uint256 lpDeposited = transmuter.cumulativePairedDeposited();
-        uint256 lpSwapped = transmuter.cumulativePairedSwappedIn();
-        uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
-        uint256 convertibleUsdc =
-            depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        uint256 convertibleUsdc = depositTokenLiquid;
         uint256 netCdt = convertibleUsdc
             - convertibleUsdc.mulDiv(
                 MembraneConstants.MAX_USAGE_FEE, MembraneConstants.DECIMAL_FRACTIONAL

@@ -1484,12 +1484,13 @@ contract TransmuterTest is Test {
         assertEq(tr.pendingPairedRevenue(), 1e18);
     }
 
-    /// @notice CDT→paired direction is restricted to CDP or self.
-    function test_transmute_cdtToPairedRestrictedToCdp() public {
+    /// @notice CDT→paired is open to everyone, for USDC that outsiders brought
+    ///         in (T22). Lender USDC is out of reach.
+    function test_transmute_publicSellCannotTakeLenderPaired() public {
         _seedPaired(1000e18);
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, 99e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }
@@ -2330,8 +2331,8 @@ contract TransmuterTest is Test {
         cdt.mint(ALICE, 100e18); // top-up
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        // ALICE is a venue but not CDP/self — cdtIn still requires CDP-or-self.
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        // A venue is an outside seller too: no room is open.
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, 100e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }
@@ -2640,16 +2641,14 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
         _wire(new MockCapController(0));
         _give(ALICE, 1e18, 1_000e18);
         uint256 supply = cdt.totalSupply();
-        assertEq(tr2.cdtDepositRoom(), 0);
+        assertEq(tr2.cdtInRoom(), 0);
         vm.expectRevert(abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0));
         this.enter(ALICE, 1e18, 0);
         this.enter(ALICE, 0, 1_000e18);
         assertEq(tr2.pairedSideTotal(), 1_000e18);
         assertGt(supply, 0);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                Transmuter.CapExceeded.selector, 1e18, supply < 1_000e18 ? supply : 1_000e18, 0
-            )
+            abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0)
         );
         this.enter(ALICE, 1e18, 0);
     }
@@ -2660,7 +2659,7 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
         this.enter(ALICE, 0, 1_000e18);
         vm.expectRevert();
         this.enter(ALICE, 1e18, 0);
-        assertEq(tr2.lenderCdtNet(), 0);
+        assertEq(tr2.outsideCdtNet(), 0);
     }
 
     /// @dev The old gate read `cdtSideTotal`. An exit shrinks that pro rata, so
@@ -2673,7 +2672,7 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
         _give(EVE, 10 * POOL, 100 * POOL);
         uint256 before = paired.balanceOf(EVE);
         for (uint256 i; i < 20; ++i) {
-            uint256 room = tr2.cdtDepositRoom();
+            uint256 room = tr2.cdtInRoom();
             if (room != 0) {
                 this.enter(EVE, room, 0);
                 _exitAll(EVE, Transmuter.WithdrawAs.PAIRED);
@@ -2695,7 +2694,7 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
         _give(EVE, POOL, 1_000 * POOL);
         uint256 limit = cdt.totalSupply() * CAP / 1e18;
         this.enter(EVE, 0, 1_000 * POOL);
-        assertEq(tr2.cdtDepositRoom(), limit);
+        assertEq(tr2.cdtInRoom(), limit);
         vm.expectRevert();
         this.enter(EVE, limit + 1, 0);
     }
@@ -2715,7 +2714,7 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
             uint256 act = (seeds[i] >> 8) % 4;
             uint256 x = seeds[i] >> 16;
             if (act == 0) {
-                uint256 room = tr2.cdtDepositRoom();
+                uint256 room = tr2.cdtInRoom();
                 uint256 bal = cdt.balanceOf(u);
                 if (room > bal) room = bal;
                 if (room != 0) this.enter(u, bound(x, 1, room), 0);
@@ -2723,13 +2722,13 @@ contract TransmuterCdtDepositLimitTests is TransmuterTest {
                 uint256 bal = paired.balanceOf(u);
                 if (bal != 0) this.enter(u, 0, bound(x, 1, bal));
             } else {
-                uint256 net = tr2.lenderCdtNet();
+                int256 net = tr2.outsideCdtNet();
                 uint256 held = cdt.balanceOf(address(tr2));
                 _exitAll(u, Transmuter.WithdrawAs(x % 3));
                 uint256 cdtOut = held - cdt.balanceOf(address(tr2));
-                assertEq(tr2.lenderCdtNet(), net > cdtOut ? net - cdtOut : 0, "CDT out reopens the room");
+                assertEq(tr2.outsideCdtNet(), net - int256(cdtOut), "CDT out reopens the room");
             }
-            assertLe(tr2.lenderCdtNet(), maxLimit);
+            assertLe(tr2.outsideCdtNet(), int256(maxLimit));
         }
         for (uint256 i; i < 3; ++i) _exitAll(who[i], Transmuter.WithdrawAs.PAIRED);
         assertGe(paired.balanceOf(address(tr2)) + maxLimit, POOL, "at most the cap left the pool");

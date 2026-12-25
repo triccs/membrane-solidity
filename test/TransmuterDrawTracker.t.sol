@@ -483,7 +483,7 @@ contract TransmuterDrawTrackerTest is Test {
     // where the vault retire (exempt) still succeeds.
     // -----------------------------------------------------------------
 
-    function test_retireForVault_exemptFromLpFloor_whilePublicPathReverts() public {
+    function test_retireForVault_doesNotMoveTheOutsideLedger() public {
         // Deposit 1000 paired as LP → cumulativePairedDeposited = 1000e18.
         _depositPairedLP(LP, 1000e18);
 
@@ -501,88 +501,162 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedSwappedIn(), 1000e18);
         assertEq(tr.cumulativePairedDeposited(), 1000e18);
 
-        // Public non-allowlisted paired→CDT now reverts on the floor. At u=1
-        // the public fee is the curve max (5%), so effectiveOffered = 9.5 and
-        // requested = 1000 + 9.5 = 1009.5. (Floor check precedes the pull, so
-        // LP needs no allowance to hit it.)
-        vm.prank(LP);
-        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10_095e17, 1000e18));
+        // Buys have no lifetime bound any more: only CDT inventory limits them.
+        vm.startPrank(LP);
+        paired.approve(address(tr), 10e18);
         tr.transmute(false, 10e18, LP);
+        vm.stopPrank();
+        int256 net = tr.outsideCdtNet();
+        assertEq(net, -1_009.9e18);
 
-        // Vault retire (within budget) succeeds — EXEMPT from the floor, and
-        // does NOT increment the accumulator.
+        // A vault retirement is the end of a loan, not an outside swap.
         vm.prank(VAULT);
         uint256 cdtOut = tr.retireForVault(200e18);
         assertEq(cdtOut, 200e18);
         assertEq(tr.retiredOf(VAULT), 200e18);
         assertEq(registry.redemptionExposure(VAULT), 300e18);
-        assertEq(tr.cumulativePairedSwappedIn(), 1000e18); // unchanged by retire
+        assertEq(tr.outsideCdtNet(), net); // unchanged by retire
     }
 
     // -----------------------------------------------------------------
-    // HP-13 utilization-curve fee
+    // Public swaps open both ways, one ledger for every route
+    // (owner: T22, board Q295 to Q297)
     // -----------------------------------------------------------------
 
-    /// @notice Drives `cumulativePairedSwappedIn` to an EXACT value using a
-    ///         fee-exempt (allowlisted) swap, so the utilization is exact.
-    function _driveUtilization(uint256 deposited, uint256 swappedIn) internal {
-        _depositPairedLP(LP, deposited);
+    address internal constant USER = address(0x5E11);
+
+    function _give(uint256 cdtAmt, uint256 pairedAmt) internal {
+        deal(address(cdt), USER, cdtAmt, true);
+        deal(address(paired), USER, pairedAmt, true);
+        vm.startPrank(USER);
+        cdt.approve(address(tr), type(uint256).max);
+        paired.approve(address(tr), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    function _noFee() internal {
         vm.prank(OWNER);
-        tr.setSwapAllowlisted(ALLOW, true);
-        if (swappedIn > 0) {
-            vm.prank(ALLOW);
-            tr.transmute(false, swappedIn, ALLOW); // fee-exempt ⇒ swappedIn exact
-        }
-        assertEq(tr.cumulativePairedSwappedIn(), swappedIn);
-        assertEq(tr.cumulativePairedDeposited(), deposited);
+        tr.setSwapAllowlisted(USER, true); // fee-exempt, still an outside swapper
     }
 
-    function test_utilizationFee_atZeroEqualsBase() public {
-        // No LP deposited: u = 0 ⇒ base.
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
-        // With LP but no swaps: still u = 0.
+    function _lend(uint256 cdtIn, uint256 pairedIn) internal {
+        (bytes32[] memory a, bool[] memory j, uint256[] memory v) = _seniorArrays(cdtIn + pairedIn);
+        vm.prank(USER);
+        tr.enterVault(USER, cdtIn, pairedIn, a, j, v, bytes32(0));
+    }
+
+    function _leave(Transmuter.WithdrawAs as_) internal {
+        (bytes32[] memory a, bool[] memory j, uint256[] memory v) = _seniorArrays(tr.userTranches(USER, ASSET, false));
+        if (v[0] == 0) return;
+        vm.prank(USER);
+        tr.exitVault(USER, USER, a, j, v, as_);
+    }
+
+    function _seniorArrays(uint256 x) internal pure returns (bytes32[] memory a, bool[] memory j, uint256[] memory v) {
+        a = new bytes32[](1);
+        j = new bool[](1);
+        v = new uint256[](1);
+        a[0] = ASSET;
+        v[0] = x;
+    }
+
+    function test_FeeIsFlatBothWays() public {
         _depositPairedLP(LP, 1000e18);
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
-    }
-
-    function test_utilizationFee_atHalfEqualsBasePlusQuarterGap() public {
-        _driveUtilization(1000e18, 500e18); // u = 0.5
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 expected = BASE_FEE + (maxFee - BASE_FEE) / 4; // u^2 = 0.25
-        assertEq(tr.currentUtilizationFeeWad(), expected);
-    }
-
-    function test_utilizationFee_atOneEqualsMax() public {
-        _driveUtilization(1000e18, 1000e18); // u = 1.0
-        assertEq(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
-    }
-
-    /// @notice The curve is applied on the PUBLIC swap only: a non-allowlisted
-    ///         paired→CDT swap at u=0.5 pays the curve rate (2%), higher than
-    ///         the flat 1% base; vault draw/retire pay nothing.
-    function test_utilizationFee_appliedOnPublicSwapOnly() public {
-        _driveUtilization(1000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
-        uint256 curveRate = tr.currentUtilizationFeeWad();
-        assertEq(curveRate, 2e16);
-
-        // Public swap of 10 paired pays fee = 10 * 2% = 0.2 (not the flat 1%).
-        // (Re-approve: _driveUtilization's LP deposit consumed LP's allowance.)
-        vm.startPrank(LP);
-        paired.approve(address(tr), 10e18);
-        (uint256 received, uint256 fee) = tr.transmute(false, 10e18, LP);
+        _give(1000e18, 1000e18);
+        vm.startPrank(USER);
+        (uint256 got, uint256 fee) = tr.transmute(false, 900e18, USER);
+        assertEq(got, 891e18);
+        assertEq(fee, 9e18);
+        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE, "no curve");
+        uint256 before = paired.balanceOf(USER);
+        (got, fee) = tr.transmute(true, 100e18, USER);
         vm.stopPrank();
-        assertEq(fee, 10e18 * curveRate / 1e18); // 0.2e18
-        assertEq(received, 10e18 - fee);
+        assertEq(got, 99e18);
+        assertEq(paired.balanceOf(USER) - before, 99e18);
+    }
 
-        // Vault flows remain fee-exempt.
-        registry.setListed(VAULT, true);
-        vm.startPrank(VAULT);
-        uint256 usdcOut = tr.drawForVault(50e18);
-        assertEq(usdcOut, 50e18);
-        uint256 cdtOut = tr.retireForVault(50e18);
-        assertEq(cdtOut, 50e18);
-        assertEq(registry.redemptionExposure(VAULT), 0);
+    /// @dev Attacker = a holder of CDT who wants lender USDC.
+    function test_SellerCannotTakeLenderUsdc() public {
+        _depositPairedLP(LP, 1000e18);
+        _give(1000e18, 0);
+        _noFee();
+        vm.prank(USER);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, 1e18, 0));
+        tr.transmute(true, 1e18, USER);
+    }
+
+    /// @dev The stuck seller: a buy through a lender deposit must open the same
+    ///      room as a swap.
+    function test_BuyThroughLenderRouteOpensRoomForSellers() public {
+        _depositPairedLP(LP, 1000e18);
+        _give(1000e18, 200e18);
+        _noFee();
+        _lend(0, 200e18);
+        _leave(Transmuter.WithdrawAs.CDT);
+        assertEq(tr.cdtInRoom(), 200e18);
+        uint256 before = paired.balanceOf(USER);
+        vm.prank(USER);
+        tr.transmute(true, 200e18, USER);
+        assertEq(paired.balanceOf(USER) - before, 200e18);
+        assertEq(tr.cdtInRoom(), 0);
+    }
+
+    /// @dev Loans do not move the ledger, and nothing is held back from them.
+    function test_LoansDoNotMoveTheLedgerAndMayTakeBuyersUsdc() public {
+        _give(0, 100e18);
+        _noFee();
+        vm.prank(USER);
+        tr.transmute(false, 100e18, USER);
+        int256 net = tr.outsideCdtNet();
+        assertEq(net, -100e18);
+        uint256 all = paired.balanceOf(address(tr));
+        vm.prank(OWNER);
+        cdt.mint(CDP, all);
+        vm.startPrank(CDP);
+        cdt.approve(address(tr), all);
+        tr.transmute(true, all, CDP);
         vm.stopPrank();
+        assertEq(paired.balanceOf(address(tr)), 0, "the borrower comes first");
+        assertEq(tr.outsideCdtNet(), net);
+    }
+
+    /// @dev Two-sided (N10), every outside route in any order. Attacker = a
+    ///      swapper that wants more USDC out than outsiders brought in.
+    ///      Griefer = someone who wants sellers blocked: room must equal what
+    ///      came in exactly, never less.
+    function testFuzz_OneLedgerForEveryRoute(uint256[24] memory seeds) public {
+        _depositPairedLP(LP, 500e18);
+        _give(100_000e18, 100_000e18);
+        _noFee();
+        uint256 poolUsdc = paired.balanceOf(address(tr));
+        for (uint256 i; i < seeds.length; ++i) {
+            uint256 x = bound(seeds[i] >> 8, 1, 300e18);
+            uint256 op = seeds[i] % 5;
+            int256 net = tr.outsideCdtNet();
+            if (op == 0) {
+                if (cdt.balanceOf(address(tr)) < x) continue;
+                vm.prank(USER);
+                tr.transmute(false, x, USER);
+                assertEq(tr.outsideCdtNet(), net - int256(x));
+            } else if (op == 1) {
+                uint256 room = tr.cdtInRoom();
+                vm.prank(USER);
+                if (x > room) {
+                    vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, x, room));
+                    tr.transmute(true, x, USER);
+                    continue;
+                }
+                tr.transmute(true, x, USER);
+                assertEq(tr.outsideCdtNet(), net + int256(x));
+            } else if (op == 2) {
+                _lend(0, x);
+            } else {
+                _leave(Transmuter.WithdrawAs(op == 3 ? 1 : 2));
+            }
+            assertLe(tr.outsideCdtNet(), 0, "no margin is open in this fixture");
+        }
+        _leave(Transmuter.WithdrawAs.PAIRED);
+        assertGe(paired.balanceOf(address(tr)), poolUsdc, "lender USDC never left through a swap route");
     }
 }
 

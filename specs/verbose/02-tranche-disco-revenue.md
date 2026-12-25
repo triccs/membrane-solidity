@@ -839,13 +839,14 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   target or move toward it (`_ensureDepositAlignment`, see the
   `cdtTargetRatio` storage entry in §2.1.1). Applies to acquisition-path
   deposits too (Rust parity).
-- **CDT deposit limit (STEP 4b) [Q26-HOLD2, Q295]:** `lenderCdtNet + fundsCdt ≤
-  cap × min(pairedSideTotal + fundsPaired, CDT totalSupply)`. `lenderCdtNet` is
-  CDT that lenders deposited less CDT that lenders took out (exit or liquidation
-  draw). An exit paid in USDC does not lower it, so an in-and-out loop cannot
-  reopen the limit. The supply term stops a flash loan of USDC from lifting it.
-  A cap of 0 and an unreadable cap admit no CDT. Only the acquisition path is
-  exempt. View: `cdtDepositRoom()`. A curator recall does not lower it.
+- **One ledger for CDT to USDC [Q26-HOLD2, Q295 to Q297]:** `outsideCdtNet` =
+  CDT that sellers and lenders brought in less CDT that buyers and lenders took
+  out. A deposit of CDT (STEP 4b) and a public sell both need `outsideCdtNet +
+  amount ≤ cap × min(pairedSideTotal, CDT totalSupply)`. A public buy, a lender
+  exit paid in CDT and a liquidation draw lower it, below zero too. Loans (peg
+  borrow, vault draw, retirement, recall) do not move it. The supply term stops
+  a flash loan of USDC from lifting the limit. A cap of 0 and an unreadable cap
+  give no margin. Only the acquisition path is exempt. View: `cdtInRoom()`.
 - **Failure modes:** `ZeroAmount`, `WindowMalformed`, `InvalidSwapFunds`,
   `InvalidCollateralAsset`, `AffiliateLimit`,
   `DepositMisaligned(newRatio, target, leeway)`, `CapExceeded`.
@@ -907,15 +908,15 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 
 > **2026-09-27 (G1):** STEP 4 converts across decimals —
 > `received = cdtIn ? effectiveOffered / pairedScale : effectiveOffered × pairedScale`,
-> reverting `InvalidSwapFunds` when `received == 0`. Fee, STEP 2b LP floor and
+> reverting `InvalidSwapFunds` when `received == 0`. Fee and
 > `deployedPairedAsset` stay in the offered / paired denomination.
 
-- **Auth:** anyone for `paired → CDT`; `cdtIn = true` restricted to
-  `this`/`cdp_contract`.
+- **Auth:** anyone, both directions (T22). A public sell of CDT needs
+  `amount ≤ cdtInRoom()`. PORT-ONLY divergence from Rust:958-964.
 - **Preconditions:** `amount > 0`, `pairedAsset != 0`.
 - **Fee:** `usage_fee` applied unless `swapAllowlist[msg.sender] ∨
   msg.sender == cdp_contract ∨ msg.sender == this`. Non-allowlisted
-  caller: `0 < usage_fee < 1e18` else revert; `fee = amount × usage_fee / 1e18`;
+  caller: `usage_fee < 1e18` else revert. The deployed fee is 0 (Q297); `fee = amount × usage_fee / 1e18`;
   `effectiveOffered = amount − fee`.
 - **Swap math:** `received = effectiveOffered` (1:1).
 - **Available-CDT bound (P-19 full fix, 2026-07-02 — escrow-only; tranche
@@ -927,10 +928,9 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   // paired→CDT requires cdtAvail ≥ received
   // cdtIn=true   requires pairedAsset.balanceOf(this) ≥ received
   ```
-  Additional paired→CDT bound: the USDC LP floor (STEP 2b,
-  `cumulativePairedSwappedIn + effectiveOffered ≤ cumulativePairedDeposited`).
+  The lifetime LP floor (STEP 2b) is removed (Q297): only CDT inventory limits a buy.
   Accepted residual (design property): tranche LPs bear paired-asset depeg
-  on swapped-in flow, bounded by the LP floor, compensated by `usage_fee`.
+  on swapped-in flow, bounded by CDT inventory. T25 is ruled and not built.
 - **State writes:**
   ```
   // STEP 5: send received side
@@ -948,8 +948,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   fee transfer to `config.revenue_distributor`.
 - **Events:** `Transmuted(sender, rcpt, cdtIn, amount, received, fee)`,
   optionally `SwapFeesRouted`.
-- **Failure modes:** `InvalidSwapFunds`, `CdtToPairedRestricted`,
-  `UsageFeeZero`, `UsageFeeBlocks`, `InsufficientPairedBalance`.
+- **Failure modes:** `InvalidSwapFunds`, `ExceedsCdtInRoom`,
+  `UsageFeeBlocks`, `InsufficientPairedBalance`.
 
 #### 2.1.10 `distributeSwapFees(bytes32[] assets, bool[] juniors)` (`:L1258`)
 
@@ -2161,8 +2161,8 @@ received := amount − fee     // 1:1 swap
 
 if cdtIn:
     require pairedAsset.balanceOf(this) ≥ received
+    require received ≤ cdtInRoom()               // public sellers only
 else:
-    require cumulativePairedSwappedIn + received ≤ cumulativePairedDeposited   // LP floor
     cdtBal      := cdt.balanceOf(this)
     reserved    := seniorRefillEscrow            // ★ P-19: escrow ONLY
     cdtAvail    := max(0, cdtBal − reserved)
@@ -3149,18 +3149,13 @@ in `test/CuratorRecallRetirement.t.sol`. Consumer: `VenueVault.rebalanceBuffer`
 ### 9.2 Shared swap engine
 
 `transmute` and the three vault entrypoints share `_transmuteCore(cdtIn, amount,
-recipient, gated, feeExempt, publicPath)`. The public `transmute` calls it with
-`(gated=true, feeExempt=false, publicPath=true)` — behaviour unchanged except
+recipient, feeExempt, publicPath)`. The public `transmute` calls it with
+`(feeExempt=false, publicPath=true)` — behaviour unchanged except
 the fee source (§9.4). Flags:
 
-- `gated` — apply the STEP-1 CDT→paired restriction (self/CDP). OFF for
-  `drawForVault` (registry already authorized; HP-12: a listed vault reaches
-  CDT→USDC ONLY through `drawForVault`, never through the public gate).
 - `feeExempt` — force zero fee (vault draw + retire; mirrors the CDP exemption).
-- `publicPath` — true ⇒ apply the HP-13 utilization-curve fee on `!cdtIn`,
-  enforce the STEP-2b monotone LP floor, and increment
-  `cumulativePairedSwappedIn`. false ⇒ vault-internal: the retire path is EXEMPT
-  from both the floor and the accumulator (HP-23 — budget is `retiredOf ≤ drawnOf`).
+- `publicPath` — true ⇒ an outside swap that moves `outsideCdtNet` (unless the
+  caller is the CDP). false ⇒ a vault flow (HP-23 — budget is `retiredOf ≤ drawnOf`).
 
 ### 9.3 Entry points
 
@@ -3205,25 +3200,10 @@ withdrawal remain blocked until permissionless exact repayment. Paid value uses
 the explicitly authorized paired-only RevenueDistributor route. Bridge advances,
 receivables, recovery, and downstream lender allocation remain unimplemented.
 
-### 9.4 HP-13 utilization curve (`_currentUtilizationFeeWad`)
+### 9.4 Public swap fee (`_currentUtilizationFeeWad`)
 
-```
-u   := cumulativePairedSwappedIn × 1e18 / max(cumulativePairedDeposited, 1)   // WAD, ∈ [0,1] by the STEP-2b floor
-fee := baseFee + (MAX_USAGE_FEE − baseFee) × u²                              // u² via mulDiv (u·u/1e18)
-```
-
-`baseFee = config.usage_fee`, ceiling `MembraneConstants.MAX_USAGE_FEE`
-(`5e16`). Floor `mulRatio` (OZ `mulDiv`, floor rounding). Monotone in `u`;
-equals `baseFee` at `u=0` and `MAX_USAGE_FEE` at `u=1`; never exceeds the cap
-(`baseFee ≤ MAX_USAGE_FEE` is a config invariant, so `MAX−base ≥ 0`). Applied on
-the PUBLIC USDC→CDT path only (`!cdtIn && publicPath`) in place of the flat
-`usage_fee`; the CDT→USDC public path does not exist for non-exempt callers, and
-LP/vault flows are unaffected. **Reconciliation:** at `u=0` the curve reduces
-EXACTLY to the flat `usage_fee`, and `u=0` holds whenever no USDC LP has been
-swapped in (`cumulativePairedDeposited==0 ⇒` early-return `baseFee`, else
-`swappedIn==0`), so every existing flat-fee fixture stays green — the curve only
-diverges upward once the recall budget is being consumed. Cites HP-13 /
-`CAPITAL_LOSS_SURFACE.md` HP-A5.
+Flat `config.usage_fee`, equal in both directions, deployed at 0 (owner, board
+Q297). The HP-13 curve is retired (T27). The name stays for the ABI.
 
 ### 9.5 Added invariants
 

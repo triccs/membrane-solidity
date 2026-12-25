@@ -1923,13 +1923,12 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
   → Source: SPEC_MAP `Q94.port.protocol_treasury`.
 
-## Q295 lenders may leave in either token for no fee (PORT-ONLY; board Q26-HOLD2, Q295; owner rulings 2026-10-28 and 2026-12-24)
+## Q297 no swap fee, lenders leave in either token, one ledger (PORT-ONLY; board Q26-HOLD2, Q295 to Q297; owner rulings 2026-10-28 and 2026-12-24)
 
-- **A CDT deposit followed by a USDC exit is a free CDT to USDC swap.** Looks like a way around the swap
-  fee. Accepted: the pool must act like a normal lending pool. The CDT deposit limit bounds it.
-  `lenderCdtNet` (CDT lenders put in less CDT they took out) may not pass
-  `cap x min(lender USDC, CDT supply)`. The cap starts at zero and opens with CDT held outside.
-- **A USDC deposit followed by a CDT exit is a free USDC to CDT swap.** Not bounded by this limit.
-  It avoids a 5 bp fee at par. In a USDC depeg it needs the breaker (T25, T26, T47), which is not built.
-- **CDT deposits revert before the CapController activates**, also for TrancheVault and LqBidderVault.
-  Intentional: no vault is exempt (owner 2026-10-30, board Q26-PICKS).
+- **Swaps are free and a lender may enter in one token and leave in the other.** Looks like a missing
+  fee. Intentional: people route around a fee, and deposits must stay fungible.
+- **CDT to USDC is limited, USDC to CDT is not.** `outsideCdtNet` counts every route. Outsiders take out
+  the USDC that outsiders brought in, plus a margin that starts at zero and follows CDT held outside.
+- **Borrowers may use the USDC that buyers brought in.** Sellers then wait. Intentional (owner, Q296).
+- **CDT deposits revert before the CapController activates unless buyers opened room**, also for
+  TrancheVault and LqBidderVault. No vault is exempt (board Q26-PICKS).
