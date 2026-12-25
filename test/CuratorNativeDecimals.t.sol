@@ -279,9 +279,9 @@ contract CuratorNativeDecimalsTest is Test {
         assertEq(paired.allowance(address(vault), address(tracker)), 0);
     }
 
-    function test_RetrievableScalesNativeLpFloorOnlyAfterApplyingTheFloor() public {
+    function test_RetrievableIgnoresTheRetiredLpFloor() public {
         tracker.setLpFloor(12e6, 2e6);
-        assertEq(vault.retrievableCdt(ALICE), 9.5e18, "10 native paired units less max fee, then scaled");
+        assertEq(vault.retrievableCdt(ALICE), 95e18, "100 native paired units less max fee, then scaled");
     }
 
     function test_SubNativeRecallDoesNotOverpayAndRetainsConversionDust() public {

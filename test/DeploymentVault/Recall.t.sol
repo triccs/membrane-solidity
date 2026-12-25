@@ -51,14 +51,12 @@ contract DeploymentVaultRecallTest is DVFixture {
         assertLe(r, 30_000e18);
     }
 
-    function test_retrievable_usdcVault_respectsLpFloor() public {
+    /// @dev The lifetime LP floor is gone (Q297): only CDT inventory bounds it.
+    function test_retrievable_usdcVault_ignoresRetiredLpFloor() public {
         _deposit(vaultUsdc, ALICE, 100_000e18);
         _seedTransmuterCdt(200_000e18); // plenty of CDT
-        _seedTransmuterPaired(10_000e18); // but tiny LP floor room
-        uint256 r = vaultUsdc.retrievableCdt(ALICE);
-        // Convertible USDC is LP-floor-bound (≈10k) minus fee haircut.
-        assertLe(r, 10_000e18);
-        assertGt(r, 8_000e18);
+        _seedTransmuterPaired(10_000e18); // little lender USDC
+        assertGt(vaultUsdc.retrievableCdt(ALICE), 90_000e18);
     }
 
     function _seedTransmuterPaired(uint256 amount) internal {

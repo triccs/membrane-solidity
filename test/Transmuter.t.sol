@@ -1484,12 +1484,13 @@ contract TransmuterTest is Test {
         assertEq(tr.pendingPairedRevenue(), 1e18);
     }
 
-    /// @notice CDT→paired direction is restricted to CDP or self.
-    function test_transmute_cdtToPairedRestrictedToCdp() public {
+    /// @notice CDT→paired is open to everyone, for USDC that outsiders brought
+    ///         in (T22). Lender USDC is out of reach.
+    function test_transmute_publicSellCannotTakeLenderPaired() public {
         _seedPaired(1000e18);
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, 99e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }
@@ -2330,8 +2331,8 @@ contract TransmuterTest is Test {
         cdt.mint(ALICE, 100e18); // top-up
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        // ALICE is a venue but not CDP/self — cdtIn still requires CDP-or-self.
-        vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
+        // A venue is an outside seller too: no room is open.
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExceedsCdtInRoom.selector, 100e18, 0));
         tr.transmute(true, 100e18, ALICE);
         vm.stopPrank();
     }
@@ -2556,7 +2557,7 @@ contract MockCapController is ICapController {
 
     function updateOnSwap(uint256, uint256) external override {}
 
-    function getCurrentCap() external view override returns (uint256) {
+    function getCurrentCap() external view virtual override returns (uint256) {
         return cap;
     }
 
@@ -2577,6 +2578,160 @@ contract MockCapController is ICapController {
         )
     {
         return (cap, 0, 0, 0, true);
+    }
+}
+
+/// @notice CapController whose cap read reverts (fail-closed regression).
+contract RevertingCapController is MockCapController {
+    constructor() MockCapController(0) {}
+
+    function getCurrentCap() external pure override returns (uint256) {
+        revert("cap read failed");
+    }
+}
+
+/// @title  The CDT deposit limit (owner: board Q26-HOLD2 and Q295)
+/// @notice Lenders leave in either token without a fee, so CDT in and USDC out
+///         is a free swap. Attacker direction in every test: more USDC out for
+///         CDT in than the cap allows. The tests start from PR #18.
+contract TransmuterCdtDepositLimitTests is TransmuterTest {
+    Transmuter internal tr2;
+    address internal constant EVE = address(0xE7E);
+    uint256 internal constant POOL = 1_000_000e18;
+    uint256 internal constant CAP = 0.05e18;
+
+    function _wire(ICapController c) internal {
+        tr2 = new Transmuter(OWNER, GOV, _defaultConfig(), IERC20(address(cdt)), IERC20(address(paired)));
+        vm.prank(OWNER);
+        tr2.initialize(address(0), address(c));
+    }
+
+    function _give(address who, uint256 cdtAmt, uint256 pairedAmt) internal {
+        deal(address(cdt), who, cdt.balanceOf(who) + cdtAmt, true);
+        deal(address(paired), who, paired.balanceOf(who) + pairedAmt, true);
+        vm.startPrank(who);
+        cdt.approve(address(tr2), type(uint256).max);
+        paired.approve(address(tr2), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    function _one() internal pure returns (bytes32[] memory a, bool[] memory j, uint256[] memory v) {
+        a = new bytes32[](1);
+        j = new bool[](1); // senior: no exit wait
+        v = new uint256[](1);
+        a[0] = ASSET;
+    }
+
+    function enter(address who, uint256 cdtAmt, uint256 pairedAmt) public {
+        (bytes32[] memory a, bool[] memory j, uint256[] memory v) = _one();
+        v[0] = cdtAmt + pairedAmt;
+        vm.prank(who);
+        tr2.enterVault(who, cdtAmt, pairedAmt, a, j, v, bytes32(0));
+    }
+
+    function _exitAll(address who, Transmuter.WithdrawAs d) internal {
+        (bytes32[] memory a, bool[] memory j, uint256[] memory v) = _one();
+        v[0] = tr2.userTranches(who, ASSET, false);
+        if (v[0] == 0) return;
+        vm.prank(who);
+        tr2.exitVault(who, who, a, j, v, d);
+    }
+
+    function test_capZero_rejectsCdt_acceptsUsdc() public {
+        _wire(new MockCapController(0));
+        _give(ALICE, 1e18, 1_000e18);
+        uint256 supply = cdt.totalSupply();
+        assertEq(tr2.cdtInRoom(), 0);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0));
+        this.enter(ALICE, 1e18, 0);
+        this.enter(ALICE, 0, 1_000e18);
+        assertEq(tr2.pairedSideTotal(), 1_000e18);
+        assertGt(supply, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(Transmuter.CapExceeded.selector, 1e18, 0, 0)
+        );
+        this.enter(ALICE, 1e18, 0);
+    }
+
+    function test_unreadableCap_rejectsCdt() public {
+        _wire(new RevertingCapController());
+        _give(ALICE, 1e18, 1_000e18);
+        this.enter(ALICE, 0, 1_000e18);
+        vm.expectRevert();
+        this.enter(ALICE, 1e18, 0);
+        assertEq(tr2.outsideCdtNet(), 0);
+    }
+
+    /// @dev The old gate read `cdtSideTotal`. An exit shrinks that pro rata, so
+    ///      a USDC in-and-out reopened the room each time and the whole pool
+    ///      could leave for free.
+    function test_InAndOutLoopCannotReopenTheLimit() public {
+        _wire(new MockCapController(CAP));
+        _give(ALICE, 0, POOL);
+        this.enter(ALICE, 0, POOL);
+        _give(EVE, 10 * POOL, 100 * POOL);
+        uint256 before = paired.balanceOf(EVE);
+        for (uint256 i; i < 20; ++i) {
+            uint256 room = tr2.cdtInRoom();
+            if (room != 0) {
+                this.enter(EVE, room, 0);
+                _exitAll(EVE, Transmuter.WithdrawAs.PAIRED);
+            }
+            this.enter(EVE, 0, 100 * POOL);
+            _exitAll(EVE, Transmuter.WithdrawAs.PAIRED);
+        }
+        uint256 pulled = paired.balanceOf(EVE) - before;
+        assertGt(pulled, 0, "the margin of error is usable");
+        assertLe(pulled, POOL * CAP / 1e18, "free USDC pulled stays inside the cap");
+    }
+
+    /// @dev Attacker = a flash loan of USDC in the same call, which lifts the
+    ///      lender USDC that the cap is measured on.
+    function test_FlashUsdcCannotLiftTheLimitAboveCdtSupply() public {
+        _wire(new MockCapController(CAP));
+        _give(ALICE, 0, POOL);
+        this.enter(ALICE, 0, POOL);
+        _give(EVE, POOL, 1_000 * POOL);
+        uint256 limit = cdt.totalSupply() * CAP / 1e18;
+        this.enter(EVE, 0, 1_000 * POOL);
+        assertEq(tr2.cdtInRoom(), limit);
+        vm.expectRevert();
+        this.enter(EVE, limit + 1, 0);
+    }
+
+    /// @dev Two-sided (N10), random lenders and exits in any token. Never more
+    ///      free USDC than the cap (the attacker's gain). Room always comes back
+    ///      when lenders take CDT out (a stuck limit would hurt CDT savers).
+    function testFuzz_FreeUsdcPulledNeverPassesTheCap(uint256[24] memory seeds) public {
+        _wire(new MockCapController(CAP));
+        _give(ALICE, 0, POOL);
+        this.enter(ALICE, 0, POOL);
+        address[3] memory who = [EVE, address(0xE1), address(0xE2)];
+        for (uint256 i; i < 3; ++i) _give(who[i], POOL, 20 * POOL);
+        uint256 maxLimit = cdt.totalSupply() * CAP / 1e18;
+        for (uint256 i; i < seeds.length; ++i) {
+            address u = who[seeds[i] % 3];
+            uint256 act = (seeds[i] >> 8) % 4;
+            uint256 x = seeds[i] >> 16;
+            if (act == 0) {
+                uint256 room = tr2.cdtInRoom();
+                uint256 bal = cdt.balanceOf(u);
+                if (room > bal) room = bal;
+                if (room != 0) this.enter(u, bound(x, 1, room), 0);
+            } else if (act == 1) {
+                uint256 bal = paired.balanceOf(u);
+                if (bal != 0) this.enter(u, 0, bound(x, 1, bal));
+            } else {
+                int256 net = tr2.outsideCdtNet();
+                uint256 held = cdt.balanceOf(address(tr2));
+                _exitAll(u, Transmuter.WithdrawAs(x % 3));
+                uint256 cdtOut = held - cdt.balanceOf(address(tr2));
+                assertEq(tr2.outsideCdtNet(), net - int256(cdtOut), "CDT out reopens the room");
+            }
+            assertLe(tr2.outsideCdtNet(), int256(maxLimit));
+        }
+        for (uint256 i; i < 3; ++i) _exitAll(who[i], Transmuter.WithdrawAs.PAIRED);
+        assertGe(paired.balanceOf(address(tr2)) + maxLimit, POOL, "at most the cap left the pool");
     }
 }
 

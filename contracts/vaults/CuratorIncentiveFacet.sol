@@ -483,10 +483,7 @@ contract CuratorIncentiveFacet {
         if (gasleft() < 40_000) return cdtBuffer;
 
         ITransmuterLiquidityView tr = ITransmuterLiquidityView(drawTracker);
-        uint256 lpDeposited = tr.cumulativePairedDeposited();
-        uint256 lpSwapped = tr.cumulativePairedSwappedIn();
-        uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
-        uint256 convertible = depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        uint256 convertible = depositTokenLiquid;
         uint256 netNative =
             convertible - convertible.mulDiv(MembraneConstants.MAX_USAGE_FEE, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 netCdt = DecimalNormalizer.toCanonical(netNative, pairedDecimals, Math.Rounding.Floor);

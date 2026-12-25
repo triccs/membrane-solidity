@@ -53,8 +53,7 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   Solidity-native managed-float mechanism. → Parity audits must NOT flag it as
   missing-Rust drift. Wired LIVE: constructed `DeployFullSystem.s.sol:374`, back-wired
   into Transmuter (`:545`, `require` `:625`), consumed every swap (`Transmuter.sol:1739`)
-  and enforced as a deposit gate (`Transmuter.sol:1211-1223`; `cap==0` = free passage
-  until the 180-day activation). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
+  and enforced as a deposit gate (`Transmuter.sol:1211-1223`; `cap==0` admits no CDT, see Q295 below). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
   the always-0 `elapsed` fail-open.
 
 ## Cdp supply-cap decimals normalization (PORT-ONLY; added 2026-08-14)
@@ -1923,3 +1922,13 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   sink is attached with `setSink` (once, by the Cdp owner, before the renounce). Where recovered
   tokens go is an OPEN owner decision (board Q94). Do NOT flag "the treasury is not an account".
   → Source: SPEC_MAP `Q94.port.protocol_treasury`.
+
+## Q297 no swap fee, lenders leave in either token, one ledger (PORT-ONLY; board Q26-HOLD2, Q295 to Q297; owner rulings 2026-10-28 and 2026-12-24)
+
+- **Swaps are free and a lender may enter in one token and leave in the other.** Looks like a missing
+  fee. Intentional: people route around a fee, and deposits must stay fungible.
+- **CDT to USDC is limited, USDC to CDT is not.** `outsideCdtNet` counts every route. Outsiders take out
+  the USDC that outsiders brought in, plus a margin that starts at zero and follows CDT held outside.
+- **Borrowers may use the USDC that buyers brought in.** Sellers then wait. Intentional (owner, Q296).
+- **CDT deposits revert before the CapController activates unless buyers opened room**, also for
+  TrancheVault and LqBidderVault. No vault is exempt (board Q26-PICKS).
